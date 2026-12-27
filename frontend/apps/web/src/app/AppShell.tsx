@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 
 import {
+  API_BASE,
   ApiError,
   fetchAdminUsers,
   fetchProfileMe,
@@ -31,6 +32,11 @@ import { SharedLedgerResourcesProvider } from '../context/SharedLedgerResourcesC
 import { PageDataCacheProvider } from '../context/PageDataCacheContext'
 import { SyncSocketProvider, useSyncEvent } from '../context/SyncSocketContext'
 import { AppLayout } from '../layout/AppLayout'
+import {
+  makeCacheScope,
+  readPersistedValue,
+  writePersistedValue,
+} from '../lib/persistentCache'
 import { jwtUserId } from '../state/jwt'
 import { parseRoute, routePath } from '../state/router'
 import { AppHeader } from './AppHeader'
@@ -57,13 +63,30 @@ export function AppShell({ token, onLogout }: Props) {
   const location = useLocation()
   const { applyServerColor: applyServerPrimaryColor } = usePrimaryColor()
 
-  const [ledgers, setLedgers] = useState<ReadLedger[]>([])
-  const [profileMe, setProfileMe] = useState<ProfileMe | null>(null)
+  const sessionUserId = useMemo(() => jwtUserId(token), [token])
+  const cacheScope = useMemo(
+    () => makeCacheScope(API_BASE, sessionUserId),
+    [sessionUserId]
+  )
+
+  const [ledgers, setLedgers] = useState<ReadLedger[]>(() => {
+    const cached = readPersistedValue<ReadLedger[]>(cacheScope, 'shell:ledgers')
+    return cached.hit && Array.isArray(cached.value) ? cached.value : []
+  })
+  const [profileMe, setProfileMe] = useState<ProfileMe | null>(() => {
+    const cached = readPersistedValue<ProfileMe>(cacheScope, 'shell:profileMe')
+    return cached.hit ? cached.value : null
+  })
   const [isAdmin, setIsAdmin] = useState(false)
   const [isAdminResolved, setIsAdminResolved] = useState(false)
   const [logsOpen, setLogsOpen] = useState(false)
   const [aboutOpen, setAboutOpen] = useState(false)
-  const sessionUserId = useMemo(() => jwtUserId(token), [token])
+
+  useEffect(() => {
+    if (profileMe) {
+      applyIncomeColorScheme(profileMe.income_is_red ?? true)
+    }
+  }, [profileMe])
 
   const activeLedgerStorageKey = useMemo(
     () => `beecount.active-ledger.${sessionUserId || 'anon'}`,
@@ -111,15 +134,17 @@ export function AppShell({ token, onLogout }: Props) {
   const refreshLedgers = useCallback(async () => {
     const rows = await fetchReadLedgers(token)
     setLedgers(rows)
+    writePersistedValue(cacheScope, 'shell:ledgers', rows)
     reconcileActiveLedger(rows)
-  }, [token, reconcileActiveLedger])
+  }, [token, cacheScope, reconcileActiveLedger])
 
   const refreshProfile = useCallback(async () => {
     const row = await fetchProfileMe(token)
     setProfileMe(row)
+    writePersistedValue(cacheScope, 'shell:profileMe', row)
     applyIncomeColorScheme(row.income_is_red ?? true)
     applyServerPrimaryColor(row.theme_primary_color)
-  }, [token, applyServerPrimaryColor])
+  }, [token, cacheScope, applyServerPrimaryColor])
 
   useEffect(() => {
     if (!token) return
@@ -204,7 +229,7 @@ export function AppShell({ token, onLogout }: Props) {
         refreshLedgers={refreshLedgers}
       >
         <SyncSocketProvider>
-        <PageDataCacheProvider>
+        <PageDataCacheProvider scope={cacheScope}>
         <AttachmentCacheProvider>
         <AttachmentPreviewProvider>
         <SharedLedgerResourcesProvider>

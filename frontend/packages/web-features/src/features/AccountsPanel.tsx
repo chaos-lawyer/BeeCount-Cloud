@@ -24,7 +24,7 @@ import type { ReadAccount } from '@beecount/api-client'
 import { Amount } from '../components/Amount'
 import { CurrencySelectorTrigger } from '../components/CurrencySelector'
 import type { AccountForm } from '../forms'
-import { accountDefaults } from '../forms'
+import { accountDefaults, switchAccountFormType } from '../forms'
 import {
   accountBalance,
   creditCardAmounts,
@@ -1420,65 +1420,33 @@ export function AccountsPanel({
             <div className="grid gap-3 md:grid-cols-2">
               <div className="space-y-1">
                 <Label>{t('accounts.table.type')}</Label>
-                {/* 编辑模式下:12 种资产类型之间可自由切换;禁止资产 ↔ 负债跨方向互改,
-                    防止正负余额语义翻转。新建时无限制。 */}
+                {/* 允许在全部账户类型之间切换（含资产 ↔ 负债），自动换算余额展示与欠款状态 */}
                 <Select
                   value={form.account_type || 'cash'}
                   onValueChange={(value) => {
-                    if (form.editingId) {
-                      const wasLiability = LIABILITY_TYPES.has(form.account_type || '')
-                      const willBeLiability = LIABILITY_TYPES.has(value)
-                      if (wasLiability !== willBeLiability) return
-                    }
-                    const next: AccountForm = { ...form, account_type: value }
-                    if (!form.editingId && value === 'loan' && form.account_type !== 'loan') {
-                      next.credit_balance_state = 'debt'
-                    }
-                    // 离开 credit_card → 清空信用卡专属字段
-                    if (form.account_type === 'credit_card' && value !== 'credit_card') {
-                      next.credit_limit = ''
-                      next.billing_day = ''
-                      next.payment_due_day = ''
-                      next.billing_day_rule = 'next_cycle'
-                    }
-                    // 离开 bank_card / credit_card → 清空银行卡元信息
-                    const wasBankOrCredit = form.account_type === 'bank_card' || form.account_type === 'credit_card'
-                    const isBankOrCredit = value === 'bank_card' || value === 'credit_card'
-                    if (wasBankOrCredit && !isBankOrCredit) {
-                      next.bank_name = ''
-                      next.card_last_four = ''
-                    }
-                    onFormChange(next)
+                    onFormChange(switchAccountFormType(form, value))
                   }}
                 >
                   <SelectTrigger>
                     <SelectValue placeholder={t('accounts.placeholder.type')} />
                   </SelectTrigger>
                   <SelectContent className="max-h-80">
-                    {ACCOUNT_TYPE_GROUPS.map((group, idx) => {
-                      const editingIsLiability = LIABILITY_TYPES.has(form.account_type || '')
-                      return (
-                        <div key={group.id}>
-                          <div
-                            className={`${
-                              idx > 0 ? 'mt-1 border-t border-border/50 ' : ''
-                            }px-2 py-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground`}
-                          >
-                            {t(group.labelKey)}
-                          </div>
-                          {group.types.map((ty) => {
-                            const crossDirection =
-                              Boolean(form.editingId) &&
-                              LIABILITY_TYPES.has(ty) !== editingIsLiability
-                            return (
-                              <SelectItem key={ty} value={ty} disabled={crossDirection}>
-                                {accountTypeLabel(t, ty)}
-                              </SelectItem>
-                            )
-                          })}
+                    {ACCOUNT_TYPE_GROUPS.map((group, idx) => (
+                      <div key={group.id}>
+                        <div
+                          className={`${
+                            idx > 0 ? 'mt-1 border-t border-border/50 ' : ''
+                          }px-2 py-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground`}
+                        >
+                          {t(group.labelKey)}
                         </div>
-                      )
-                    })}
+                        {group.types.map((ty) => (
+                          <SelectItem key={ty} value={ty}>
+                            {accountTypeLabel(t, ty)}
+                          </SelectItem>
+                        ))}
+                      </div>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>

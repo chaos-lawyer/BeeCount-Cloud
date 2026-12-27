@@ -6,6 +6,7 @@ import { useT } from '@beecount/ui'
 
 import { AppShell } from './app/AppShell'
 import { RequireAuth } from './app/router'
+import { clearPersistedUserCache } from './lib/persistentCache'
 import { LoginPage } from './pages/LoginPage'
 import { clearCursor } from './state/sync-client'
 
@@ -93,6 +94,7 @@ function clearUserScopedStorage(userId: string): void {
   if (typeof window === 'undefined' || !userId) return
   try {
     window.localStorage.removeItem(`beecount.active-ledger.${userId}`)
+    clearPersistedUserCache(userId)
     const prefix = `beecount:web:txFilter:v1:${userId}:`
     const doomed: string[] = []
     for (let i = 0; i < window.localStorage.length; i += 1) {

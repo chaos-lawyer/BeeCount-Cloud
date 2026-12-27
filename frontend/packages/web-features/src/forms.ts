@@ -1,4 +1,6 @@
 import type { AttachmentRef, CreditBillingDayRule, FinancialDetails, ReadTransaction } from '@beecount/api-client'
+import { formatAmountInput } from './format'
+import { LIABILITY_TYPES } from './lib/assetAggregation'
 
 export type TxForm = {
   financial_details?: FinancialDetails | null
@@ -97,6 +99,57 @@ export type AccountForm = {
   hidden: boolean
   /** 不计入总资产(BeeCount #651)。 */
   exclude_from_total: boolean
+}
+
+/**
+ * 切换账户表单类型时的状态同步：
+ * - 资产 ↔ 负债跨类转换时，在带符号余额与「正数 + 欠款/溢缴状态」之间无损换算；
+ * - 离开 credit_card 时清空信用卡专属字段；
+ * - 离开 bank_card / credit_card 时清空银行卡元信息。
+ */
+export function switchAccountFormType(form: AccountForm, nextType: string): AccountForm {
+  const wasLiability = LIABILITY_TYPES.has(form.account_type || '')
+  const willBeLiability = LIABILITY_TYPES.has(nextType)
+  const next: AccountForm = { ...form, account_type: nextType }
+
+  if (wasLiability !== willBeLiability) {
+    const raw = form.initial_balance.trim()
+    const num = raw === '' ? Number.NaN : Number(raw)
+    if (!wasLiability && willBeLiability) {
+      if (Number.isFinite(num)) {
+        next.credit_balance_state = num > 0 ? 'overpayment' : 'debt'
+        next.initial_balance = formatAmountInput(Math.abs(num), form.currency)
+      } else if (!form.editingId) {
+        next.credit_balance_state = 'debt'
+      }
+    } else if (wasLiability && !willBeLiability) {
+      if (Number.isFinite(num)) {
+        const signed =
+          form.credit_balance_state === 'debt'
+            ? (num === 0 ? 0 : -Math.abs(num))
+            : Math.abs(num)
+        next.initial_balance = formatAmountInput(signed, form.currency)
+      }
+    }
+  } else if (!form.editingId && nextType === 'loan' && form.account_type !== 'loan') {
+    next.credit_balance_state = 'debt'
+  }
+
+  // 离开 credit_card → 清空信用卡专属字段
+  if (form.account_type === 'credit_card' && nextType !== 'credit_card') {
+    next.credit_limit = ''
+    next.billing_day = ''
+    next.payment_due_day = ''
+    next.billing_day_rule = 'next_cycle'
+  }
+  // 离开 bank_card / credit_card → 清空银行卡元信息
+  const wasBankOrCredit = form.account_type === 'bank_card' || form.account_type === 'credit_card'
+  const isBankOrCredit = nextType === 'bank_card' || nextType === 'credit_card'
+  if (wasBankOrCredit && !isBankOrCredit) {
+    next.bank_name = ''
+    next.card_last_four = ''
+  }
+  return next
 }
 
 export type CategoryForm = {

@@ -1831,12 +1831,12 @@ def test_uppercase_currency_normalization_in_mutator_and_mcp(mcp_ctx):
 
 
 # --------------------------------------------------------------------------- #
-# 10. 服务端 asset <-> liability 账户类型切换守卫                               #
+# 10. 服务端 asset <-> liability 账户类型转换（保留账户 ID、期初余额与流水）      #
 # --------------------------------------------------------------------------- #
 
 
-def test_update_account_rejects_asset_liability_cross_switch():
-    """snapshot_mutator.update_account & HTTP PATCH 禁止资产/负债跨方向切换，允许同侧切换与空类型补填。"""
+def test_update_account_allows_asset_liability_cross_switch_preserving_id_and_tx():
+    """snapshot_mutator.update_account & HTTP PATCH 支持资产/负债跨方向转换并沿用原账户 ID。"""
     from src.snapshot_mutator import update_account
 
     client, _ = _make_client()
@@ -1854,48 +1854,70 @@ def test_update_account_rejects_asset_liability_cross_switch():
             == 200
         )
 
-        # 创建资产户与负债户
-        bank_id = client.post(
+        # 创建资产户（模拟导入后暂归为 alipay 的花呗）与负债户
+        huabei_resp = client.post(
             "/api/v1/write/ledgers/lg-sw/accounts",
             headers=hdr_web,
-            json={"base_change_id": 0, "name": "银行卡", "account_type": "bank_card", "currency": "CNY"},
-        ).json()["entity_id"]
-        cc_id = client.post(
-            "/api/v1/write/ledgers/lg-sw/accounts",
-            headers=hdr_web,
-            json={"base_change_id": 0, "name": "信用卡", "account_type": "credit_card", "currency": "CNY"},
-        ).json()["entity_id"]
-
-        # 跨方向切换 → HTTP 400
-        for acc_id, target_type in [
-            (bank_id, "credit_card"),
-            (bank_id, "loan"),
-            (cc_id, "bank_card"),
-            (cc_id, "deposit"),
-            (cc_id, None),
-        ]:
-            resp = client.patch(
-                f"/api/v1/write/ledgers/lg-sw/accounts/{acc_id}",
-                headers=hdr_web,
-                json={"base_change_id": 0, "account_type": target_type},
-            )
-            assert resp.status_code == 400, resp.text
-            assert "cannot switch between asset and liability account types" in resp.text
-
-        # 同侧切换 → HTTP 200
-        r_asset_ok = client.patch(
-            f"/api/v1/write/ledgers/lg-sw/accounts/{bank_id}",
-            headers=hdr_web,
-            json={"base_change_id": 0, "account_type": "deposit"},
+            json={
+                "base_change_id": 0,
+                "name": "蚂蚁花呗",
+                "account_type": "alipay",
+                "currency": "CNY",
+                "initial_balance": 0,
+            },
         )
-        assert r_asset_ok.status_code == 200, r_asset_ok.text
+        assert huabei_resp.status_code == 200, huabei_resp.text
+        huabei_id = huabei_resp.json()["entity_id"]
+        cur_change = huabei_resp.json()["new_change_id"]
 
-        r_liab_ok = client.patch(
-            f"/api/v1/write/ledgers/lg-sw/accounts/{cc_id}",
+        # 记一笔支出，让当前余额为 -954.89（期初余额仍为 0）
+        tx_resp = client.post(
+            "/api/v1/write/ledgers/lg-sw/transactions",
             headers=hdr_web,
-            json={"base_change_id": 0, "account_type": "loan"},
+            json={
+                "base_change_id": cur_change,
+                "tx_type": "expense",
+                "amount": 954.89,
+                "happened_at": "2026-12-01T10:00:00Z",
+                "account_id": huabei_id,
+            },
         )
-        assert r_liab_ok.status_code == 200, r_liab_ok.text
+        assert tx_resp.status_code == 200, tx_resp.text
+        cur_change = tx_resp.json()["new_change_id"]
+
+        # 改名并从资产类 alipay 转换为负债类 credit_card → HTTP 200，沿用原账户 ID
+        convert_resp = client.patch(
+            f"/api/v1/write/ledgers/lg-sw/accounts/{huabei_id}",
+            headers=hdr_web,
+            json={
+                "base_change_id": cur_change,
+                "name": "花呗信用卡",
+                "account_type": "credit_card",
+            },
+        )
+        assert convert_resp.status_code == 200, convert_resp.text
+        assert convert_resp.json()["entity_id"] == huabei_id
+        cur_change = convert_resp.json()["new_change_id"]
+
+        # 查询工作区账户：ID、类型、期初余额、流水数与当前余额全部保留
+        ws_resp = client.get("/api/v1/read/workspace/accounts", headers=hdr_web)
+        assert ws_resp.status_code == 200, ws_resp.text
+        ws_items = ws_resp.json()
+        converted = next(item for item in ws_items if item["id"] == huabei_id)
+        assert converted["name"] == "花呗信用卡"
+        assert converted["account_type"] == "credit_card"
+        assert converted["initial_balance"] == 0.0
+        assert converted["tx_count"] == 1
+        assert converted["balance"] == -954.89
+
+        # 负债转回资产也允许
+        back_resp = client.patch(
+            f"/api/v1/write/ledgers/lg-sw/accounts/{huabei_id}",
+            headers=hdr_web,
+            json={"base_change_id": cur_change, "account_type": "bank_card"},
+        )
+        assert back_resp.status_code == 200, back_resp.text
+        assert back_resp.json()["entity_id"] == huabei_id
 
         # 旧数据 old_type 为空时允许补填为负债类型
         snap = {

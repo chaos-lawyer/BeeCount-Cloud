@@ -467,9 +467,10 @@ export function AccountsPage() {
       toast.error(t('accounts.error.nameDuplicate'), t('notice.error'))
       return false
     }
-    const initialBalanceNum = Number(form.initial_balance || 0)
     const isLiability = LIABILITY_TYPES.has(form.account_type || '')
-    if (!Number.isFinite(initialBalanceNum) || (isLiability && initialBalanceNum < 0)) {
+    // 编辑模式下 initial_balance 是只读的当前余额展示且不提交，仅新建时校验期初余额。
+    const initialBalanceNum = form.editingId ? 0 : Number(form.initial_balance || 0)
+    if (!form.editingId && (!Number.isFinite(initialBalanceNum) || (isLiability && initialBalanceNum < 0))) {
       toast.error(t('accounts.error.balanceInvalid'), t('notice.error'))
       return false
     }

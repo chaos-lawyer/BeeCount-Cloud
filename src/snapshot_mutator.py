@@ -507,9 +507,6 @@ def _normalize_name(raw: object) -> str:
     return value
 
 
-_LIABILITY_ACCOUNT_TYPES = frozenset({"credit_card", "loan"})
-
-
 def create_account(snapshot: dict, payload: dict) -> tuple[dict, str]:
     target = ensure_snapshot_v2(snapshot)
     accounts = _ensure_list(target, "accounts")
@@ -551,15 +548,7 @@ def update_account(snapshot: dict, account_id: str, payload: dict) -> dict:
         account["name"] = new_name
     if "account_type" in payload:
         value = payload.get("account_type")
-        new_type = str(value).strip() if value else None
-        old_type = str(account.get("type") or "").strip() or None
-        if old_type and (old_type in _LIABILITY_ACCOUNT_TYPES) != (
-            new_type in _LIABILITY_ACCOUNT_TYPES
-        ):
-            raise ValueError(
-                "write validation failed: cannot switch between asset and liability account types"
-            )
-        account["type"] = new_type
+        account["type"] = str(value).strip() if value else None
     if "currency" in payload:
         value = payload.get("currency")
         account["currency"] = str(value or "").strip().upper() or None
