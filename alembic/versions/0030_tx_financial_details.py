@@ -4,7 +4,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0030_tx_financial_details"
-down_revision = "0029_account_exclude_from_total"
+down_revision = "0030_annual_reminders"
 branch_labels = None
 depends_on = None
 
