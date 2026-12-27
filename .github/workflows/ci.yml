@@ -1,9 +1,9 @@
 name: ci
 
 on:
-  # 按用户要求：push / PR 都不自动跑，避免烧 Actions 分钟数。只允许手动触发。
-  # tag push 由 release.yml 处理（带 docker buildx + gh release）；ci.yml
-  # 这里负责"代码质量 gate"，PR 合并前需要的话自己去 Actions 页面手动 Run。
+  push:
+    branches:
+      - feat/financial-operations
   workflow_dispatch:
 
 jobs:
