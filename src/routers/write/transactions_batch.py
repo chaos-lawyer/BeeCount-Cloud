@@ -57,7 +57,11 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+from ...services.financial_details import FinancialDetails
+
+
 class BatchTransactionItem(BaseModel):
+    financial_details: FinancialDetails | None = None
     """跟 WriteTransactionCreateRequest 同 schema(只是不带 base_change_id)。"""
     tx_type: str = "expense"  # expense | income | transfer
     amount: float
@@ -402,6 +406,8 @@ def _build_tx_payload(
         payload["currency_code"] = item.currency_code
     if item.native_amount is not None:
         payload["native_amount"] = item.native_amount
+    if item.financial_details is not None:
+        payload["financial_details"] = item.financial_details.model_dump()
     # 合并 auto_tag(LLM 已识别的 tags + 自动加的 AI 记账 / 图片记账)
     user_tags = list(item.tags or [])
     merged_tags = user_tags + [t for t in auto_tag_names if t and t not in user_tags]

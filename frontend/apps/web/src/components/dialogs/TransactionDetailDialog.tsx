@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { resolveApiUrl, type AttachmentRef, type WorkspaceTag, type WorkspaceTransaction } from '@beecount/api-client'
+import { readDebt, readSettlement, resolveApiUrl, updateTransaction, type DebtSummary, type AttachmentRef, type SettlementSummary, type WorkspaceTag, type WorkspaceTransaction } from '@beecount/api-client'
 import {
   Button,
   Dialog,
@@ -14,6 +14,8 @@ import { Calendar, ChevronLeft, ChevronRight, Edit3, Hash, ImageOff, Tag, User, 
 
 import { useAttachmentPreview } from '../../context/AttachmentPreviewContext'
 import { useAttachmentCache } from '../../context/AttachmentCacheContext'
+import { useToken } from '../../context/AuthContext'
+import { dispatchOpenNewTx } from '../../lib/txDialogEvents'
 
 interface Props {
   tx: WorkspaceTransaction | null
@@ -44,6 +46,79 @@ export function TransactionDetailDialog({
   onEdit,
 }: Props) {
   const t = useT()
+  const token = useToken()
+  const originalId = tx?.tx_type === 'expense' && tx.amount > 0 ? tx.id : null
+  const ledgerId = tx?.ledger_id
+  const [settlement, setSettlement] = useState<SettlementSummary | null>(null)
+  const [settlementError, setSettlementError] = useState(false)
+  const [savingSettlement, setSavingSettlement] = useState(false)
+  useEffect(() => {
+    let current = true
+    setSettlement(null)
+    setSettlementError(false)
+    if (ledgerId && originalId && token) {
+      void readSettlement(token, ledgerId, originalId).then(
+        (value) => { if (current) setSettlement(value) },
+        () => { if (current) setSettlementError(true) },
+      )
+    }
+    return () => { current = false }
+  }, [ledgerId, originalId, token])
+
+  const debtKind = tx?.financial_details?.debt_kind
+  const debtId = debtKind === 'borrow' || debtKind === 'lend' ? tx?.id : undefined
+  const [debt, setDebt] = useState<DebtSummary | null>(null)
+  useEffect(() => {
+    let current = true
+    setDebt(null)
+    if (ledgerId && debtId && token) {
+      void readDebt(token, ledgerId, debtId).then(
+        (value) => { if (current) setDebt(value) }, () => null,
+      )
+    }
+    return () => { current = false }
+  }, [ledgerId, debtId, token])
+
+  function recordDebtPayment() {
+    if (!tx || !ledgerId || !debtId) return
+    onClose()
+    dispatchOpenNewTx({
+      ledgerId,
+      currency: tx.currency_code || undefined,
+      debtPayment: {
+        kind: debtKind === 'borrow' ? 'repay' : 'collect',
+        originalId: debtId,
+        fromAccount: tx.to_account_name || '',
+        toAccount: tx.from_account_name || '',
+      },
+    })
+  }
+
+  function recordReceipt(kind: 'refund' | 'reimbursement_receipt') {
+    if (!ledgerId || !originalId) return
+    onClose()
+    dispatchOpenNewTx({
+      ledgerId,
+      currency: tx?.currency_code || undefined,
+      settlement: { original_transaction_id: originalId, settlement_kind: kind },
+    })
+  }
+
+  async function toggleClosure() {
+    if (!tx?.financial_details || !ledgerId || !originalId || !settlement) return
+    setSavingSettlement(true)
+    try {
+      await updateTransaction(token, ledgerId, originalId, tx.last_change_id ?? 0, {
+        financial_details: { ...tx.financial_details, reimbursement_closed: !settlement.reimbursement_closed },
+      })
+      setSettlement(await readSettlement(token, ledgerId, originalId))
+      setSettlementError(false)
+    } catch {
+      setSettlementError(true)
+    } finally {
+      setSavingSettlement(false)
+    }
+  }
 
   // tag name(lowercased)→ color 字典,跟 TransactionRow 用同样模式
   const tagColorByName = useMemo(() => buildTagColorMap(tags), [tags])
@@ -59,7 +134,7 @@ export function TransactionDetailDialog({
       : tx?.tx_type === 'income'
         ? 'text-income'
         : 'text-foreground'
-  const typeLabel = tx ? t(`enum.txType.${tx.tx_type}`) : ''
+  const typeLabel = debtKind ? t(`recording.debt.${debtKind}`) : tx ? t(`enum.txType.${tx.tx_type}`) : ''
   const accountText = tx
     ? tx.tx_type === 'transfer'
       ? `${tx.from_account_name || '-'} → ${tx.to_account_name || '-'}`
@@ -123,6 +198,19 @@ export function TransactionDetailDialog({
 
             {/* 字段列表 */}
             <div className="flex flex-col divide-y divide-border/40 px-6">
+              {tx.financial_details?.reimbursable && (
+                <DetailRow icon={<Hash className="h-4 w-4" />}
+                  label={t('recording.reimburse')}
+                  value={t(settlement?.reimbursement_closed ? 'recording.closedReimbursement' : 'recording.pendingReimbursement')} />
+              )}
+              {(tx.financial_details?.discount_minor ?? 0) > 0 && (
+                <DetailRow icon={<Hash className="h-4 w-4" />} label={t('recording.discount')}
+                  value={((tx.financial_details?.discount_minor ?? 0) / 100).toFixed(2)} />
+              )}
+              {(tx.financial_details?.fee_minor ?? 0) > 0 && (
+                <DetailRow icon={<Hash className="h-4 w-4" />} label={t('recording.fee')}
+                  value={((tx.financial_details?.fee_minor ?? 0) / 100).toFixed(2)} />
+              )}
               <DetailRow
                 icon={<Hash className="h-4 w-4" />}
                 label={t('detail.transaction.category')}
@@ -195,9 +283,59 @@ export function TransactionDetailDialog({
                 />
               ) : null}
             </div>
+            {(originalId || tx.financial_details?.settlement_kind) && (
+              <div className="mx-6 my-4 grid gap-2 border-t pt-3">
+                {tx.financial_details?.settlement_kind && (
+                  <p className="text-sm">
+                    {t(tx.financial_details.settlement_kind === 'refund' ? 'recording.registerRefund' : 'recording.registerReimbursement')}
+                  </p>
+                )}
+                {settlement && (settlement.reimbursable || settlement.receipts.length > 0) && (
+                  <div className="grid gap-1 text-sm">
+                    <span>{t('recording.received')} {(settlement.received_minor / 100).toFixed(2)}</span>
+                    <span>{t('recording.remaining')} {(settlement.remaining_minor / 100).toFixed(2)}</span>
+                    {settlement.excess_minor > 0 && <span>{t('recording.excess')} {(settlement.excess_minor / 100).toFixed(2)}</span>}
+                    {settlement.receipts.map((receipt) => (
+                      <div key={receipt.id} className="flex justify-between gap-2 text-muted-foreground">
+                        <span>{formatTransactionTime(receipt.happened_at, 'datetime')}</span>
+                        <span>{(receipt.received_minor / 100).toFixed(2)}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {settlementError && <p role="alert" className="text-sm text-destructive">{t('recording.settlementError')}</p>}
+                {canManage && originalId && ledgerId && (
+                  <div className="flex flex-wrap gap-2">
+                    <Button variant="outline" size="sm" onClick={() => recordReceipt('refund')}>
+                      {t('recording.registerRefund')}
+                    </Button>
+                    {tx.financial_details?.reimbursable && (
+                      <>
+                        <Button variant="outline" size="sm" onClick={() => recordReceipt('reimbursement_receipt')}>
+                          {t('recording.registerReimbursement')}
+                        </Button>
+                        <Button variant="outline" size="sm" disabled={!settlement || savingSettlement} onClick={() => void toggleClosure()}>
+                          {t(settlement?.reimbursement_closed ? 'recording.reopenReimbursement' : 'recording.closeReimbursement')}
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         ) : null}
 
+        {debt ? (
+          <div className="flex items-center justify-between gap-2 border-t border-border/60 px-6 py-3 text-sm">
+            <span>{t('recording.debtRemaining')} {(debt.remaining_minor / 100).toFixed(2)}</span>
+            {canManage && debt.remaining_minor > 0 ? (
+              <Button size="sm" variant="outline" onClick={recordDebtPayment}>
+                {t(debt.kind === 'borrow' ? 'recording.debt.repay' : 'recording.debt.collect')}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
         <DialogFooter className="flex flex-row items-center justify-end gap-2 border-t border-border/60 bg-muted/20 px-6 py-3">
           <Button variant="outline" size="sm" onClick={onClose}>
             {t('dialog.cancel')}

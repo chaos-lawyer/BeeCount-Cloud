@@ -73,6 +73,7 @@ def build(db: Session, ledger: Ledger) -> dict[str, Any]:
         ReadTxProjection.native_amount,
         ReadTxProjection.exclude_from_stats,
         ReadTxProjection.exclude_from_budget,
+        ReadTxProjection.financial_details,
     ).where(ReadTxProjection.ledger_id == ledger_id).order_by(
         ReadTxProjection.happened_at.desc(),
         ReadTxProjection.tx_index.desc(),
@@ -85,7 +86,7 @@ def build(db: Session, ledger: Ledger) -> dict[str, Any]:
          to_sid, to_name,
          tags_csv, tag_ids_json, attachments_json,
          tx_index, created_by,
-         currency_code, native_amount, exclude_from_stats, exclude_from_budget) = row
+         currency_code, native_amount, exclude_from_stats, exclude_from_budget, financial_details) = row
         item: dict[str, Any] = {
             "syncId": sync_id,
             "type": tx_type,
@@ -93,6 +94,7 @@ def build(db: Session, ledger: Ledger) -> dict[str, Any]:
             "happenedAt": _to_iso_utc(happened_at),
             "excludeFromStats": bool(exclude_from_stats),
             "excludeFromBudget": bool(exclude_from_budget),
+            "financialDetails": financial_details,
         }
         if note is not None:
             item["note"] = note

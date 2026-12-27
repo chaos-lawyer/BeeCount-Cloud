@@ -4,6 +4,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from .services.financial_details import FinancialDetails
+
 
 # 6 位 hex，开头必须有 #；字母大小写都接受，validator 会归一化成大写。
 _HEX6_PATTERN = re.compile(r"^#[0-9A-Fa-f]{6}$")
@@ -513,6 +515,7 @@ class ReadLedgerDetailOut(ReadLedgerOut):
 
 
 class ReadTransactionOut(BaseModel):
+    financial_details: FinancialDetails | None = None
     id: str
     tx_index: int
     tx_type: str
@@ -838,6 +841,7 @@ class WriteLedgerMetaUpdateRequest(WriteBaseRequest):
 
 
 class WriteTransactionCreateRequest(WriteBaseRequest):
+    financial_details: FinancialDetails | None = None
     tx_type: Literal["expense", "income", "transfer"] = "expense"
     amount: float
     happened_at: datetime
@@ -864,6 +868,7 @@ class WriteTransactionCreateRequest(WriteBaseRequest):
 
 
 class WriteTransactionUpdateRequest(WriteBaseRequest):
+    financial_details: FinancialDetails | None = None
     expected_revision: int | None = Field(default=None, ge=0)
     tx_type: Literal["expense", "income", "transfer"] | None = None
     amount: float | None = None

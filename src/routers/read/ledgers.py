@@ -13,6 +13,8 @@ from sqlalchemy import false as sa_false
 
 from ...money import round_currency_amount
 from ...schemas import ReadBudgetUsageOut
+from ...services.debts import debt_summary
+from ...services.settlements import pending_reimbursement_column, settled_expense_column, settlement_summary
 from ._shared import *  # noqa: F401,F403 — imports + helpers + router
 
 
@@ -245,6 +247,42 @@ def get_ledger(
     )
 
 
+@router.get("/ledgers/{ledger_external_id}/transactions/{tx_id}/settlement")
+def get_settlement(
+    ledger_external_id: str,
+    tx_id: str,
+    _scopes: set[str] = Depends(_READ_SCOPE_DEP),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    ledger, _ = _require_ledger(
+        db, user_id=current_user.id, ledger_external_id=ledger_external_id,
+        is_admin=_is_admin(current_user),
+    )
+    original = db.get(ReadTxProjection, (ledger.id, tx_id))
+    if original is None:
+        raise HTTPException(status_code=404, detail="Transaction not found")
+    return settlement_summary(db, original)
+
+
+@router.get("/ledgers/{ledger_external_id}/transactions/{tx_id}/debt")
+def get_debt(
+    ledger_external_id: str,
+    tx_id: str,
+    _scopes: set[str] = Depends(_READ_SCOPE_DEP),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    ledger, _ = _require_ledger(
+        db, user_id=current_user.id, ledger_external_id=ledger_external_id,
+        is_admin=_is_admin(current_user),
+    )
+    origin = db.get(ReadTxProjection, (ledger.id, tx_id))
+    if origin is None:
+        raise HTTPException(status_code=404, detail="Transaction not found")
+    return debt_summary(db, origin)
+
+
 @router.get("/ledgers/{ledger_external_id}/transactions", response_model=list[ReadTransactionOut])
 def list_transactions(
     ledger_external_id: str,
@@ -338,6 +376,7 @@ def list_transactions(
                 attachments=attachments,
                 exclude_from_stats=bool(row.exclude_from_stats),
                 exclude_from_budget=bool(row.exclude_from_budget),
+                financial_details=row.financial_details,
                 currency_code=row.currency_code,
                 native_amount=row.native_amount,
                 last_change_id=source_change_id,
@@ -614,7 +653,7 @@ def list_budgets_usage(
         # 预算金额本身是账本本位币,用量必须同计量单位:
         # 折本位币口径(0018)读 native_amount,NULL 回退 amount。
         base_q = select(func.coalesce(func.sum(
-            func.coalesce(ReadTxProjection.native_amount, ReadTxProjection.amount)
+            settled_expense_column()
         ), 0.0)).where(
             ReadTxProjection.ledger_id == ledger.id,
             ReadTxProjection.tx_type == "expense",
@@ -623,6 +662,7 @@ def list_budgets_usage(
             # D2: 预算用量仅看 exclude_from_budget,与 exclude_from_stats 独立。
             # 标记排除预算的交易不计入用量(total + category 共用此 base_q)。
             ReadTxProjection.exclude_from_budget == sa_false(),
+            ~pending_reimbursement_column(),
         )
         if (b.budget_type or "total") == "category" and b.category_sync_id:
             # parent + 所有 parent_sync_id 指向它的子分类

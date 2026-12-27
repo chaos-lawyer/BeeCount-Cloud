@@ -1,3 +1,4 @@
+import type { DebtSummary } from './types'
 import { API_BASE, authedGet, resolveApiUrl } from './http'
 import { extractApiError } from './errors'
 import type {
@@ -11,6 +12,7 @@ import type {
   ReadLedgerDetail,
   ReadTag,
   ReadTransaction,
+  SettlementSummary,
   SharedResourcesBundle,
   WorkspaceAccount,
   WorkspaceAnalytics,
@@ -20,6 +22,18 @@ import type {
   WorkspaceTransaction,
   WorkspaceTransactionPage
 } from './types'
+
+export function readDebt(token: string, ledgerId: string, originalId: string): Promise<DebtSummary> {
+  return authedGet<DebtSummary>(
+    `/read/ledgers/${encodeURIComponent(ledgerId)}/transactions/${encodeURIComponent(originalId)}/debt`, token,
+  )
+}
+
+export function readSettlement(token: string, ledgerId: string, originalId: string): Promise<SettlementSummary> {
+  return authedGet<SettlementSummary>(
+    `/read/ledgers/${encodeURIComponent(ledgerId)}/transactions/${encodeURIComponent(originalId)}/settlement`, token,
+  )
+}
 
 export async function fetchReadLedgers(token: string): Promise<ReadLedger[]> {
   return authedGet<ReadLedger[]>('/read/ledgers', token)

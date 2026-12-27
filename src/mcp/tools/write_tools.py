@@ -200,10 +200,15 @@ async def create_transaction(
     from_account: str | None = None, to_account: str | None = None,
     native_amount: float | None = None, exclude_from_stats: bool = False,
     exclude_from_budget: bool = False, idempotency_key: str | None = None,
+    financial_details=None,
 ) -> dict[str, Any]:
     from ..transaction_service import create_many
     raw = {key: value for key, value in locals().copy().items()
            if key not in {"user", "ledger_id", "time_zone", "idempotency_key", "create_many"}}
+    if financial_details is None:
+        raw.pop("financial_details")
+    else:
+        raw["financial_details"] = financial_details.model_dump()
     return await create_many(user, transactions=[raw], ledger_id=ledger_id,
                              time_zone=time_zone, idempotency_key=idempotency_key, single=True)
 
@@ -219,10 +224,13 @@ async def update_transaction(
     currency: str | None = None, native_amount: float | None = None,
     exclude_from_stats: bool | None = None, exclude_from_budget: bool | None = None,
     expected_revision: int | None = None,
+    financial_details=None,
 ) -> dict[str, Any]:
     from ..transaction_service import update_one
     raw = {key: value for key, value in locals().copy().items()
            if key not in {"user", "sync_id", "ledger_id", "update_one"}}
+    if financial_details is not None:
+        raw["financial_details"] = financial_details.model_dump()
     return await update_one(user, sync_id=sync_id, ledger_id=ledger_id, **raw)
 
 

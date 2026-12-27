@@ -222,7 +222,6 @@ def test_alembic_0029_upgrade_downgrade(monkeypatch, tmp_path):
     cfg.set_main_option("sqlalchemy.url", db_url)
 
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["0029_account_exclude_from_total"]
     rev_0029 = script.get_revision("0029_account_exclude_from_total")
     assert rev_0029 is not None
     assert rev_0029.down_revision == "0028_account_billing_day_rule"
@@ -283,6 +282,8 @@ def test_alembic_0029_upgrade_downgrade(monkeypatch, tmp_path):
         alembic_command.upgrade(cfg, "head")
         cols_head = {c["name"] for c in sa.inspect(engine).get_columns("user_account_projection")}
         assert "exclude_from_total" in cols_head
+        tx_columns = {c["name"] for c in sa.inspect(engine).get_columns("read_tx_projection")}
+        assert "financial_details" in tx_columns
     finally:
         engine.dispose()
 

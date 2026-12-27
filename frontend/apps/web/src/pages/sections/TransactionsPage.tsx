@@ -1,3 +1,4 @@
+import { financialAmounts, financialInputAmount } from '@beecount/web-features'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate as useNavigateRR, useSearchParams } from 'react-router-dom'
 
@@ -1295,8 +1296,12 @@ export function TransactionsPage() {
     // 非转账交易必须选分类(transfer 自动归虚拟"转账"分类,server 处理)。
     // mobile 端 transaction_editor_page 也强制必选,跨端一致避免 ungrouped tx
     // 污染分类统计。
-    if (txForm.tx_type !== 'transfer' && !txForm.category_name.trim()) {
+    if (txForm.tx_type !== 'transfer' && !txForm.financial_details?.settlement_kind && !txForm.category_name.trim()) {
       setErrorNotice(t('transactions.error.categoryRequired'))
+      return false
+    }
+    if (txForm.financial_details?.settlement_kind && !txForm.account_name.trim()) {
+      setErrorNotice(t('recording.receivingAccountRequired'))
       return false
     }
     if (txForm.tx_type === 'transfer') {
@@ -1345,7 +1350,12 @@ export function TransactionsPage() {
       // 「只改备注被今日汇率重算」的快照漂移;改回本位币显式发 base+amount)。
       // 拉不到汇率阻断保存(绝不静默 1:1,与 App L8 一致)。transfer 不带。
       let currencyFields: { currency_code?: string; native_amount?: number } = {}
-      const submitAmount = Number(txForm.amount || 0)
+      const adjustment = financialAmounts(txForm)
+      if (!adjustment) {
+        setErrorNotice(t('transactions.error.amountInvalid'))
+        return false
+      }
+      const submitAmount = adjustment.amount
       if (!isTransfer) {
         try {
           const resolved = await resolveCurrencyFields({
@@ -1364,7 +1374,8 @@ export function TransactionsPage() {
 
       const payload = {
         tx_type: txForm.tx_type,
-        amount: Number(txForm.amount || 0),
+        amount: submitAmount,
+        financial_details: adjustment.details,
         happened_at: txForm.happened_at || new Date().toISOString(),
         note: txForm.note || null,
         category_name: isTransfer ? null : categoryName || null,
@@ -1931,7 +1942,8 @@ export function TransactionsPage() {
                     editingId: tx.id,
                     editingOwnerUserId: tx.created_by_user_id || '',
                     tx_type: tx.tx_type,
-                    amount: String(tx.amount),
+                    amount: financialInputAmount(tx),
+        financial_details: tx.financial_details || null,
                     happened_at: tx.happened_at,
                     note: tx.note || '',
                     category_id: tx.category_id || '',

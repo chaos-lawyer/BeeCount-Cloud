@@ -240,3 +240,41 @@ export async function* streamExecuteImport(
 export async function cancelImport(token: string, importToken: string): Promise<void> {
   await authedDelete(`/import/${encodeURIComponent(importToken)}`, token)
 }
+
+export type QianJiPreview = Record<string, {
+  source_records: number
+  by_disposition: { ready: number; clearing: number; history: number }
+}>
+
+export type QianJiApplied = Record<string, {
+  ledger_id: string
+  created: number
+  clearing: number
+  history: number
+  already_processed: number
+  new_change_id: number
+}>
+
+async function sendQianJiSource<T>(
+  token: string, action: 'preview' | 'apply', file: File, ledgerName?: string,
+): Promise<T> {
+  const body = new FormData()
+  body.append('file', file)
+  if (ledgerName) body.append('ledger_name', ledgerName)
+  const response = await fetch(`${API_BASE}/import/qianji/${action}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body,
+  })
+  if (!response.ok) throw await extractApiError(response)
+  const { ledgers } = (await response.json()) as { ledgers: T }
+  return ledgers
+}
+
+export function previewQianJiImport(token: string, file: File, ledgerName?: string) {
+  return sendQianJiSource<QianJiPreview>(token, 'preview', file, ledgerName)
+}
+
+export function applyQianJiImport(token: string, file: File, ledgerName?: string) {
+  return sendQianJiSource<QianJiApplied>(token, 'apply', file, ledgerName)
+}

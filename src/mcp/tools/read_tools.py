@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from ...database import SessionLocal
 from ...models import (
     Ledger,
+    QianJiMigrationRecord,
     ReadBudgetProjection,
     ReadTxProjection,
     User,
@@ -99,6 +100,7 @@ def _serialize_tx(row: ReadTxProjection, category_name: str | None) -> dict[str,
         "native_amount": row.native_amount,
         "exclude_from_stats": bool(row.exclude_from_stats),
         "exclude_from_budget": bool(row.exclude_from_budget),
+        "financial_details": row.financial_details,
         "created_by_user_id": row.created_by_user_id,
         "last_edited_by_user_id": row.last_edited_by_user_id,
     }
@@ -164,6 +166,7 @@ def list_transactions(
     account_id: str | None = None,
     tag_id: str | None = None,
     time_zone: str | None = None,
+    reimbursable_only: bool = False,
 ) -> dict[str, Any]:
     """查询交易,支持多维筛选。
 
@@ -186,6 +189,8 @@ def list_transactions(
                        category_ids=category_ids, include_children=include_children,
                        direct_only=direct_only, include_excluded=include_excluded,
                        account_id=account_id, tag_id=tag_id, time_zone=time_zone)
+        if reimbursable_only:
+            filters["reimbursable_only"] = True
         signature = fingerprint(filters)
         current_revision = revision(db, [led.id], led.user_id)
         continuation = decode_cursor(cursor) if cursor else None
@@ -193,6 +198,11 @@ def list_transactions(
                              or continuation.get("revision") != current_revision):
             raise ValueError("CURSOR_INVALIDATED: filters, permissions or data changed; restart the query")
         query = select(ReadTxProjection).where(ReadTxProjection.ledger_id == led.id)
+        if reimbursable_only:
+            query = query.where(
+                ReadTxProjection.tx_type == "expense",
+                ReadTxProjection.financial_details["reimbursable"].as_boolean().is_(True),
+            )
         if not include_excluded:
             query = query.where(ReadTxProjection.exclude_from_stats.is_(False))
         if tx_type:
@@ -305,6 +315,47 @@ def list_transactions(
             "items": [{**_serialize_tx(r, r.category_name), "ledger_id": led.external_id,
                        "currency_code": r.currency_code or led.currency} for r in rows],
         }
+
+
+def get_settlement(user: User, ledger_id: str, original_id: str) -> dict[str, Any]:
+    from ...services.settlements import settlement_summary
+
+    with SessionLocal() as db:
+        ledger = _resolve_ledger(db, user.id, ledger_id)
+        row = db.get(ReadTxProjection, (ledger.id, original_id)) if ledger else None
+        if row is None:
+            raise ValueError("Original transaction not found")
+        return settlement_summary(db, row)
+
+
+def get_migration_status(user: User, ledger_id: str) -> dict[str, Any]:
+    with SessionLocal() as db:
+        ledger = _resolve_ledger(db, user.id, ledger_id)
+        if ledger is None or ledger.user_id != user.id:
+            raise ValueError("Owned ledger not found")
+        source = QianJiMigrationRecord
+        counts = dict(db.execute(
+            select(source.disposition, func.count()).where(source.ledger_id == ledger.id)
+            .group_by(source.disposition),
+        ).all())
+        return {
+            "ledger_id": ledger.external_id,
+            "source_records": sum(counts.values()),
+            "created": counts.get("ready", 0) + counts.get("clearing", 0),
+            "clearing": counts.get("clearing", 0),
+            "history": counts.get("history", 0),
+        }
+
+
+def get_debt(user: User, ledger_id: str, original_id: str) -> dict[str, Any]:
+    from ...services.debts import debt_summary
+
+    with SessionLocal() as db:
+        ledger = _resolve_ledger(db, user.id, ledger_id)
+        row = db.get(ReadTxProjection, (ledger.id, original_id)) if ledger else None
+        if row is None:
+            raise ValueError("Debt transaction not found")
+        return debt_summary(db, row)
 
 
 def get_transaction(user: User, sync_id: str, ledger_id: str | None = None) -> dict[str, Any] | None:
@@ -513,7 +564,7 @@ def get_analytics_summary(
                     calculation=dict(currency="ledger base; native_amount falls back to amount",
                                      exclude_from_stats=True, month_start_day=led.month_start_day,
                                      tz_offset_minutes=tz_offset_minutes,
-                                     refund_policy="income and expense stay separate; no inferred refund pairing"))
+                                     refund_policy="explicit settlements reduce original expenses; excess counts in the receipt period"))
 
 
 def search(user: User, *, q: str, limit: int = 20) -> list[dict[str, Any]]:

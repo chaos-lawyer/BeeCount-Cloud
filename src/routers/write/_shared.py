@@ -568,7 +568,10 @@ async def _commit_create_tx_fast(
         lock_ledger_for_materialize(db, ledger.id)
         now = _utcnow()
         # 空 snapshot 跑 mutator —— 只为复用其字段规范化 + actor 标记逻辑。
-        _snap, tx_id = _mutate_create_tx({"items": [], "count": 0}, mutate_payload)
+        try:
+            _snap, tx_id = _mutate_create_tx({"items": [], "count": 0}, mutate_payload)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         new_item = _snap["items"][0]
 
         change_row = SyncChange(
@@ -747,7 +750,10 @@ async def _commit_write_fast_tx(
             from ...snapshot_mutator import update_transaction
             # 构造最小 snapshot 让 mutator 跑逻辑(只有 1 个 item)
             minimal_snap = {"items": [prev_item], "count": 1}
-            minimal_snap = update_transaction(minimal_snap, tx_id, mutate_payload)
+            try:
+                minimal_snap = update_transaction(minimal_snap, tx_id, mutate_payload)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
             new_item = minimal_snap["items"][0]
 
             change_row = SyncChange(
@@ -904,6 +910,7 @@ def _projection_row_to_tx_dict(row: ReadTxProjection) -> dict[str, Any]:
     # 保留原值,且新 SyncChange payload 用 camelCase 携带它们。
     item["excludeFromStats"] = bool(row.exclude_from_stats)
     item["excludeFromBudget"] = bool(row.exclude_from_budget)
+    item["financialDetails"] = row.financial_details
     # v30 交易级多币种:必须带上两字段(与 snapshot_builder.build 对齐)。这是
     # web PATCH update_tx 快路径的 prev_item —— 漏了它,mutator 的 rescale
     # 守卫(nativeAmount in item)永不触发,upsert 会把外币交易的 currency_code/

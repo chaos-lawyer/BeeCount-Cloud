@@ -6,7 +6,7 @@ from typing import Any
 
 def full_transaction_change(item: dict[str, Any]) -> dict[str, Any]:
     """Explicit empty values distinguish a complete web record from a mobile patch."""
-    return {"note": None, "tags": "", "tagIds": [], **item}
+    return {"note": None, "tags": "", "tagIds": [], "financialDetails": None, **item}
 
 
 def normalize_transaction_accounts(payload: dict[str, Any]) -> dict[str, Any]:
@@ -19,4 +19,8 @@ def normalize_transaction_accounts(payload: dict[str, Any]) -> dict[str, Any]:
     # 显式 null 也写入同步事件，告诉已保存旧字段的设备清理关联。
     for key in inactive:
         result[key] = None
+    details = result.get("financialDetails")
+    if isinstance(details, dict) and details.get("settlement_kind"):
+        result["excludeFromStats"] = True
+        result["excludeFromBudget"] = True
     return result

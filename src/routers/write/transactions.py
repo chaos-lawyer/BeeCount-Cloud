@@ -29,7 +29,9 @@ async def create_tx(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> WriteCommitMeta:
-    payload = req.model_dump(mode="json")
+    payload = req.model_dump(
+        mode="json", exclude={"financial_details"} if req.financial_details is None else set(),
+    )
     ledger, replay = _prepare_write(
         db=db,
         current_user=current_user,

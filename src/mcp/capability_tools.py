@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ..services.financial_details import transfer_debit
+
 from datetime import datetime, timezone
 from typing import Any, Literal
 from uuid import uuid4
@@ -449,7 +451,10 @@ def get_account_balances(
                     "transfer_in",
                     "transfer_out",
                 }:
-                    slots[owner, identifier][key] += amount
+                    slots[owner, identifier][key] += (
+                        transfer_debit(amount, row.financial_details)
+                        if key == "transfer_out" else amount
+                    )
         totals = {}
         for slot in slots.values():
             slot["balance"] = (

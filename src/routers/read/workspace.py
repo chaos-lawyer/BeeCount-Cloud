@@ -18,6 +18,8 @@ from ._category_hierarchy import (
 )
 from ...models import ExchangeRateCache, UserExchangeRateProjection
 from ...money import round_currency_amount
+from ...services.financial_details import transfer_debit, transfer_debit_column, transfer_fee_column
+from ...services.settlements import pending_reimbursement_column, settled_expense_column, settlement_excess_column
 
 # ---------------------------------------------------------------------------
 # 净值历史 — 响应 schema
@@ -225,6 +227,7 @@ def list_workspace_transactions(
                 attachments=attachments,
                 exclude_from_stats=bool(row.exclude_from_stats),
                 exclude_from_budget=bool(row.exclude_from_budget),
+                financial_details=row.financial_details,
                 currency_code=row.currency_code,
                 native_amount=row.native_amount,
                 last_change_id=change_id,
@@ -609,7 +612,9 @@ def list_workspace_accounts(
         select(
             ReadTxProjection.from_account_sync_id,
             func.count().label("cnt"),
-            func.coalesce(func.sum(ReadTxProjection.amount), 0.0).label("amt"),
+            func.coalesce(func.sum(transfer_debit_column(
+                ReadTxProjection.amount, ReadTxProjection.financial_details,
+            )), 0.0).label("amt"),
         ).where(
             ReadTxProjection.ledger_id.in_(ledger_internal_ids),
             ReadTxProjection.tx_type == "transfer",
@@ -1041,22 +1046,33 @@ def workspace_analytics(
         ledger_owner_by_id = {l.id: l.user_id for l in ledgers}
         hierarchies = load_owner_hierarchies(db, set(ledger_owner_by_id.values()))
 
+        from sqlalchemy import case
+
+        details = ReadTxProjection.financial_details
+        native = func.coalesce(ReadTxProjection.native_amount, ReadTxProjection.amount)
+        fee = transfer_fee_column(details)
+        has_fee = (ReadTxProjection.tx_type == "transfer") & (fee > 0)
+        receipt = ReadTxProjection.settlement_origin_id.is_not(None)
+        excess = settlement_excess_column()
+        fee_in_ledger_currency = fee * func.coalesce(native / func.nullif(ReadTxProjection.amount, 0), 1.0)
         tx_query = select(
             ReadTxProjection.ledger_id,
-            ReadTxProjection.tx_type,
+            case((has_fee, "expense"), else_=ReadTxProjection.tx_type),
             # 账本维度折本位币口径(0018):native_amount ?? amount。
-            func.coalesce(ReadTxProjection.native_amount, ReadTxProjection.amount),
+            case((has_fee, fee_in_ledger_currency), (receipt, excess),
+                 (ReadTxProjection.tx_type == "expense", settled_expense_column()), else_=native),
             ReadTxProjection.happened_at,
-            ReadTxProjection.category_sync_id,
-            ReadTxProjection.category_name,
-            ReadTxProjection.category_kind,
+            case((has_fee, None), else_=ReadTxProjection.category_sync_id),
+            case((has_fee, "手续费"), else_=ReadTxProjection.category_name),
+            case((has_fee, "expense"), else_=ReadTxProjection.category_kind),
         ).where(
             ReadTxProjection.ledger_id.in_(ledger_internal_ids),
             # exclude_from_stats=True 的交易不计入收支统计(D1);该端点所有
             # 数字(income/expense 汇总、series、分类排行、anomaly)都源自这一
             # 查询,故在此一处过滤即覆盖全部收支口径。余额/净值口径在
             # workspace_net_worth_history 端点,不受此过滤影响。
-            ReadTxProjection.exclude_from_stats == sa_false(),
+            ((ReadTxProjection.exclude_from_stats == sa_false()) & ~receipt) | (receipt & (excess > 0)),
+            ~pending_reimbursement_column(),
         )
         if start_at is not None:
             tx_query = tx_query.where(ReadTxProjection.happened_at >= start_at)
@@ -1437,6 +1453,7 @@ def workspace_net_worth_history(
             ReadTxProjection.account_sync_id,
             ReadTxProjection.from_account_sync_id,
             ReadTxProjection.to_account_sync_id,
+            ReadTxProjection.financial_details,
         )
         .where(ReadTxProjection.ledger_id.in_(ledger_internal_ids))
         .order_by(ReadTxProjection.happened_at.asc())
@@ -1444,7 +1461,7 @@ def workspace_net_worth_history(
 
     bal = dict(init_by_acc)
 
-    def _apply(tx_type, amt, acc, from_acc, to_acc):
+    def _apply(tx_type, amt, acc, from_acc, to_acc, financial_details):
         if tx_type == "income" and acc in bal:
             bal[acc] += amt
         elif tx_type == "expense" and acc in bal:
@@ -1452,7 +1469,7 @@ def workspace_net_worth_history(
         elif tx_type == "transfer":
             fa, ta = from_acc or acc, to_acc
             if fa in bal:
-                bal[fa] -= amt
+                bal[fa] -= transfer_debit(amt, financial_details)
             if ta in bal:
                 bal[ta] += amt
 
@@ -1489,6 +1506,7 @@ def workspace_net_worth_history(
         _apply(
             tx.tx_type, float(tx.amount or 0.0),
             tx.account_sync_id, tx.from_account_sync_id, tx.to_account_sync_id,
+            tx.financial_details,
         )
         last_bucket = bucket
     if last_bucket is not None:

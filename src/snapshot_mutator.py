@@ -343,6 +343,10 @@ def create_transaction(snapshot: dict, payload: dict) -> tuple[dict, str]:
     # serializer + projection.upsert_tx(读 excludeFromStats)对齐。create 默认 False。
     item["excludeFromStats"] = bool(payload.get("exclude_from_stats"))
     item["excludeFromBudget"] = bool(payload.get("exclude_from_budget"))
+    if "financial_details" in payload:
+        from .services.financial_details import financial_details_for
+
+        item["financialDetails"] = financial_details_for(tx_type, payload["financial_details"], item["amount"])
     _mark_entity_actor(item, payload, create=True)
     item = normalize_transaction_accounts(item)
 
@@ -400,6 +404,12 @@ def update_transaction(snapshot: dict, tx_id: str, payload: dict) -> dict:
                 item["nativeAmount"] = rescale_native_amount(
                     old_amount, old_native, new_amount)
         item["amount"] = new_amount
+    if "financial_details" in payload or "tx_type" in payload or item.get("financialDetails"):
+        from .services.financial_details import financial_details_for
+
+        item["financialDetails"] = financial_details_for(
+            str(item["type"]), payload.get("financial_details", item.get("financialDetails")), item["amount"],
+        )
     if payload.get("native_amount") is not None:
         # 显式传入优先(Web 折算录入);None = 不变。
         item["nativeAmount"] = _to_float(payload.get("native_amount"))

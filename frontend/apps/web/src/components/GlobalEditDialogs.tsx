@@ -1,3 +1,4 @@
+import { defaultFinancialDetails, financialAmounts, financialInputAmount } from '@beecount/web-features'
 import { useCallback, useEffect, useState } from 'react'
 
 import {
@@ -159,7 +160,8 @@ export function GlobalEditDialogs() {
         editingId: tx.id,
         editingOwnerUserId: tx.created_by_user_id || '',
         tx_type: tx.tx_type,
-        amount: String(tx.amount),
+        amount: financialInputAmount(tx),
+        financial_details: tx.financial_details || null,
         happened_at: tx.happened_at,
         // v30 多币种:回显该笔币种 + 原币种(提交时币种未变不发字段,金额
         // 变更折算由 server L14 隐含汇率联动,防快照漂移)
@@ -207,6 +209,23 @@ export function GlobalEditDialogs() {
       setEditTxForm({
         ...defaults,
         happened_at: prefill?.happenedAt || defaults.happened_at,
+        ...(prefill?.settlement ? {
+          tx_type: 'income',
+          category_kind: 'income',
+          currency: prefill.currency || '',
+          financial_details: { ...defaultFinancialDetails, ...prefill.settlement },
+        } : {}),
+        ...(prefill?.debtPayment ? {
+          tx_type: 'transfer',
+          category_kind: 'transfer',
+          currency: prefill.currency || '',
+          from_account_name: prefill.debtPayment.fromAccount,
+          to_account_name: prefill.debtPayment.toAccount,
+          financial_details: {
+            ...defaultFinancialDetails, debt_kind: prefill.debtPayment.kind,
+            debt_origin_id: prefill.debtPayment.originalId,
+          },
+        } : {}),
       })
       await loadRefsForLedger(ledgerId)
       setEditTxOpen(true)
@@ -228,13 +247,18 @@ export function GlobalEditDialogs() {
       notifyError(new Error(t('transactions.error.ledgerRequired')))
       return false
     }
-    const amountNum = Number((editTxForm.amount || '').toString().trim())
-    if (!Number.isFinite(amountNum) || amountNum <= 0) {
+    const adjustment = financialAmounts(editTxForm)
+    if (!adjustment) {
       notifyError(new Error(t('transactions.error.amountInvalid')))
       return false
     }
-    if (editTxForm.tx_type !== 'transfer' && !editTxForm.category_name.trim()) {
+    const amountNum = adjustment.amount
+    if (editTxForm.tx_type !== 'transfer' && !editTxForm.financial_details?.settlement_kind && !editTxForm.category_name.trim()) {
       notifyError(new Error(t('transactions.error.categoryRequired')))
+      return false
+    }
+    if (editTxForm.financial_details?.settlement_kind && !editTxForm.account_name.trim()) {
+      notifyError(new Error(t('recording.receivingAccountRequired')))
       return false
     }
     if (editTxForm.tx_type === 'transfer') {
@@ -303,6 +327,7 @@ export function GlobalEditDialogs() {
     const payload = {
       tx_type: editTxForm.tx_type,
       amount: amountNum,
+      financial_details: adjustment.details,
       happened_at: editTxForm.happened_at,
       note: editTxForm.note.trim() || null,
       category_id: resolvedCategoryId,
