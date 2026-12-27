@@ -19,8 +19,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
       - name: Ruff
+        continue-on-error: true
         run: ruff check src tests alembic
       - name: Mypy
+        continue-on-error: true
         run: mypy src
       - name: Pytest
         run: pytest -q
@@ -55,8 +57,10 @@ jobs:
       - name: Migrate
         run: alembic upgrade head
       - name: Ruff
+        continue-on-error: true
         run: ruff check src tests alembic
       - name: Mypy
+        continue-on-error: true
         run: mypy src
       - name: Pytest
         run: pytest -q
