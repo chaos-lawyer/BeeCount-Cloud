@@ -1,9 +1,6 @@
 name: ci
 
 on:
-  push:
-    branches:
-      - feat/financial-operations
   workflow_dispatch:
 
 jobs:
