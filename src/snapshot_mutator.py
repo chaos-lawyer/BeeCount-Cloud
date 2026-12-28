@@ -104,6 +104,7 @@ _ACCOUNT_OPTIONAL_FIELD_MAP: tuple[tuple[str, str, str], ...] = (
     ("payment_due_day", "paymentDueDay", "int"),
     ("billing_day_rule", "billingDayRule", "billing_day_rule"),
     ("bank_name", "bankName", "str"),
+    ("brand_icon", "brandIcon", "str"),
     ("card_last_four", "cardLastFour", "str"),
     # 账户隐藏(issue #240):Web create/update 请求体带 hidden(bool)时才写;
     # 不带 key → 保留原值(不冲掉已有隐藏标记,契约对齐 mobile push 的 merge

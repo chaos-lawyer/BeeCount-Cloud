@@ -40,6 +40,12 @@ const serviceBrands: readonly AccountBrand[] = [
   {"key": "freshippo", "chinese": "盒马", "traditional": "盒馬", "english": "Freshippo", "aliases": ["盒马鲜生", "盒馬鮮生"]},
 ]
 
+export const accountBrands = [...accountBanks, ...serviceBrands]
+
+export function getAccountBrand(key?: string | null) {
+  return accountBrands.find((brand) => brand.key === key)
+}
+
 export function bankBrandLabel(brand: AccountBrand, locale: string): string {
   if (!locale.startsWith('zh')) return brand.english
   return /(?:TW|HK|Hant)/i.test(locale) ? brand.traditional : brand.chinese
@@ -69,7 +75,9 @@ function matchBrand(input: string | null | undefined, catalog: readonly AccountB
   return best
 }
 
-export function resolveAccountBrand(type: string, name?: string, bankName?: string | null) {
+export function resolveAccountBrand(type: string, name?: string, bankName?: string | null, brandIcon?: string | null) {
+  const selected = getAccountBrand(brandIcon)
+  if (selected) return selected
   if (type === 'cash' || type === 'vehicle' || type === 'real_estate') return undefined
   const bankType = ['bank_card', 'credit_card', 'deposit', 'investment', 'loan', 'other'].includes(type)
   const bank = bankType ? matchBrand(bankName, accountBanks) ?? matchBrand(name, accountBanks) : undefined

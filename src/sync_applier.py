@@ -134,6 +134,7 @@ _USER_MERGE_SPECS: dict[str, _MergeSpec] = {
         ("paymentDueDay", "payment_due_day"),
         ("billingDayRule", "billing_day_rule"),
         ("bankName", "bank_name"),
+        ("brandIcon", "brand_icon"),
         ("cardLastFour", "card_last_four"),
         # 账户隐藏(issue #240):payload 键 hidden(camelCase 同名,跟 App
         # serializeAccount 对齐)。缺键时 _merge_from_spec 从 existing 行补齐,

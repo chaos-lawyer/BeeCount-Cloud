@@ -743,6 +743,7 @@ class UserAccountProjection(Base):
     # Web 端按默认 'next_cycle'(计入下期)回退。
     billing_day_rule: Mapped[str | None] = mapped_column(String(32), nullable=True)
     bank_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    brand_icon: Mapped[str | None] = mapped_column(Text, nullable=True)
     card_last_four: Mapped[str | None] = mapped_column(String(8), nullable=True)
     source_change_id: Mapped[int] = mapped_column(BigInteger, default=0)
     # 账户隐藏(issue #240)。default false:既有行升级后不隐藏,旧 App 不发该

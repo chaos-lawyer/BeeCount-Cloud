@@ -704,6 +704,7 @@ def list_workspace_accounts(
                 payment_due_day=acct.payment_due_day,
                 billing_day_rule=acct.billing_day_rule,
                 bank_name=acct.bank_name,
+                brand_icon=acct.brand_icon,
                 card_last_four=acct.card_last_four,
                 hidden=acct.hidden,
                 exclude_from_total=acct.exclude_from_total,

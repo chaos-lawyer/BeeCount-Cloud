@@ -1491,6 +1491,8 @@ const zhCN = {
   'accounts.credit.statement.scopeFootnote': '口径说明：Web 工作区聚合包含全部可见账本（含加入的共享账本），App 端仅统计自有账本，跨端金额可能存在口径差异；按已记流水与设定账单日估算，账单日后的消费与还款计入下期，实际应还以银行为准。',
   'accounts.credit.statement.truncatedWarn': '该账户账期内流水过多已触发拉取上限，本期应还可能存在偏差。',
   'accounts.field.bankName': '开户行',
+  'accounts.field.brandIcon': '账户图标',
+  'accounts.field.brandIconAuto': '自动匹配',
   'accounts.field.bankNameHint': '如:招商银行',
   'accounts.field.cardLastFour': '卡号后四位',
   'accounts.field.note': '备注',

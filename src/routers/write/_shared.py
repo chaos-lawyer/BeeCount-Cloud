@@ -756,6 +756,21 @@ async def _commit_write_fast_tx(
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
             new_item = minimal_snap["items"][0]
 
+            # Older Web clients may send a changed name without the corresponding ID.
+            for request_name, request_id, item_name, item_id in (
+                ("account_name", "account_id", "accountName", "accountId"),
+                ("from_account_name", "from_account_id", "fromAccountName", "fromAccountId"),
+                ("to_account_name", "to_account_id", "toAccountName", "toAccountId"),
+            ):
+                if (
+                    request_name in mutate_payload
+                    and request_id not in mutate_payload
+                    and new_item.get(item_name) != prev_item.get(item_name)
+                ):
+                    new_item[item_id] = projection.resolve_account_sync_id_by_name(
+                        db, user_id=ledger.user_id, name=new_item.get(item_name),
+                    )
+
             change_row = SyncChange(
                 user_id=ledger.user_id,
                 ledger_id=ledger.id,

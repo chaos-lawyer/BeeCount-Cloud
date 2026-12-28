@@ -1449,6 +1449,8 @@ const en = {
   'accounts.credit.statement.scopeFootnote': 'Scope note: Web aggregates across all visible workspace ledgers (including joined shared ledgers), whereas the mobile app excludes non-owned shared ledgers — cross-client totals may differ. Estimated from recorded transactions and billing day; spending/repayments after the billing day apply to the next cycle. Refer to your bank statement for exact amounts.',
   'accounts.credit.statement.truncatedWarn': 'Transaction fetch hit the safety page cap; statement estimate may be incomplete.',
   'accounts.field.bankName': 'Bank Name',
+  'accounts.field.brandIcon': 'Account icon',
+  'accounts.field.brandIconAuto': 'Automatic',
   'accounts.field.bankNameHint': 'e.g. Bank of America',
   'accounts.field.cardLastFour': 'Card Last 4',
   'accounts.field.note': 'Note',

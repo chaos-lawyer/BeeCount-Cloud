@@ -62,6 +62,7 @@ class SharedAccountItem(BaseModel):
     payment_due_day: int | None
     billing_day_rule: str | None = None
     bank_name: str | None
+    brand_icon: str | None = None
     card_last_four: str | None
     # 账户隐藏(issue #240)与不计入总资产(BeeCount #651):默认 False 兼容旧客户端;
     # 新端 Editor 选择器据此过滤私人/隐藏账户,同时保留 sync_id 供历史账单回显名称。
@@ -152,6 +153,7 @@ def get_shared_resources(
                 payment_due_day=a.payment_due_day,
                 billing_day_rule=a.billing_day_rule,
                 bank_name=a.bank_name,
+                brand_icon=a.brand_icon,
                 card_last_four=a.card_last_four,
                 hidden=bool(a.hidden),
                 exclude_from_total=bool(a.exclude_from_total),
