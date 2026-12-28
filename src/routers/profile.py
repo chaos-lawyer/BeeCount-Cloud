@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..concurrency import lock_sqlite_writer
 from ..config import get_settings
 from ..database import get_db
 from ..deps import get_current_user, require_any_scopes
@@ -43,7 +44,7 @@ async def _broadcast_profile_change(
             logger.info("avatar_sync: ws_manager unavailable, skip broadcast user=%s", user_id)
             return
         message = {"type": "profile_change", **payload}
-        logger.info("avatar_sync: broadcast profile_change user=%s payload=%s", user_id, payload)
+        logger.info("avatar_sync: broadcast profile_change user=%s", user_id)
         await ws_manager.broadcast_to_user(user_id, message)
         logger.info("avatar_sync: broadcast done user=%s", user_id)
     except Exception as exc:  # noqa: BLE001
@@ -122,7 +123,7 @@ def _parse_appearance_json(raw: str | None) -> dict | None:
     try:
         parsed = json.loads(stripped)
     except (ValueError, TypeError):
-        logger.warning("profile appearance_json parse failed: %s", stripped[:80])
+        logger.warning("profile appearance_json parse failed")
         return None
     return parsed if isinstance(parsed, dict) else None
 
@@ -135,7 +136,7 @@ def _dump_appearance_json(value: dict | None) -> str | None:
 
 
 def _patched_appearance(saved_json: str | None, req: UserProfilePatchRequest) -> str | None:
-    if req.appearance is None and req.recording_category_sort is None:
+    if req.appearance is None and req.recording_category_sort is None and req.account_groups is None:
         return saved_json
     saved = _parse_appearance_json(saved_json) or {}
     incoming = req.appearance
@@ -147,6 +148,20 @@ def _patched_appearance(saved_json: str | None, req: UserProfilePatchRequest) ->
         appearance[key] = saved[key]
     if req.recording_category_sort is not None:
         appearance[key] = req.recording_category_sort
+    # This list has its own revision. A full appearance update from an older
+    # client (including an explicit theme reset) must never replace it.
+    appearance.pop("account_groups", None)
+    layout = saved.get("account_groups")
+    if not isinstance(layout, dict) or not isinstance(layout.get("version"), int):
+        layout = None
+    if req.account_groups is not None:
+        version = layout["version"] if layout else 0
+        if req.account_groups.version != version:
+            raise HTTPException(status_code=409, detail="ACCOUNT_GROUPS_CHANGED")
+        layout = req.account_groups.model_dump()
+        layout["version"] = version + 1
+    if layout is not None:
+        appearance["account_groups"] = layout
     return _dump_appearance_json(appearance)
 
 
@@ -190,6 +205,7 @@ async def patch_my_profile(
     db: Session = Depends(get_db),
 ) -> UserProfileOut:
     # Serialize profile patches per account, also when its profile does not exist yet.
+    lock_sqlite_writer(db)
     db.execute(select(User.id).where(User.id == current_user.id).with_for_update())
     profile = db.scalar(select(UserProfile).where(UserProfile.user_id == current_user.id))
     now = datetime.now(timezone.utc)
@@ -216,7 +232,7 @@ async def patch_my_profile(
             profile.income_is_red = req.income_is_red
         if req.theme_primary_color is not None:
             profile.theme_primary_color = req.theme_primary_color
-        if req.appearance is not None or req.recording_category_sort is not None:
+        if req.appearance is not None or req.recording_category_sort is not None or req.account_groups is not None:
             profile.appearance_json = _patched_appearance(profile.appearance_json, req)
         if req.ai_config is not None:
             profile.ai_config_json = _dump_appearance_json(req.ai_config)
@@ -226,12 +242,12 @@ async def patch_my_profile(
     db.commit()
     db.refresh(profile)
     logger.info(
-        "profile_patch: user=%s display_name=%s income_is_red=%s theme=%s appearance=%s ai_config_len=%s avatar_version=%s primary_currency=%s",
+        "profile_patch: user=%s display_name=%s income_is_red=%s theme=%s appearance_len=%s ai_config_len=%s avatar_version=%s primary_currency=%s",
         current_user.id,
         profile.display_name,
         profile.income_is_red,
         profile.theme_primary_color,
-        profile.appearance_json,
+        len(profile.appearance_json or ""),
         len(profile.ai_config_json or ""),
         profile.avatar_version,
         profile.primary_currency,
@@ -246,7 +262,9 @@ async def patch_my_profile(
             "display_name": profile.display_name,
             "income_is_red": profile.income_is_red,
             "theme_primary_color": profile.theme_primary_color,
-            "appearance": appearance,
+            # Both clients refetch /profile/me. Keep thumbnail data out of WS events.
+            "appearance": {k: v for k, v in appearance.items() if k != "account_groups"}
+            if appearance else None,
             "primary_currency": profile.primary_currency,
             # ai_config 可能很大(providers 数组里若干对象),WS payload 不塞,
             # 客户端收到 profile_change 自己拉 /profile/me 即可。

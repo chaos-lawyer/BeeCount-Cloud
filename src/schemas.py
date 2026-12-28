@@ -4,6 +4,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from .services.account_icons import AccountGroupLayout, AccountIcon, validate_icon
 from .services.financial_details import FinancialDetails
 
 
@@ -100,6 +101,7 @@ class UserProfilePatchRequest(BaseModel):
     income_is_red: bool | None = None
     theme_primary_color: str | None = None
     appearance: dict | None = None
+    account_groups: AccountGroupLayout | None = None
     recording_category_sort: Literal["custom", "count", "recent"] | None = None
     ai_config: dict | None = None
     primary_currency: str | None = Field(default=None, pattern=r"^[A-Za-z]{3,8}$")
@@ -247,6 +249,15 @@ class SyncChangeIn(BaseModel):
     # 'ledger' = budget/transaction/ledger 等 ledger-scoped
     # 老 mobile 不发该字段;server 兜底按 entity_type 推断,不依赖 client 一定填对。
     scope: str | None = None
+
+    @field_validator("payload")
+    @classmethod
+    def account_artwork(cls, payload: dict, info) -> dict:
+        if info.data.get("entity_type") == "account" and payload.get("brandIcon") is not None:
+            if not isinstance(payload["brandIcon"], str):
+                raise ValueError("Invalid account icon")
+            validate_icon(payload["brandIcon"])
+        return payload
 
 
 class SyncPushRequest(BaseModel):
@@ -918,7 +929,7 @@ class WriteAccountCreateRequest(WriteBaseRequest):
     payment_due_day: int | None = Field(default=None, ge=1, le=31)
     billing_day_rule: BillingDayRule | None = None
     bank_name: str | None = None
-    brand_icon: str | None = Field(default=None, pattern=r"^[a-z0-9]{1,32}$")
+    brand_icon: AccountIcon | None = None
     card_last_four: str | None = Field(default=None, max_length=8)
     # 账户隐藏(issue #240):新建一般为 false,留字段以备批量导入。写路径接线
     # (mutator / write handler)是 Task 4,本字段暂不生效。
@@ -937,7 +948,7 @@ class WriteAccountUpdateRequest(WriteBaseRequest):
     payment_due_day: int | None = Field(default=None, ge=1, le=31)
     billing_day_rule: BillingDayRule | None = None
     bank_name: str | None = None
-    brand_icon: str | None = Field(default=None, pattern=r"^[a-z0-9]{1,32}$")
+    brand_icon: AccountIcon | None = None
     card_last_four: str | None = Field(default=None, max_length=8)
     # None = 不改(PATCH exclude_unset)。写路径接线是 Task 4,本字段暂不生效。
     hidden: bool | None = None

@@ -538,6 +538,10 @@ def merge_with_existing_user(
     if existing is None:
         return payload
     merged = _merge_from_spec(spec, existing, payload)
+    # A missing key is a partial edit from an older client. Explicit null
+    # requests automatic icon matching again.
+    if entity_type == "account" and "brandIcon" in payload:
+        merged["brandIcon"] = payload["brandIcon"]
     # Old mobile clients may move a child using only parentName. Preserve the
     # existing ID for omissions/stale unresolved names, but honor an explicit
     # name that uniquely resolves to another root owned by this same user.

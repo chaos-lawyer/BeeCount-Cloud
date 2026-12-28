@@ -66,6 +66,7 @@ import {
   type CurrencyBucket,
 } from '@beecount/web-features'
 
+import { AccountGroupManager } from '../../components/dialogs/AccountGroupManager'
 import { NetWorthTrend } from '../../components/dashboard/NetWorthTrend'
 import { ASSET_VIEW_KEY, type AssetView } from '../../lib/assetViewPrefs'
 import { loadCreditCardStatementsBatch } from '../../lib/creditStatementLoader'
@@ -908,6 +909,8 @@ export function AccountsPage() {
         </Card>
       )}
       <AccountsPanel
+        accountGroups={profileMe?.appearance?.account_groups}
+        groupManagement={<AccountGroupManager rows={rows} />}
         form={form}
         rows={rows}
         canManage={canManageAccounts}

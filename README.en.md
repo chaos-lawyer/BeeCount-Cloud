@@ -28,6 +28,8 @@ Record an expense, find it in Transactions, then return to the dashboard to see 
 
 ### Assets and accounts
 
+Use **Manage groups** under Assets on the Web or **More → Account groups** on Android to organize accounts. Choose a built-in icon, an emoji or a local image for an account or group. Removing a group restores the default grouping and preserves balances and transactions. See [account artwork and group sync](./docs/account-brand-icons.md).
+
 ![Assets and accounts](./docs/screenshots/en-05-assets.png)
 
 ### Receipt attachments
