@@ -75,7 +75,8 @@ def validate_icon(value: str) -> str:
 
 AccountIcon = Annotated[str, AfterValidator(validate_icon)]
 DefaultGroup = Literal["daily", "liability", "investment", "fixed_receivable"]
-_SYSTEM_IDS = {*get_args(DefaultGroup), "ungrouped"}
+# Earlier releases allowed "ungrouped" as a custom ID. Use a disjoint namespace.
+_SYSTEM_IDS = {*get_args(DefaultGroup), "@ungrouped"}
 GroupId = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")]
 AccountId = Annotated[str, Field(min_length=1, max_length=255, pattern=r"^[^\s\x00-\x1f]+$")]
 
@@ -102,7 +103,7 @@ class AccountGroupLayout(BaseModel):
     version: int = Field(strict=True, ge=0, le=2**53 - 2)
     groups: list[CustomAccountGroup] = Field(max_length=100)
     default_icons: dict[DefaultGroup, AccountIcon] = Field(default_factory=dict)
-    group_order: list[GroupId] = Field(default_factory=list, max_length=105)
+    group_order: list[GroupId | Literal["@ungrouped"]] = Field(default_factory=list, max_length=105)
     account_order: list[AccountId] = Field(default_factory=list, max_length=5000)
     removed_defaults: list[DefaultGroup] = Field(default_factory=list, max_length=4)
 

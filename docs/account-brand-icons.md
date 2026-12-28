@@ -24,7 +24,7 @@ Read `appearance.account_groups` from `GET /api/v1/profile/me`. A missing layout
       {"id": "travel", "name": "旅行", "icon": "emoji:🧳", "account_ids": ["demo-wallet"]}
     ],
     "default_icons": {"daily": "gift"},
-    "group_order": ["travel", "ungrouped", "liability"],
+    "group_order": ["travel", "@ungrouped", "liability"],
     "account_order": ["demo-wallet", "demo-card"],
     "removed_defaults": ["daily"]
   }
@@ -33,7 +33,7 @@ Read `appearance.account_groups` from `GET /api/v1/profile/me`. A missing layout
 
 Cloud advertises the capability `asset_group_order_v1`. The three optional layout fields use stable IDs. Omitted keys preserve the stored value for older clients. Send an empty array to reset a field.
 
-- `group_order` orders custom group IDs, active default group keys and the virtual `ungrouped` section. A deleted custom group must be removed from the order.
+- `group_order` orders custom group IDs, active default group keys and the virtual `@ungrouped` section. A deleted custom group must be removed from the order.
 - `account_order` holds up to 5,000 distinct account sync IDs. Each section uses the relative order of its own members. Unranked accounts follow the existing local fallback order. Hidden and offline accounts retain their saved positions.
 - `removed_defaults` lists the default group keys that no longer assign accounts automatically. Remove a key from this list to restore that group with its previous icon.
 

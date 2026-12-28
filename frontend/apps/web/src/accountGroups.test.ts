@@ -37,13 +37,23 @@ const t = (key: string) => key
 afterEach(() => vi.unstubAllGlobals())
 
 describe('account display groups', () => {
+  it('keeps historical custom ID ungrouped separate from the fallback section', () => {
+    const groups = [{ ...layout.groups[0], id: 'ungrouped' }]
+    const sections = buildAccountSections(rows, {
+      ...layout, groups, removed_defaults: ['daily'], group_order: ['@ungrouped', 'ungrouped']
+    }, t)
+    expect(sections.map((g) => g.id)).toEqual(['@ungrouped', 'ungrouped'])
+    expect(sections[0].rows.map((r) => r.id)).toEqual(['e'])
+    expect(sections[1].name).toBe('Trips')
+  })
+
   it('can position empty custom and default groups before they gain accounts', () => {
     const settings: AccountGroups = { ...layout, removed_defaults: ['daily'], group_order: ['empty', 'investment', 'out'] }
     const list = buildAccountSections([], settings, t, { includeEmpty: true })
     expect(list.map((g) => g.id)).toEqual(['empty', 'investment', 'out', 'liability', 'fixed_receivable'])
     expect(buildAccountSections([], settings, t)).toEqual([])
     const populated = buildAccountSections([...rows, account('not-yet-synced', 'CNY', 250)], settings, t)
-    expect(populated.map((g) => g.id)).toEqual(['empty', 'out', 'ungrouped'])
+    expect(populated.map((g) => g.id)).toEqual(['empty', 'out', '@ungrouped'])
   })
 
   it('uses stable IDs, keeps hidden rows separate and preserves type, currency and excluded subtotals', () => {
@@ -95,12 +105,32 @@ describe('account display groups', () => {
     expect(reorderVisible(undefined, ['daily', 'out'], 0, 1)).toEqual(['out', 'daily'])
   })
 
+  it('reserves an unranked hidden account’s slot on the first reorder and keeps it after restoring', () => {
+    const accounts = [
+      account('b', 'CNY', 5, { name: 'Charlie' }),
+      account('h', 'CNY', 100, { name: 'Bravo', hidden: true }),
+      account('a', 'CNY', 10, { name: 'Alpha' }),
+      account('other', 'USD', 50, { hidden: true })
+    ]
+    const [section] = buildAccountSections(accounts, layout, t, { includeEmpty: true, includeHiddenSlots: true })
+    expect(section.accountSlots).toEqual(['a', 'h', 'b'])
+    expect(section.subtotals).toEqual([{ currency: 'CNY', value: 15 }])
+    const visible = section.rows.map((row) => row.id)
+    expect(visible).toEqual(['a', 'b'])
+    const order = reorderVisible(undefined, visible, 0, 1, section.accountSlots)
+    expect(order).toEqual(['b', 'h', 'a'])
+    const restored = accounts.map((row) => row.id === 'h' ? { ...row, hidden: false } : row)
+    const [after] = buildAccountSections(restored, { ...layout, account_order: order }, t)
+    expect(after.rows.map((row) => row.id)).toEqual(order)
+    expect(reorderVisible(['other', 'a'], visible, 1, 0, section.accountSlots)).toEqual(['other', 'b', 'h', 'a'])
+  })
+
   it('retains accounts and custom assignments after deleting defaults, and restores the original group icon', () => {
     const ordered: AccountGroups = { ...layout, group_order: ['daily', 'out'], account_order: ['c', 'e'] }
     const removed = setDefaultGroupRemoved(ordered, 'daily', true)
     expect(removed).toMatchObject({ version: 4, removed_defaults: ['daily'], group_order: ['out'] })
     const sections = buildAccountSections(rows, removed, t)
-    expect(sections.map((section) => section.id)).toEqual(['out', 'ungrouped'])
+    expect(sections.map((section) => section.id)).toEqual(['out', '@ungrouped'])
     expect(sections[1].rows.map((row) => row.id)).toEqual(['e'])
     const custom = saveAccountGroup(removed, { ...layout.groups[1], account_ids: ['e'] })
     expect(buildAccountSections(rows, custom, t).map((section) => section.id)).toEqual(['out', 'empty'])
@@ -151,7 +181,7 @@ describe('account display groups', () => {
 
   it('sends only a versioned top-level field and ignores profile responses with no updated revision', async () => {
     const ordered: AccountGroups = {
-      ...layout, group_order: ['out', 'ungrouped'], account_order: ['c', 'b'], removed_defaults: ['daily']
+      ...layout, group_order: ['out', '@ungrouped'], account_order: ['c', 'b'], removed_defaults: ['daily']
     }
     const profile = { appearance: { account_groups: { ...ordered, version: 5 } } }
     const fetch = vi.fn()

@@ -52,15 +52,17 @@ export function setDefaultGroupRemoved(layout: AccountGroups, id: SystemAccountG
 }
 
 /** Only replace slots belonging to this view. Keep hidden, unsynced and other groups' IDs in place. */
-export function reorderVisible(order: string[] = [], ids: string[], from: number, to: number): string[] {
+export function reorderVisible(
+  order: string[] = [], ids: string[], from: number, to: number, includingHidden: string[] = []
+): string[] {
   if (from === to || !ids[from] || !ids[to]) return order
+  const slots = new Set([...order, ...includingHidden, ...ids])
   const visible = new Set(ids)
   const moved = ids.slice()
   const [item] = moved.splice(from, 1)
   moved.splice(to, 0, item)
   let index = 0
-  const next = order.map((id) => visible.has(id) ? moved[index++] : id)
-  return next.concat(moved.slice(index))
+  return [...slots].map((id) => visible.has(id) ? moved[index++] : id)
 }
 
 export function setSystemGroupIcon(

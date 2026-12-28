@@ -17,14 +17,17 @@ export function AccountOrderEditor({ rows, layout, disabled, onChange }: {
   const [groupId, setGroupId] = useState<string | null>(null)
   const [dragging, setDragging] = useState<string | null>(null)
   const [target, setTarget] = useState<string | null>(null)
-  const sections = useMemo(() => buildAccountSections(rows, layout, t, { includeEmpty: true }), [rows, layout, t])
+  const sections = useMemo(() => buildAccountSections(rows, layout, t, {
+    includeEmpty: true, includeHiddenSlots: true
+  }), [rows, layout, t])
   const group = sections.find((section) => section.id === groupId && section.rows.length)
   const items = group?.rows ?? sections
 
   function move(from: number, to: number) {
     if (disabled || from < 0 || from === to) return
     const field = group ? 'account_order' : 'group_order'
-    onChange({ ...layout, [field]: reorderVisible(layout[field], items.map((item) => item.id), from, to) })
+    const ids = items.map((item) => item.id)
+    onChange({ ...layout, [field]: reorderVisible(layout[field], ids, from, to, group?.accountSlots) })
   }
 
   function endDrag() {

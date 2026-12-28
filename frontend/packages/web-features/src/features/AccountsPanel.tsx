@@ -51,6 +51,8 @@ export type AssetSection = {
   preset?: SystemAccountGroup
   icon?: string | null
   rows: ReadAccount[]
+  /** 排序时保留隐藏账户的位置，卡片、计数和小计仍然只使用可见账户。 */
+  accountSlots?: string[]
   subtotals: AssetGroup['subtotals']
 }
 
@@ -1052,7 +1054,7 @@ export function buildAccountSections(
   rows: ReadAccount[],
   layout: AccountGroups | undefined,
   t: (key: string) => string,
-  { includeEmpty = false }: { includeEmpty?: boolean } = {}
+  { includeEmpty = false, includeHiddenSlots = false }: { includeEmpty?: boolean, includeHiddenSlots?: boolean } = {}
 ): AssetSection[] {
   const sections = new Map<string, AssetSection>()
   const customMembership = new Map<string, string>()
@@ -1064,10 +1066,10 @@ export function buildAccountSections(
     if (layout?.removed_defaults?.includes(id)) continue
     sections.set(id, { id, preset: id, icon: layout?.default_icons?.[id], name: t(labelKey), rows: [], subtotals: [] })
   }
-  const ungrouped: AssetSection = { id: 'ungrouped', name: t('accounts.groups.ungrouped'), rows: [], subtotals: [] }
+  const ungrouped: AssetSection = { id: '@ungrouped', name: t('accounts.groups.ungrouped'), rows: [], subtotals: [] }
   sections.set(ungrouped.id, ungrouped)
   for (const row of rows) {
-    if (row.hidden) continue
+    if (row.hidden && !includeHiddenSlots) continue
     const groupId = customMembership.get(row.id) ?? typeGroup.get(row.account_type || '') ?? 'daily'
     const section = sections.get(groupId) ?? ungrouped
     section.rows.push(row)
@@ -1076,11 +1078,15 @@ export function buildAccountSections(
   // Let the user position a group before assigning its first account.
   // The virtual fallback only exists when it has visible members.
   const visible = [...sections.values()].filter((section) =>
-    section.rows.length || (includeEmpty && section !== ungrouped))
+    section.rows.some((row) => !row.hidden) || (includeEmpty && section !== ungrouped))
   const compareAccount = compareOrder(layout?.account_order)
   const typeRank = (row: ReadAccount) => typeOrder.get(row.account_type || '') ?? typeOrder.get('other')!
   for (const section of visible) {
     section.rows.sort((a, b) => compareAccount(a, b) || typeRank(a) - typeRank(b) || a.name.localeCompare(b.name))
+    if (includeHiddenSlots) {
+      section.accountSlots = section.rows.map((row) => row.id)
+      section.rows = section.rows.filter((row) => !row.hidden)
+    }
     // 一组可同时包含资产和负债。按币种计算带符号的净额，保留溢缴款并排除不计入项。
     section.subtotals = [...splitByCurrency(section.rows)].map(([currency, members]) => ({
       currency, value: computeCurrencySummary(members).netWorth

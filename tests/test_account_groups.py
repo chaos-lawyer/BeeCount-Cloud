@@ -82,7 +82,7 @@ def test_asset_order_survives_legacy_edits_and_resets_explicitly(api):
     c, _, phone, web = api
     layout = {
         **_layout(),
-        "group_order": ["liability", "trip", "ungrouped"],
+        "group_order": ["liability", "trip", "@ungrouped"],
         "account_order": ["two", "offline", "one"],
         "removed_defaults": ["daily", "investment", "fixed_receivable"],
     }
@@ -102,7 +102,7 @@ def test_asset_order_survives_legacy_edits_and_resets_explicitly(api):
     legacy["groups"][0]["name"] = "Vacation"
     assert save(phone, legacy) == {**layout, **legacy, "version": 2}
     after = save(phone, {**legacy, "groups": [], "version": 2})
-    assert after["group_order"] == ["liability", "ungrouped"]
+    assert after["group_order"] == ["liability", "@ungrouped"]
     assert after["account_order"] == layout["account_order"]
     assert after["removed_defaults"] == layout["removed_defaults"]
     assert c.patch(PROFILE, headers=web, json={"account_groups": layout}).status_code == 409
@@ -128,7 +128,7 @@ def test_can_remove_and_restore_every_default_without_changing_accounts(api):
     )
     previous = _latest_account_change(sessions, NAME, "card").change_id
     removed = ["daily", "liability", "investment", "fixed_receivable"]
-    layout = {**_layout(), "removed_defaults": removed, "group_order": ["ungrouped", "trip"]}
+    layout = {**_layout(), "removed_defaults": removed, "group_order": ["@ungrouped", "trip"]}
     for i, restore in enumerate([removed, ["daily"], []]):
         update = {**layout, "version": i, "removed_defaults": restore}
         saved = c.patch(PROFILE, headers=web, json={"account_groups": update})
@@ -138,6 +138,16 @@ def test_can_remove_and_restore_every_default_without_changing_accounts(api):
     assert _latest_account_change(sessions, NAME, "card").change_id == previous
     row = _account_row(sessions, NAME, "card")
     assert (row.initial_balance, row.account_type) == (525, "bank_card")
+
+
+def test_existing_custom_group_does_not_collide_with_ungrouped_section(api):
+    c, _, _, web = api
+    layout = _layout()
+    layout["groups"][0]["id"] = "ungrouped"
+    layout["group_order"] = ["@ungrouped", "ungrouped"]
+    response = c.patch(PROFILE, headers=web, json={"account_groups": layout})
+    assert response.status_code == 200
+    assert response.json()["appearance"]["account_groups"] == {**layout, "version": 1}
 
 
 def test_groups_reject_invalid_membership_and_icon(api):
@@ -150,13 +160,13 @@ def test_groups_reject_invalid_membership_and_icon(api):
         {**base, "groups": [first, {**second, "name": " 旅行 "}]},
         {**base, "groups": [first, {**second, "account_ids": ["one"]}]},
         {**base, "default_icons": {"unrelated": "vip"}},
-        {**base, "groups": [{**first, "id": "ungrouped"}]},
+        {**base, "groups": [{**first, "id": "@ungrouped"}]},
         {**base, "group_order": ["unknown"]},
         {**base, "group_order": ["trip", "trip"]},
         {**base, "account_order": ["one", "one"]},
         {**base, "account_order": [""]},
         {**base, "removed_defaults": ["daily", "daily"]},
-        {**base, "removed_defaults": ["ungrouped"]},
+        {**base, "removed_defaults": ["@ungrouped"]},
         _layout(icon="https://example.org/icon.png"),
         _layout(icon="emoji:🐝🐝"),
         _layout(icon=_png(16)),
