@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import time
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
@@ -15,6 +16,8 @@ from sqlalchemy.orm import Session
 from ...concurrency import lock_sqlite_writer
 from ...database import SessionLocal
 from ...models import StatementMailbox, User
+from ...websocket_manager import WSConnectionManager
+from .events import notify_owner
 from .imap_client import MailboxAuthError, open_mailbox
 from .intake import stage_statement
 from .mail_auth import trusted_bank
@@ -103,7 +106,13 @@ def _parse(raw: bytes | None, config: MailboxConfig) -> dict | None:
     return dict(meta, source="imap") if meta["bank_code"] == bank else None
 
 
-def poll(db: Session, config: MailboxConfig, *, manual: bool = False) -> bool:
+def poll(
+    db: Session,
+    config: MailboxConfig,
+    *,
+    manual: bool = False,
+    on_added: Callable[[], None] | None = None,
+) -> bool:
     """False means not due or already running. No network I/O inside DB transactions."""
     now = int(time.time())
     row = _locked(db, config)
@@ -143,15 +152,23 @@ def poll(db: Session, config: MailboxConfig, *, manual: bool = False) -> bool:
             for uid in box.uids(after)[:BATCH]:
                 parsed = _parse(box.fetch(uid), config)
                 row = owned()
+                inserted = False
                 if parsed is None:
                     row.skipped += 1
-                elif not stage_statement(db, config.owner_id, parsed)["duplicate"]:
-                    added += 1
+                else:
+                    inserted = not stage_statement(db, config.owner_id, parsed)["duplicate"]
                 # The task and the cursor become durable together. A failed
                 # network read or rolled-back insert leaves this UID retryable.
                 row.last_uid = uid
                 row.lease_until = int(time.time()) + LEASE
                 db.commit()
+                if inserted:
+                    added += 1
+                    if on_added:
+                        try:
+                            on_added()
+                        except Exception:
+                            log.warning("Statement notification unavailable")
     except MailboxAuthError:
         state = "auth_error"
     except Exception:
@@ -170,15 +187,21 @@ def poll(db: Session, config: MailboxConfig, *, manual: bool = False) -> bool:
     return True
 
 
-def _tick(config: MailboxConfig) -> None:
+def _tick(config: MailboxConfig, on_added: Callable[[], None]) -> None:
     with SessionLocal() as db:
-        poll(db, config)
+        poll(db, config, on_added=on_added)
 
 
-async def run(config: MailboxConfig) -> None:
+async def run(config: MailboxConfig, manager: WSConnectionManager) -> None:
+    loop = asyncio.get_running_loop()
+
+    def on_added() -> None:
+        # The IMAP worker runs in a thread, sockets belong to the main loop.
+        asyncio.run_coroutine_threadsafe(notify_owner(manager, config.owner_id), loop)
+
     while True:
         try:
-            await asyncio.to_thread(_tick, config)
+            await asyncio.to_thread(_tick, config, on_added)
         except Exception:
             log.warning("Statement mailbox scheduler unavailable")
         await asyncio.sleep(INTERVAL)

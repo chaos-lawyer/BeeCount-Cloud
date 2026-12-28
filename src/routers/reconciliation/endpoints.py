@@ -23,6 +23,7 @@ from ...deps import get_current_user, require_scopes
 from ...models import AuditLog, BankStatement, Ledger, StatementLine, StatementReceipt, User, utcnow
 from ...security import SCOPE_WEB_READ, SCOPE_WEB_WRITE
 from ...services.reconciliation import mailbox
+from ...services.reconciliation.events import notify_owner
 from ...services.reconciliation.intake import stage_statement
 from ...services.reconciliation.matching import (
     Review,
@@ -102,11 +103,17 @@ def mailbox_status(request: Request, db: Db, user: Owner) -> dict:
 
 
 @router.post("/mailbox/check", dependencies=_WRITE)
-def check_mailbox(request: Request, db: Db, user: Owner) -> dict:
+def check_mailbox(request: Request, db: Db, user: Owner, background: BackgroundTasks) -> dict:
     cfg = _mailbox(request, user)
     if not cfg:
         return {"enabled": False}
-    if not mailbox.poll(db, cfg, manual=True):
+
+    def on_added() -> None:
+        background.add_task(
+            notify_owner, getattr(request.app.state, "ws_manager", None), cfg.owner_id
+        )
+
+    if not mailbox.poll(db, cfg, manual=True, on_added=on_added):
         raise HTTPException(429, "MAILBOX_BUSY")
     return mailbox.status(db, cfg)
 
@@ -124,7 +131,9 @@ def statements(db: Db, user: Owner) -> list[dict]:
 
 
 @router.post("/uploads", dependencies=_WRITE)
-def upload(file: UploadFile, db: Db, user: Owner) -> dict:
+def upload(
+    file: UploadFile, db: Db, user: Owner, request: Request, background: BackgroundTasks
+) -> dict:
     if not (file.filename or "").lower().endswith(".eml"):
         raise HTTPException(422, "INVALID_STATEMENT")
     raw = file.file.read(MAX_STATEMENT_BYTES + 1)
@@ -134,8 +143,11 @@ def upload(file: UploadFile, db: Db, user: Owner) -> dict:
         meta = parse_statement(raw)
     except ParseError as exc:
         raise HTTPException(422, "INVALID_STATEMENT") from exc
-    result = stage_statement(db, user.id, meta)
+    owner = user.id
+    result = stage_statement(db, owner, meta)
     db.commit()
+    if not result["duplicate"]:
+        background.add_task(notify_owner, getattr(request.app.state, "ws_manager", None), owner)
     return result
 
 
@@ -287,14 +299,19 @@ def commit(
             )
         )
         owner_id, external_id = user.id, ledger.external_id
+        completed = s.processed == s.summary["total"]
         db.commit()
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(409, "ALREADY_LINKED") from exc
+    manager = getattr(request.app.state, "ws_manager", None)
+    if completed:
+        background.add_task(notify_owner, manager, owner_id)
     if latest is not None:
         # Reconciliation only supports private ledgers. Do not broadcast statement metadata.
         background.add_task(
-            request.app.state.ws_manager.broadcast_to_user,
+            notify_owner,
+            manager,
             owner_id,
             {
                 "type": "sync_change",
@@ -307,7 +324,9 @@ def commit(
 
 
 @router.post("/statements/{sid}/reopen", dependencies=_WRITE)
-def reopen(sid: str, body: Selection, db: Db, user: Owner) -> dict:
+def reopen(
+    sid: str, body: Selection, db: Db, user: Owner, request: Request, background: BackgroundTasks
+) -> dict:
     s = _get(db, user.id, sid, lock=True)
     _check_version(s, body.version)
     lines = _lines(db, s)
@@ -325,4 +344,7 @@ def reopen(sid: str, body: Selection, db: Db, user: Owner) -> dict:
             metadata_json={"statement_id": s.id, "line_ids": body.line_ids},
         )
     )
-    return _save_detail(db, s, lines)
+    owner = user.id
+    detail = _save_detail(db, s, lines)
+    background.add_task(notify_owner, getattr(request.app.state, "ws_manager", None), owner)
+    return detail

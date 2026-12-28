@@ -137,6 +137,7 @@ class AuthTokenResponse(BaseModel):
     user: UserOut
     access_token: str
     refresh_token: str
+    statement_inbox_token: str | None = None
     expires_in: int
     device_id: str
     scopes: list[str] = Field(default_factory=list)
@@ -155,6 +156,7 @@ class AuthLoginResponse(BaseModel):
     user: UserOut | None = None
     access_token: str | None = None
     refresh_token: str | None = None
+    statement_inbox_token: str | None = None
     expires_in: int | None = None
     device_id: str | None = None
     scopes: list[str] = Field(default_factory=list)

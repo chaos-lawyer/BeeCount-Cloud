@@ -30,6 +30,7 @@ from ..security import (
     create_2fa_challenge_token,
     create_access_token,
     create_refresh_token,
+    create_statement_inbox_token,
     decode_token,
     hash_password,
     hash_token,
@@ -152,8 +153,10 @@ def _issue_tokens(
         client_type=client_type,
     )
 
+    refresh_id = str(uuid4())
     db.add(
         RefreshToken(
+            id=refresh_id,
             user_id=user.id,
             device_id=device.id,
             token_hash=hash_token(refresh_token),
@@ -165,6 +168,10 @@ def _issue_tokens(
         user=UserOut(id=user.id, email=user.email, is_admin=bool(user.is_admin)),
         access_token=access_token,
         refresh_token=refresh_token,
+        statement_inbox_token=(
+            create_statement_inbox_token(user.id, refresh_id, refresh_expires_at)
+            if client_type == "app" and SCOPE_APP_WRITE in target_scopes else None
+        ),
         expires_in=expires_in,
         device_id=device.id,
         scopes=target_scopes,
@@ -280,6 +287,7 @@ def login(
         user=token_response.user,
         access_token=token_response.access_token,
         refresh_token=token_response.refresh_token,
+        statement_inbox_token=token_response.statement_inbox_token,
         expires_in=token_response.expires_in,
         device_id=token_response.device_id,
         scopes=token_response.scopes,

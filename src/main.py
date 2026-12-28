@@ -86,7 +86,8 @@ def public_version() -> dict:
         "min_app_version": _beecount_cloud_version_mod.MIN_APP_VERSION,
         "recommended_app_version": _beecount_cloud_version_mod.RECOMMENDED_APP_VERSION,
         "capabilities": [
-            "transaction_move_v1", "recurring_rules_v1", "recording_financial_details_v1", "statement_reconciliation_v1",
+            "transaction_move_v1", "recurring_rules_v1", "recording_financial_details_v1",
+            "statement_reconciliation_v1", "statement_inbox_v1",
         ],
     }
 
@@ -117,7 +118,7 @@ async def start_statement_mailbox() -> None:
     config = load_config(settings.statement_imap_config)
     app.state.statement_mailbox = config
     if config:
-        app.state.statement_mailbox_task = asyncio.create_task(run(config))
+        app.state.statement_mailbox_task = asyncio.create_task(run(config, app.state.ws_manager))
 
 
 @app.on_event("shutdown")
