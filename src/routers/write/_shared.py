@@ -58,6 +58,7 @@ from ...schemas import (
     WriteBudgetCreateRequest,
     WriteBudgetUpdateRequest,
     WriteCategoryCreateRequest,
+    WriteCategoriesReorderRequest,
     WriteCategoryUpdateRequest,
     WriteCommitMeta,
     WriteEntityDeleteRequest,
@@ -86,6 +87,7 @@ from ...snapshot_mutator import (
     ensure_snapshot_v2,
     update_account,
     update_budget,
+    reorder_categories,
     update_category,
     update_tag,
     update_transaction,
@@ -537,6 +539,88 @@ def _load_idempotent_response(
     return WriteCommitMeta.model_validate(payload)
 
 
+def _load_tx_item_for_write(
+    db: Session,
+    ledger: Ledger,
+    tx_id: str,
+    expected_revision: int | None,
+    mutate_payload: dict,
+) -> dict[str, Any]:
+    """Read under the ledger lock, even if this session already saw a candidate."""
+    from ...snapshot_mutator import _assert_actor_can_modify
+
+    row = db.get(ReadTxProjection, (ledger.id, tx_id), populate_existing=True)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Transaction not found")
+    if expected_revision is not None and row.source_change_id != expected_revision:
+        raise HTTPException(status_code=409, detail="REVISION_CONFLICT: transaction changed since it was read")
+    item = _projection_row_to_tx_dict(row)
+    try:
+        _assert_actor_can_modify(item, mutate_payload)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    return item
+
+
+def _stage_transaction_upsert(
+    db: Session,
+    *,
+    ledger: Ledger,
+    current_user: User,
+    device_id: str,
+    now: datetime,
+    mutate_payload: dict,
+    previous: dict[str, Any] | None,
+) -> SyncChange:
+    """Stage one ordinary transaction and its sync event. Caller owns lock and commit."""
+    try:
+        if previous is None:
+            snapshot, tx_id = create_transaction({"items": [], "count": 0}, mutate_payload)
+        else:
+            tx_id = previous["syncId"]
+            snapshot = update_transaction({"items": [previous], "count": 1}, tx_id, mutate_payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    item = snapshot["items"][0]
+    if previous is not None:
+        # 旧版网页只提交新账户名时，不能把原账户 ID 写入同步事件。
+        for request_name, request_id, item_name, item_id in (
+            ("account_name", "account_id", "accountName", "accountId"),
+            ("from_account_name", "from_account_id", "fromAccountName", "fromAccountId"),
+            ("to_account_name", "to_account_id", "toAccountName", "toAccountId"),
+        ):
+            if (
+                request_name in mutate_payload
+                and request_id not in mutate_payload
+                and item.get(item_name) != previous.get(item_name)
+            ):
+                item[item_id] = projection.resolve_account_sync_id_by_name(
+                    db, user_id=ledger.user_id, name=item.get(item_name),
+                )
+    change = SyncChange(
+        user_id=ledger.user_id,
+        ledger_id=ledger.id,
+        entity_type="transaction",
+        entity_sync_id=tx_id,
+        action="upsert",
+        payload_json=full_transaction_change(item),
+        updated_at=now,
+        updated_by_device_id=device_id,
+        updated_by_user_id=current_user.id,
+    )
+    db.add(change)
+    db.flush()
+    projection.upsert_tx(
+        db,
+        ledger_id=ledger.id,
+        user_id=ledger.user_id,
+        source_change_id=change.change_id,
+        payload=item,
+    )
+    return change
+
+
 async def _commit_create_tx_fast(
     *,
     request: Request,
@@ -561,39 +645,16 @@ async def _commit_create_tx_fast(
     DB 工作整段丢到 threadpool(issue #31 A2),不阻塞 event loop;WS 广播在
     线程返回后于 loop 上做(仅一次小的 member 查询 + 推送)。
     """
-    from ...snapshot_mutator import create_transaction as _mutate_create_tx
 
     def _core() -> tuple[WriteCommitMeta, bool]:
         """同步 DB 核心,返回 (response, did_replay)。在 worker thread 里跑。"""
         lock_ledger_for_materialize(db, ledger.id)
         now = _utcnow()
-        # 空 snapshot 跑 mutator —— 只为复用其字段规范化 + actor 标记逻辑。
-        try:
-            _snap, tx_id = _mutate_create_tx({"items": [], "count": 0}, mutate_payload)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        new_item = _snap["items"][0]
-
-        change_row = SyncChange(
-            user_id=ledger.user_id,
-            ledger_id=ledger.id,
-            entity_type="transaction",
-            entity_sync_id=tx_id,
-            action="upsert",
-            payload_json=full_transaction_change(new_item),
-            updated_at=now,
-            updated_by_device_id=device_id,
-            updated_by_user_id=current_user.id,
+        change_row = _stage_transaction_upsert(
+            db, ledger=ledger, current_user=current_user, device_id=device_id,
+            now=now, mutate_payload=mutate_payload, previous=None,
         )
-        db.add(change_row)
-        db.flush()
-        projection.upsert_tx(
-            db,
-            ledger_id=ledger.id,
-            user_id=ledger.user_id,
-            source_change_id=change_row.change_id,
-            payload=new_item,
-        )
+        tx_id = change_row.entity_sync_id
 
         db.add(
             AuditLog(
@@ -699,29 +760,9 @@ async def _commit_write_fast_tx(
         lock_ledger_for_materialize(db, ledger.id)
         now = _utcnow()
 
-        # 1. 读目标 tx from projection
-        tx_row = db.scalar(
-            select(ReadTxProjection).where(
-                ReadTxProjection.ledger_id == ledger.id,
-                ReadTxProjection.sync_id == tx_id,
-            )
+        prev_item = _load_tx_item_for_write(
+            db, ledger, tx_id, request_payload.get("expected_revision"), mutate_payload,
         )
-        if tx_row is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
-
-        expected = request_payload.get("expected_revision")
-        if expected is not None and tx_row.source_change_id != expected:
-            raise HTTPException(status_code=409, detail="REVISION_CONFLICT: transaction changed since it was read")
-
-        # 2. 把 projection row → dict(mutator 认的 snapshot item 格式)
-        prev_item = _projection_row_to_tx_dict(tx_row)
-
-        # 3. actor 权限检查(复用现有逻辑)
-        from ...snapshot_mutator import _assert_actor_can_modify  # 延迟 import 避免循环
-        try:
-            _assert_actor_can_modify(prev_item, mutate_payload)
-        except PermissionError as exc:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
 
         if action == "delete":
             # 删 tx 前收集引用的 cloudFileId,删后 GC 孤立附件(物理 blob + 行)
@@ -746,50 +787,9 @@ async def _commit_write_fast_tx(
                 db, user_id=ledger.user_id, file_ids=tx_file_ids,
             )
         else:
-            # Upsert:merge payload 到 prev_item
-            from ...snapshot_mutator import update_transaction
-            # 构造最小 snapshot 让 mutator 跑逻辑(只有 1 个 item)
-            minimal_snap = {"items": [prev_item], "count": 1}
-            try:
-                minimal_snap = update_transaction(minimal_snap, tx_id, mutate_payload)
-            except ValueError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
-            new_item = minimal_snap["items"][0]
-
-            # Older Web clients may send a changed name without the corresponding ID.
-            for request_name, request_id, item_name, item_id in (
-                ("account_name", "account_id", "accountName", "accountId"),
-                ("from_account_name", "from_account_id", "fromAccountName", "fromAccountId"),
-                ("to_account_name", "to_account_id", "toAccountName", "toAccountId"),
-            ):
-                if (
-                    request_name in mutate_payload
-                    and request_id not in mutate_payload
-                    and new_item.get(item_name) != prev_item.get(item_name)
-                ):
-                    new_item[item_id] = projection.resolve_account_sync_id_by_name(
-                        db, user_id=ledger.user_id, name=new_item.get(item_name),
-                    )
-
-            change_row = SyncChange(
-                user_id=ledger.user_id,
-                ledger_id=ledger.id,
-                entity_type="transaction",
-                entity_sync_id=tx_id,
-                action="upsert",
-                payload_json=full_transaction_change(new_item),
-                updated_at=now,
-                updated_by_device_id=device_id,
-                updated_by_user_id=current_user.id,
-            )
-            db.add(change_row)
-            db.flush()
-            projection.upsert_tx(
-                db,
-                ledger_id=ledger.id,
-                user_id=ledger.user_id,
-                source_change_id=change_row.change_id,
-                payload=new_item,
+            change_row = _stage_transaction_upsert(
+                db, ledger=ledger, current_user=current_user, device_id=device_id,
+                now=now, mutate_payload=mutate_payload, previous=prev_item,
             )
 
         new_change_id = change_row.change_id
@@ -1373,6 +1373,7 @@ __all__ = [
     'WriteBudgetCreateRequest',
     'WriteBudgetUpdateRequest',
     'WriteCategoryCreateRequest',
+    'WriteCategoriesReorderRequest',
     'WriteCategoryUpdateRequest',
     'WriteCommitMeta',
     'WriteEntityDeleteRequest',
@@ -1400,6 +1401,7 @@ __all__ = [
     'ensure_snapshot_v2',
     'update_account',
     'update_budget',
+    'reorder_categories',
     'update_category',
     'update_tag',
     'update_transaction',

@@ -1,6 +1,6 @@
 import { API_BASE, authedGet, authedPatch, resolveApiUrl } from './http'
 import { extractApiError } from './errors'
-import type { AIConfig, ProfileAppearance, ProfileMe } from './types'
+import type { AIConfig, AccountGroups, ProfileAppearance, ProfileMe } from './types'
 
 export async function fetchProfileMe(token: string): Promise<ProfileMe> {
   const profile = await authedGet<ProfileMe>('/profile/me', token)
@@ -26,7 +26,8 @@ export async function patchProfileMe(
     /** 主题色 hex,例如 `#FF9800`。 */
     theme_primary_color?: string
     /** 外观偏好(header_skin / compact_amount / show_transaction_time)。 */
-    appearance?: ProfileAppearance
+    appearance?: Omit<ProfileAppearance, 'account_groups'>
+    account_groups?: AccountGroups
     /** AI 配置整体替换 —— **整体**替换语义,server 直接覆盖。调用方必须先读
      *  当前 profile.ai_config,merge 后整体推,否则 mobile-only 字段
      *  (custom_prompt / strategy / bill_extraction_enabled / use_vision)
@@ -36,11 +37,19 @@ export async function patchProfileMe(
     primary_currency?: string
   }
 ): Promise<ProfileMe> {
-  const profile = await authedPatch<ProfileMe>('/profile/me', token, payload)
+  // 旧设置页会展开完整 appearance，避免将过期的分组及图片随外观偏好写回。
+  const appearance = payload.appearance && { ...payload.appearance, account_groups: undefined }
+  const profile = await authedPatch<ProfileMe>('/profile/me', token, { ...payload, appearance })
   return {
     ...profile,
     avatar_url: resolveApiUrl(profile.avatar_url)
   }
+}
+
+/** Older servers may accept unknown fields and return 200 with the unchanged profile. */
+export async function patchAccountGroups(token: string, account_groups: AccountGroups): Promise<ProfileMe | null> {
+  const profile = await patchProfileMe(token, { account_groups })
+  return profile.appearance?.account_groups?.version === account_groups.version + 1 ? profile : null
 }
 
 export type UploadAvatarResponse = ProfileMe & {

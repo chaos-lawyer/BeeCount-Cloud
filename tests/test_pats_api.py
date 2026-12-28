@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 
+from fastapi import Request
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -130,6 +131,41 @@ def test_create_pat_rejects_invalid_scope(monkeypatch) -> None:
         )
         # Pydantic Literal 校验失败
         assert res.status_code == 422
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_reconciliation_requires_explicit_read_and_can_be_removed(monkeypatch) -> None:
+    client = _make_client(monkeypatch)
+    try:
+        user = _register(client)
+        client.headers["Authorization"] = f"Bearer {user['access_token']}"
+        path = "/api/v1/profile/pats"
+        extra = "mcp:reconciliation"
+        default = client.post(path, json={"name": "Default"}).json()
+        assert default["scopes"] == ["mcp:read"]
+        existing = path + "/" + default["id"]
+        for invalid in ([extra], ["mcp:write", extra]):
+            payload = {"name": "Invalid", "scopes": invalid}
+            assert client.post(path, json=payload).status_code == 422
+            assert client.patch(existing, json=payload).status_code == 422
+        assert client.get(path).json()[0]["scopes"] == ["mcp:read"]
+
+        read = ["mcp:read", extra]
+        issued = client.post(path, json={"name": "Review", "scopes": read})
+        assert issued.status_code == 201
+        assert issued.json()["scopes"] == read
+        request = Request({"type": "http"})
+        assert mcp_auth._resolve_pat_sync(issued.json()["token"], request)[1] == set(read)
+        writable = ["mcp:read", "mcp:write", extra]
+        assert client.patch(existing, json={"scopes": writable}).json()["scopes"] == writable
+        assert mcp_auth._resolve_pat_sync(default["token"], request)[1] == set(writable)
+        assert client.patch(existing, json={"name": "Renamed"}).json()["scopes"] == writable
+        regular = ["mcp:read", "mcp:write"]
+        assert client.patch(existing, json={"scopes": regular}).json()["scopes"] == regular
+        assert mcp_auth._resolve_pat_sync(default["token"], request)[1] == set(regular)
+        listed = {item["name"]: item["scopes"] for item in client.get(path).json()}
+        assert listed == {"Review": read, "Renamed": regular}
     finally:
         app.dependency_overrides.clear()
 
@@ -422,8 +458,9 @@ def test_pat_token_hash_matches_sha256_hex(monkeypatch) -> None:
         expected_hash = hashlib.sha256(plaintext.encode("utf-8")).hexdigest()
 
         # 直接查 DB(用 mcp_auth.SessionLocal,已被 monkeypatch 到 test engine)
-        from src.models import PersonalAccessToken
         from sqlalchemy import select
+
+        from src.models import PersonalAccessToken
 
         with mcp_auth.SessionLocal() as db:
             row = db.scalar(

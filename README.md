@@ -28,6 +28,8 @@ BeeCount Cloud 是 [蜜蜂记账（BeeCount）](https://github.com/TNT-Likely/Be
 
 ### 资产与账户
 
+Web 在「资产 → 管理分组」、安卓在「资产 → 更多 → 账户分组」新建分组、勾选账户或更换分组图标。编辑账户时也可选择内置图标、Emoji 或本地图片。删除分组后，账户回到默认分组，余额和流水保留。详见[账户分组与图标同步](./docs/account-brand-icons.md)。
+
 ![资产与账户](./docs/screenshots/zh-05-assets.png)
 
 ### 小票附件
@@ -88,6 +90,7 @@ docker compose logs -f beecount-cloud
 - **离线记账与双向同步**。App 可以离线记账，联网后与其他设备和 Web 同步交易、账户、分类、标签、预算及相关偏好。
 - **共享账本**。邀请家人或队友一起记账，查看每笔交易由谁创建和编辑。
 - **Web 记账**。管理多账本、交易、预算和小票附件，查看图表，也可将 Web 界面作为 PWA 安装。
+- **[账单核对](./docs/STATEMENT_RECONCILIATION.md)**。上传支付宝、微信支付、通用 CSV/XLSX 或银行账单邮件，也可定时收取支持的银行邮件。通过 Web、[REST API 和 MCP](./docs/STATEMENT_RECONCILIATION.md#通过-api-和-mcp-核对) 核对、改备注和分批确认。
 - **自动备份**。定时生成加密归档，可推送到 S3、R2、WebDAV 等多个远端。
 - **MCP 集成**。从 Claude Desktop、Cursor 等客户端查询账本、记账和管理预算。[查看接入方式](./docs/MCP.md)
 

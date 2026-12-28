@@ -173,11 +173,11 @@ def _generate_invite_code() -> str:
 def _share_url_for(code: str) -> str:
     """构造可分享的短链(微信/邮件可直接发)。
 
-    域名走 settings.invite_share_origin 配置,未配置时回退到 BeeCount 官网默认。
+    域名走 settings.invite_share_origin 配置,未配置时返回相对路径。
     """
     settings = get_settings()
-    origin = getattr(settings, "invite_share_origin", None) or "https://count.beejz.com"
-    return f"{origin.rstrip('/')}/invite/{code}"
+    origin = (getattr(settings, "invite_share_origin", None) or "").strip().rstrip("/")
+    return f"{origin}/invite/{code}" if origin else f"/invite/{code}"
 
 
 def _display_name(db: Session, user: User) -> str:

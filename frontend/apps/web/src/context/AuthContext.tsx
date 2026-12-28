@@ -20,8 +20,8 @@ export interface AuthContextValue {
   isAdmin: boolean
   /** 管理员探测是否已完成(探测期间 isAdmin 为 false,但不该用于权限判断)。 */
   isAdminResolved: boolean
-  /** 重新拉取 profileMe。mutation 成功后调,把 server 权威数据刷回 context。 */
-  refreshProfile: () => Promise<void>
+  /** 重新拉取 profileMe，或直接使用 PATCH 返回的完整 profile。 */
+  refreshProfile: (updated?: ProfileMe) => Promise<void>
   logout: () => void
 }
 

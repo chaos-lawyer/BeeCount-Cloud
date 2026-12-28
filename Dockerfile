@@ -32,11 +32,14 @@ RUN pnpm -C apps/web build
 # 详见 .docs/web-cmdk-ai-doc-search.md。
 # 同理固定原生平台:git clone + 拷 sqlite 索引,产物架构无关,没必要进模拟。
 FROM --platform=$BUILDPLATFORM alpine/git:latest AS docs-index-fetcher
-ARG DOCS_INDEX_REPO=https://github.com/TNT-Likely/BeeCount-Website.git
+ARG DOCS_INDEX_REPO=
 ARG DOCS_INDEX_BRANCH=main
-RUN git clone --depth 1 --branch ${DOCS_INDEX_BRANCH} ${DOCS_INDEX_REPO} /website || \
-    mkdir -p /website/data
-RUN ls /website/data 2>/dev/null || echo 'no docs index found (Website CI 未跑或 repo private,A1 文档 Q&A 将降级)'
+RUN if [ -n "${DOCS_INDEX_REPO}" ]; then \
+      git clone --depth 1 --branch ${DOCS_INDEX_BRANCH} ${DOCS_INDEX_REPO} /website || mkdir -p /website/data; \
+    else \
+      mkdir -p /website/data; \
+    fi
+RUN ls /website/data 2>/dev/null || echo 'no docs index found (DOCS_INDEX_REPO 未配置,文档 Q&A 将降级)'
 
 
 # ===== Stage 2: Python 运行环境 =====
@@ -93,7 +96,7 @@ ENV APP_ENV=production \
     BACKUP_STORAGE_DIR=/data/backups \
     ATTACHMENT_STORAGE_DIR=/data/attachments \
     RAG_INDEX_CACHE_DIR=/data/rag-index \
-    RAG_INDEX_REFRESH_INTERVAL_SECONDS=21600 \
+    RAG_INDEX_REFRESH_INTERVAL_SECONDS=0 \
     RCLONE_CONFIG_PATH=/data/rclone.conf \
     WEB_STATIC_DIR=/app/static \
     ALLOW_APP_RW_SCOPES=true \

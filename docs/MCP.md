@@ -6,10 +6,10 @@
 
 ## 是什么
 
-MCP 是 Anthropic 推出的 LLM-工具集成协议。BeeCount Cloud 内置一个 MCP server,把账本能力暴露成 55 个 tool:
+BeeCount Cloud 内置 MCP 服务。下面列出常用工具，完整清单以客户端的 `tools/list` 为准。
 
-- **26 个读权限工具**（原有查询工具及下文工作流工具）:`list_ledgers` / `list_transactions` / `list_categories` / `list_accounts` / `list_tags` / `list_budgets` / `get_ledger_stats` / `get_analytics_summary` / `search` / `get_transaction` / `get_active_ledger`
-- **29 个写权限工具**（原有记账工具及下文工作流工具）:`upload_attachment` / `create_transaction` / `create_transactions`(批量导入,一次提交多笔)/ `update_transaction` / `delete_transaction`(需二次确认)/ `create_category` / `update_budget` / `parse_and_create_from_text`(让 BeeCount AI 解析自然语言)
+- **常用查询工具**:`list_ledgers` / `list_transactions` / `list_categories` / `list_accounts` / `list_tags` / `list_budgets` / `get_ledger_stats` / `get_analytics_summary` / `search` / `get_transaction` / `get_active_ledger`
+- **常用写入工具**:`upload_attachment` / `create_transaction` / `create_transactions`(批量导入,一次提交多笔)/ `update_transaction` / `delete_transaction`(需二次确认)/ `create_category` / `update_budget` / `parse_and_create_from_text`(让 BeeCount AI 解析自然语言)
 
 跟 LLM 聊天时可以这样说:
 
@@ -19,7 +19,7 @@ MCP 是 Anthropic 推出的 LLM-工具集成协议。BeeCount Cloud 内置一个
 >
 > "我说一句话你帮我记一笔:刚才在便利店买了瓶水 3 块 5。"
 
-LLM 自动调对应 tool,你不用打开 BeeCount。MCP 创建的交易会自动打上 `MCP` 标签,跟手机端"AI 记账"区分。
+LLM 自动调对应 tool,你不用打开 BeeCount。使用通用记账工具创建的交易会自动打上 `MCP` 标签,跟手机端"AI 记账"区分。
 
 ---
 
@@ -34,6 +34,7 @@ LLM 自动调对应 tool,你不用打开 BeeCount。MCP 创建的交易会自动
    - **授权范围**:
      - `mcp:read` — LLM 只能查数据,**推荐先用这个**
      - `mcp:read + mcp:write` — LLM 可以新增/修改/删除交易等。**写权限请谨慎授权**
+     - 需要核对银行、支付平台或表格账单时，单独勾选「账单核对」授权 `mcp:reconciliation`。
    - **有效期**:30 / 90 / 180 / 365 天 或 永不过期(默认 90)
 4. **立即复制 token**!明文 `bcmcp_…` 只显示一次,关闭弹窗后无法再次查看(只剩前缀)
 
@@ -146,11 +147,20 @@ LLM 客户端连上之后:
 | | |
 |---|---|
 | MCP 端点(Streamable HTTP) | `https://your-domain.com/api/v1/mcp` |
-| 鉴权 | `Authorization: Bearer bcmcp_…`(PAT) |
+| 鉴权方式 1（静态 PAT） | `Authorization: Bearer bcmcp_…`（适合 Claude Code / Cursor / Cline 等本地客户端） |
+| 鉴权方式 2（OAuth 2.1 + PKCE） | `Authorization: Bearer bcoauth_…`（适合 ChatGPT / Gemini / Claude.ai 等远程连接器） |
+| OAuth 发现元数据 | `/.well-known/oauth-protected-resource`、`/.well-known/oauth-authorization-server` |
+| OAuth 端点 | `/oauth/register`（RFC 7591 动态注册）、`/oauth/authorize`、`/oauth/token`、`/oauth/revoke` |
+
+### 在 ChatGPT / Gemini / Claude.ai 中通过 OAuth 连接
+
+1. 确保 BeeCount Cloud 已通过 **HTTPS** 公网地址部署（反向代理需透传 `X-Forwarded-Proto` 与 `X-Forwarded-Host`）。
+2. 在 ChatGPT（Connectors / Custom MCP）、Gemini 或 Claude.ai 的远程 MCP 配置中，直接填写 MCP Server URL：`https://your-domain.com/api/v1/mcp`，认证方式选择 **OAuth**（无需手动填 Client ID/Secret，服务端支持 RFC 7591 动态客户端注册）。
+3. 浏览器跳转到 BeeCount 授权页后，输入你的 BeeCount 邮箱、密码（如开启了 2FA 再输入 6 位验证码），勾选所需权限（读取、写入、可选的账单核对）并点击「登录并授权」即可完成连接。
 
 > 早期版本用的老式 SSE 端点(`/api/v1/mcp/sse` + `/api/v1/mcp/messages/`)已被 Streamable HTTP 取代,不再提供。
 
-PAT 跟 access token 严格分流:**PAT 只能用在 `/api/v1/mcp`**,所有其他 API 接收 PAT 都返回 403。同理 access token 不能用来调 MCP endpoint。
+PAT 和 OAuth MCP token 均与普通登录 access token 严格分流:**`bcmcp_` 与 `bcoauth_` 只能用在 `/api/v1/mcp`**,所有其他 API 都会拒绝。同理普通登录 access token 不能用来调 MCP endpoint。
 
 ---
 
@@ -217,7 +227,7 @@ PAT 跟 access token 严格分流:**PAT 只能用在 `/api/v1/mcp`**,所有其�
 
 ## 完整记账与 Agent 工作流
 
-当前共 **55 个工具：26 个读权限工具、29 个写权限工具**。原有工具保持可用，新增能力按以下场景组织：
+可按以下场景选择工具。
 
 | 场景 | 工具 |
 |---|---|
@@ -230,6 +240,19 @@ PAT 跟 access token 严格分流:**PAT 只能用在 `/api/v1/mcp`**,所有其�
 | 来源与对账 | `link_transaction_source`、`unlink_transaction_source`、`list_transaction_sources`、`reconcile_account`、`save_reconciliation_checkpoint` |
 | 跨 Agent 协作 | `list_workflow_records`、`get_workflow_record`、`save_review_item`、`save_classification_rule`、`apply_classification_rule`、`execute_classification_preview` |
 | Cloud 周期记账 | `manage_recurring_rule`、`run_due_recurring_rules` |
+
+### 银行和支付账单核对
+
+在 Web 的「设置 → 开发者」为个人访问令牌勾选「账单核对」，或在 OAuth 同意页重新授权。未授权的令牌不会自动增加权限，已授权的客户端也能读取新上传的支付平台及通用账单。若助手仅需查找差异，选择只读和账单权限，最终处理留在 Web。获取明细后，客户端能看到个人账单明细和备注，请只向可信客户端授权。
+
+| 权限 | 工具 |
+| --- | --- |
+| `mcp:read` + `mcp:reconciliation` | `get_statement_mailbox`、`list_statements`、`get_statement`、`search_statement_transactions` |
+| 上述权限再加 `mcp:write` | `check_statement_mailbox`、`upload_statement`、`bind_statement_accounts`、`save_statement_drafts`、`preview_statement`、`commit_statement`、`reopen_statement_lines` |
+
+可以调用 `review_bank_statement` 提示词，或直接告诉助手「帮我查最近一期银行账单，列出可能漏记和金额不一致的行，先不要入账」。`reconcile_account` 适用于账户余额检查。银行邮件可从已配置的邮箱收取。支付宝、微信支付和通用收支表使用 `upload_statement`，最大 5 MiB。远程传 `content_base64` 和 `file_type`（默认 `eml`，也支持 `csv`、`xlsx`、`zip`），使用本地文件适配器时传 `file_path`。加密 ZIP 请在 Web 输入密码。用 `get_statement` 获取每个支付方式的 `binding_key`。跨来源核对同一笔交易时选择仅关联。
+
+先核对映射、候选、金额和备注，再预览所选行。仅在用户明确批准后发送 `confirm=true`，提交时携带相同版本、行顺序、预览编号以及稳定的幂等键。重新核对不会撤销交易。[查看 REST 与 MCP 的逐项对应、日期筛选及草稿示例](./STATEMENT_RECONCILIATION.md#通过-api-和-mcp-核对)
 
 ### 选择账本与完整转账
 
@@ -297,7 +320,7 @@ Cloud 周期规则支持日、周、月、年、间隔、结束时间、暂停�
 
 ### 客户端本地文件
 
-需要让模型直接传文件路径时，使用仓库的 **本地 stdio MCP 适配器** `scripts/mcp_local_files.py`。它在客户端电脑运行，保留全部 Cloud 工具，将同名 `upload_attachment` 的输入改为 `file_path`；程序读取并上传原始字节，模型不接触 Base64。远程 Cloud 仍执行 PAT 鉴权、账本权限、大小校验和去重。
+需要让模型直接传文件路径时，使用仓库的 **本地 stdio MCP 适配器** `scripts/mcp_local_files.py`。它在客户端电脑运行，保留全部 Cloud 工具，将 `upload_attachment` 和 `upload_statement` 的输入改为 `file_path`；程序读取并上传原始字节，模型不接触 Base64。远程 Cloud 仍执行 PAT 鉴权、账本权限、大小校验和去重。
 
 Claude Code 示例（需要 Python 和本项目的 `mcp>=1.27,<2` 依赖）：
 
@@ -365,7 +388,7 @@ Agent 若已经错误添加 `Z`，服务端无法识别原始时间是否来自�
   ```
 - 看 server log 是否有 401 错误 — 如果是 "Token expired" 检查 PAT 有效期;如果是 "Invalid token" 检查 token 拼写
 
-**问:LLM 调 tool 报 "PAT missing required scope: mcp:write"**
+**问:LLM 调 tool 报 "MCP token missing required scope: mcp:write"**
 
 - 创建 token 时没勾"读+写"。回 Web 设置页编辑该 token、勾上写权限即可(无需重建)
 - 注意:编辑后需要**重连 LLM 客户端**才能生效 — 客户端会缓存首次拿到的 scope / 工具列表

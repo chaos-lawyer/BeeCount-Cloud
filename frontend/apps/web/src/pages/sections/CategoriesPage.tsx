@@ -6,6 +6,7 @@ import {
   fetchWorkspaceCategories,
   fetchWorkspaceTags,
   fetchWorkspaceTransactions,
+  reorderCategories,
   updateCategory,
   uploadAttachment,
   type ReadCategory,
@@ -20,6 +21,7 @@ import {
   categoryDefaults,
   categoryIsChild,
   type CategoryForm,
+  type CategorySortUpdate,
 } from '@beecount/web-features'
 
 import { useLedgerWrite } from '../../app/useLedgerWrite'
@@ -175,6 +177,31 @@ export function CategoriesPage() {
     }
   }
 
+  const handleReorder = useCallback(
+    async (updates: CategorySortUpdate[]) => {
+      if (!activeLedgerId) {
+        toast.error(t('shell.selectLedgerFirst'), t('notice.error'))
+        return
+      }
+      if (updates.length === 0) return
+      const orderById = new Map(updates.map((u) => [u.id, u.sort_order]))
+      setRows((prev) =>
+        prev.map((row) =>
+          orderById.has(row.id) ? { ...row, sort_order: orderById.get(row.id)! } : row
+        )
+      )
+      try {
+        await retryOnConflict(activeLedgerId, (base) =>
+          reorderCategories(token, activeLedgerId, base, updates)
+        )
+      } catch (err) {
+        await refresh()
+        notifyError(err)
+      }
+    },
+    [activeLedgerId, token, retryOnConflict, refresh, notifyError, setRows, toast, t]
+  )
+
   return (
     <>
       <CategoriesPanel
@@ -190,6 +217,7 @@ export function CategoriesPage() {
         onSave={onSave}
         onReset={() => setForm(categoryDefaults())}
         onEdit={enterEdit}
+        onReorder={handleReorder}
         onRowClick={(row) => dispatchOpenDetailCategory(row, { defaultScope: 'all' })}
         onDelete={(row) => {
           // 跟 mobile + AccountsPage 对齐:有关联交易 / 子分类 → 拒删,要求

@@ -24,7 +24,7 @@ from .metrics import metrics
 from .observability import configure_logging, install_request_middleware
 from .bootstrap_admin import ensure_admin
 from .routers import admin, attachments, auth, devices, pats, profile, read, recurring, sync, write, ws
-from .routers import admin_backup, mcp_calls, notifications, two_factor
+from .routers import admin_backup, mcp_calls, mcp_oauth, notifications, reconciliation, two_factor
 from .routers import ai as ai_router
 from .routers import import_data as import_router
 from .routers import invites as invites_router
@@ -87,6 +87,8 @@ def public_version() -> dict:
         "recommended_app_version": _beecount_cloud_version_mod.RECOMMENDED_APP_VERSION,
         "capabilities": [
             "transaction_move_v1", "recurring_rules_v1", "recording_financial_details_v1",
+            "statement_reconciliation_v1", "statement_inbox_v1", "statement_files_v1",
+            "account_groups_v1", "custom_account_icons_v1",
         ],
     }
 
@@ -107,6 +109,29 @@ async def start_ws_relay() -> None:
 async def stop_ws_relay() -> None:
     await app.state.ws_manager.stop()
 
+
+@app.on_event("startup")
+async def start_statement_mailbox() -> None:
+    import asyncio
+
+    from .services.reconciliation.mailbox import load_config, run
+
+    config = load_config(settings.statement_imap_config)
+    app.state.statement_mailbox = config
+    if config:
+        app.state.statement_mailbox_task = asyncio.create_task(run(config, app.state.ws_manager))
+
+
+@app.on_event("shutdown")
+async def stop_statement_mailbox() -> None:
+    import asyncio
+    from contextlib import suppress
+
+    task = getattr(app.state, "statement_mailbox_task", None)
+    if task:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
 
 
 @app.on_event("startup")
@@ -170,37 +195,10 @@ def prometheus_metrics() -> str:
     return metrics.render_prometheus()
 
 
-# OAuth 2.0 Protected Resource Metadata(RFC 9728) — MCP 2025-06-18 spec 要求。
-# Claude Code / Cursor 等客户端连 MCP server 之前会探测这个 endpoint,期望拿
-# 一个**可解析**的 JSON 决定走 OAuth 还是直接用 Bearer。我们用静态 PAT,
-# 没 OAuth server,所以返回 `authorization_servers=[]` + `bearer_methods_
-# supported=["header"]`,告诉客户端"直接用 Authorization header 上的 Bearer
-# 就行"。注意:即便不用 OAuth,这个 endpoint 也必须存在 — 否则客户端拿到
-# FastAPI 默认 404(`{"detail":"Not Found"}`)会因为 schema 不匹配 (缺
-# `error` 字段) 整个握手抛 ZodError 报错。
-#
-# 同时为 `/.well-known/oauth-protected-resource/{path:path}` 提供同样响应:
-# 部分 SDK 会按 `oauth-protected-resource/<resource_path>` 形式探测。
-from fastapi import Request as _Request
-
-
-@app.get("/.well-known/oauth-protected-resource", include_in_schema=False)
-@app.get(
-    "/.well-known/oauth-protected-resource/{_resource_path:path}",
-    include_in_schema=False,
-)
-def oauth_protected_resource_metadata(request: _Request, _resource_path: str = "") -> dict:
-    # 用 request.base_url 拼 resource canonical URI(尊重反代的 X-Forwarded-Host
-    # / X-Forwarded-Proto,只要前面 uvicorn 启了 --proxy-headers)。退一步即使
-    # base_url 是 `http://127.0.0.1:8080/`,也不影响 SDK 解析。
-    base = str(request.base_url).rstrip("/")
-    resource = f"{base}{settings.api_prefix}/mcp"
-    return {
-        "resource": resource,
-        "authorization_servers": [],
-        "bearer_methods_supported": ["header"],
-        "resource_documentation": "https://github.com/TNT-Likely/BeeCount-Cloud/blob/main/docs/MCP.md",
-    }
+# MCP OAuth 2.1 Discovery + Authorization Server (RFC 9728 / RFC 8414 / RFC 7591)。
+# 挂在根路径 (/.well-known/* 与 /oauth/*)，且在 SPA catch-all 之前注册，
+# 让 ChatGPT / Gemini / Claude.ai 等远程 MCP 客户端可以自动发现并走 OAuth 2.1 + PKCE。
+app.include_router(mcp_oauth.router, tags=["mcp-oauth"])
 
 
 app.include_router(auth.router, prefix=f"{settings.api_prefix}/auth", tags=["auth"])
@@ -222,6 +220,7 @@ app.include_router(write.router, prefix=f"{settings.api_prefix}/write", tags=["w
 app.include_router(attachments.router, prefix=f"{settings.api_prefix}/attachments", tags=["attachments"])
 app.include_router(profile.router, prefix=f"{settings.api_prefix}/profile", tags=["profile"])
 app.include_router(recurring.router, prefix=settings.api_prefix, tags=["recurring-rules"])
+app.include_router(reconciliation.router, prefix=f"{settings.api_prefix}/reconciliation", tags=["reconciliation"])
 app.include_router(notifications.router, prefix=f"{settings.api_prefix}/notifications", tags=["notifications"])
 app.include_router(pats.router, prefix=f"{settings.api_prefix}/profile/pats", tags=["pats"])
 app.include_router(
@@ -267,7 +266,7 @@ async def _start_rag_index_refresh() -> None:  # noqa: B008
 
     service = get_docs_refresh_service()  # also selects a persisted cache at boot
     interval = settings.rag_index_refresh_interval_seconds
-    if interval <= 0:
+    if interval <= 0 or not settings.rag_index_source_url.strip():
         return
 
     async def _loop() -> None:

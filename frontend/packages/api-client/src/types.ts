@@ -33,7 +33,24 @@ export type TwoFARegenerateResponse = {
   recovery_codes: string[]
 }
 
+export type SystemAccountGroup = 'daily' | 'liability' | 'investment' | 'fixed_receivable'
+
+export type CustomAccountGroup = {
+  id: string
+  name: string
+  icon: string | null
+  account_ids: string[]
+}
+
+export type AccountGroups = {
+  version: number
+  groups: CustomAccountGroup[]
+  default_icons: Partial<Record<SystemAccountGroup, string>>
+}
+
 export type ProfileAppearance = {
+  /** 读自 appearance，更新走独立的顶层 account_groups 并携带 version。 */
+  account_groups?: AccountGroups
   /** 顶部皮肤 id:'none' | 'aurora' | 'mountains' | … 详见 mobile kHeaderSkins */
   header_skin?: string
   /** 紧凑金额显示(万/亿) */

@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react'
+import { type ReactNode, useEffect, useId, useMemo, useState } from 'react'
 import { AlertTriangle } from 'lucide-react'
 
 import {
@@ -20,7 +20,7 @@ import {
   useT
 } from '@beecount/ui'
 
-import type { ReadAccount } from '@beecount/api-client'
+import type { AccountGroups, ReadAccount, SystemAccountGroup } from '@beecount/api-client'
 
 import { Amount } from '../components/Amount'
 import { CurrencySelectorTrigger } from '../components/CurrencySelector'
@@ -41,21 +41,24 @@ import {
   type CreditCardStatement
 } from '../lib/creditCardStatement'
 import { useSingleFlight } from '../lib/singleFlight'
-import {
-  accountBanks,
-  accountBrandIconUrl,
-  accountBrands,
-  bankBrandLabel,
-  getAccountBrand,
-  resolveAccountBrand,
-} from '../lib/accountBrands'
+import { accountBanks, bankBrandLabel } from '../lib/accountBrands'
+import { isValidAccountIcon } from '../lib/accountIcons'
+import { AccountGroupIcon, AccountIcon, AccountIconPicker } from '../components/AccountIcon'
 
+type AssetSection = {
+  id: string
+  name: string
+  preset?: SystemAccountGroup
+  icon?: string | null
+  groups: AssetGroup[]
+}
 
 type MobileStyleAssetsProps = {
   /** 按币种切分后的汇总(每币种各自 summary + 构成饼图)。单币种时只有 1 条。 */
   byCurrency: CurrencyBucket[]
   /** 底部分组列表:跨币种按类型分组,每组小计按币种拆。 */
-  listGroups: AssetGroup[]
+  listGroups: AssetSection[]
+  groupManagement?: ReactNode
   /** 账户隐藏(issue #240):已隐藏的账户原始行,渲染在所有在用分组之后的
    *  「已隐藏」折叠分区里;不参与 byCurrency/listGroups 的分组展示。 */
   hiddenRows: ReadAccount[]
@@ -86,6 +89,7 @@ type MobileStyleAssetsProps = {
 function MobileStyleAssets({
   byCurrency,
   listGroups,
+  groupManagement,
   hiddenRows,
   canManage,
   onEdit,
@@ -134,20 +138,17 @@ function MobileStyleAssets({
       ) : null}
 
       {onCreate ? (
-        <div className="flex items-center justify-end">
+        <div className="flex items-center justify-end gap-2">
+          {groupManagement}
           <Button size="sm" disabled={!canManage} onClick={onCreate}>
             {t('accounts.button.create')}
           </Button>
         </div>
       ) : null}
 
-      {/* 下面是 4 大分组 + 真实卡片风格的子项列表 */}
       <div className="space-y-5">
-        {ACCOUNT_TYPE_GROUPS.map((majorGroup) => {
-          const memberGroups = listGroups.filter((group) =>
-            (majorGroup.types as readonly string[]).includes(group.type)
-          )
-          if (memberGroups.length === 0) return null
+        {listGroups.map((majorGroup) => {
+          const memberGroups = majorGroup.groups
           const majorAccountCount = memberGroups.reduce((sum, g) => sum + g.rows.length, 0)
           const majorHasExcluded = memberGroups.some((g) =>
             g.rows.some((r) => !isCountedInTotal(r))
@@ -155,9 +156,10 @@ function MobileStyleAssets({
           return (
             <div key={majorGroup.id} className="space-y-3">
               <div className="flex items-center justify-between gap-2 px-1">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    {t(majorGroup.labelKey)}
+                <div className="flex min-w-0 items-center gap-2">
+                  <AccountGroupIcon preset={majorGroup.preset} icon={majorGroup.icon} />
+                  <span className="break-all text-sm font-semibold">
+                    {majorGroup.name}
                   </span>
                   <span className="rounded-full bg-muted/60 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                     {majorAccountCount}
@@ -171,7 +173,8 @@ function MobileStyleAssets({
               </div>
               <div className="space-y-3">
                 {memberGroups.map((group) => {
-                  const isCollapsed = collapsed.has(group.type)
+                  const key = majorGroup.id + ':' + group.type
+                  const isCollapsed = collapsed.has(key)
                   const groupHasExcluded = group.rows.some((r) => !isCountedInTotal(r))
                   return (
                     <div
@@ -180,7 +183,7 @@ function MobileStyleAssets({
                     >
                       <button
                         type="button"
-                        onClick={() => toggle(group.type)}
+                        onClick={() => toggle(key)}
                         className="relative flex w-full items-center justify-between gap-3 overflow-hidden px-5 py-3.5 text-left transition-colors hover:bg-muted/20"
                       >
                         <div
@@ -189,12 +192,7 @@ function MobileStyleAssets({
                           aria-hidden
                         />
                         <div className="relative flex items-center gap-3">
-                          <div
-                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
-                            style={{ background: `${group.color}18`, border: `1px solid ${group.color}40` }}
-                          >
-                            <AccountIcon type={group.type} size={24} />
-                          </div>
+                          <AccountIcon type={group.type} size={40} />
                           <div className="min-w-0">
                             <div className="flex items-center gap-2">
                               <span className="text-[15px] font-semibold">{group.label}</span>
@@ -249,7 +247,6 @@ function MobileStyleAssets({
                             <BankCardTile
                               key={row.id}
                               row={row}
-                              color={group.color}
                               isLiability={group.isLiability}
                               canManage={canManage}
                               onEdit={() => onEdit(row)}
@@ -629,7 +626,6 @@ type AccountStats = {
 
 function BankCardTile({
   row,
-  color,
   isLiability,
   canManage,
   onEdit,
@@ -639,7 +635,6 @@ function BankCardTile({
   creditStatement
 }: {
   row: ReadAccount & AccountStats
-  color: string
   isLiability: boolean
   canManage: boolean
   onEdit: () => void
@@ -692,12 +687,7 @@ function BankCardTile({
       <div className="relative flex h-full flex-col gap-2.5 p-3.5">
         {/* 顶部：类型图标 + 账户名 + 不计入 pill + 币种 pill */}
         <div className="flex items-center gap-2">
-          <div
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
-            style={{ backgroundColor: `${color}1a` }}
-          >
-            <AccountIcon type={accountType} name={row.name} bankName={row.bank_name} brandIcon={row.brand_icon} size={26} />
-          </div>
+          <AccountIcon type={accountType} name={row.name} bankName={row.bank_name} brandIcon={row.brand_icon} size={36} />
           <div className="min-w-0 flex-1">
             <div className="truncate text-sm font-semibold leading-tight">
               {row.name}
@@ -1023,52 +1013,6 @@ export const DEFAULT_EXCLUDE_ADJUSTMENT_TYPES = new Set([
   'loan',
 ])
 
-// 账户类型 → 品牌 SVG 图标路径。SVG 已从 BeeCount (mobile) `assets/icons/*.svg`
-// 拷到 `web/public/icons/account/`，公共资源目录直接通过 URL 访问即可（不用
-// 打包到 bundle）。`other` 回退到 `other_account.svg`，其它直接同名。
-export const ACCOUNT_TYPE_ICON_URL: Record<string, string> = {
-  cash: '/icons/account/cash.svg',
-  bank_card: '/icons/account/bank_card.svg',
-  alipay: '/icons/account/alipay.svg',
-  wechat: '/icons/account/wechat.svg',
-  other: '/icons/account/other_account.svg',
-  credit_card: '/icons/account/credit_card.svg',
-  loan: '/icons/account/loan.svg',
-  investment: '/icons/account/investment.svg',
-  deposit: '/icons/account/deposit.svg',
-  social_fund: '/icons/account/social_fund.svg',
-  insurance: '/icons/account/insurance.svg',
-  real_estate: '/icons/account/real_estate.svg',
-  vehicle: '/icons/account/vehicle.svg',
-  receivable: '/icons/account/receivable.svg',
-}
-
-export function AccountIcon({
-  type, name, bankName, brandIcon, size = 28
-}: {
-  type: string
-  name?: string
-  bankName?: string | null
-  brandIcon?: string | null
-  size?: number
-}) {
-  const generic = ACCOUNT_TYPE_ICON_URL[type] || ACCOUNT_TYPE_ICON_URL.other
-  const brand = resolveAccountBrand(type, name, bankName, brandIcon)
-  return (
-    <img
-      src={brand ? accountBrandIconUrl(brand.key) : generic}
-      alt=""
-      width={size}
-      height={size}
-      className="block shrink-0 select-none rounded-[22%] object-contain"
-      draggable={false}
-      onError={brand ? (event) => {
-        if (!event.currentTarget.src.endsWith(generic)) event.currentTarget.src = generic
-      } : undefined}
-    />
-  )
-}
-
 // 每种账户类型对应的品牌色，用于卡片边框/渐变。与 AssetCompositionDonut
 // 的配色保持一致，这样 overview 的饼图和这里的分组颜色呼应。
 export const ACCOUNT_TYPE_COLORS: Record<string, string> = {
@@ -1158,6 +1102,37 @@ export function computeTypeGroups(rows: ReadAccount[], t: (k: string) => string)
   })
 }
 
+/** 只改变资产页列表的归属。每组内仍按原始账户类型和币种计算小计。 */
+export function buildAccountSections(
+  rows: ReadAccount[],
+  layout: AccountGroups | undefined,
+  t: (key: string) => string
+): AssetSection[] {
+  const custom = layout?.groups ?? []
+  const byAccountId = new Map<string, ReadAccount[]>()
+  const buckets = custom.map((group) => {
+    const members: ReadAccount[] = []
+    for (const id of group.account_ids) byAccountId.set(id, members)
+    return members
+  })
+  const unassigned: ReadAccount[] = []
+  for (const row of rows) {
+    if (row.hidden) continue
+    const target = byAccountId.get(row.id) ?? unassigned
+    target.push(row)
+  }
+  const remaining = computeTypeGroups(unassigned, t)
+  return [
+    ...custom.map(({ id, name, icon }, index) => ({
+      id, name, icon, groups: computeTypeGroups(buckets[index], t)
+    })),
+    ...ACCOUNT_TYPE_GROUPS.map(({ id, labelKey, types }) => ({
+      id, preset: id, name: t(labelKey), icon: layout?.default_icons?.[id],
+      groups: remaining.filter((group) => (types as readonly string[]).includes(group.type))
+    }))
+  ].filter((section) => section.groups.length > 0)
+}
+
 /**
  * 多币种时:每种币种一张卡 —— 顶部币种 badge + 净值,中间资产/负债,底部该币种
  * 自己的构成饼图。金额全部带该币种符号,绝不跟其它币种混。
@@ -1227,6 +1202,8 @@ export function CurrencyAssetCard({ entry }: { entry: CurrencyBucket }) {
 }
 
 type AccountsPanelProps = {
+  accountGroups?: AccountGroups
+  groupManagement?: ReactNode
   form: AccountForm
   rows: ReadAccount[]
   canManage: boolean
@@ -1251,6 +1228,8 @@ type AccountsPanelProps = {
 }
 
 export function AccountsPanel({
+  accountGroups,
+  groupManagement,
   form,
   rows,
   canManage,
@@ -1269,7 +1248,7 @@ export function AccountsPanel({
 }: AccountsPanelProps) {
   const t = useT()
   const { locale } = useLocale()
-  const brandIconId = useId()
+  const [uploading, setUploading] = useState(false)
   const bankInputId = useId()
   const bankChoicesId = useId()
   const [open, setOpen] = useState(false)
@@ -1297,7 +1276,6 @@ export function AccountsPanel({
 
   // 账户隐藏(issue #240):净资产 hero / 资产构成饼图按 D1 用全量 rows 计算
   // (隐藏不改「钱在哪」);只有「底部分组列表」拆成在用/已隐藏两部分展示。
-  const visibleRows = useMemo(() => rows.filter((row) => !row.hidden), [rows])
   const hiddenRows = useMemo(() => rows.filter((row) => row.hidden), [rows])
 
   // 按币种切分后再聚合 —— 资产统计绝不跨币种相加(见 computeCurrencySummary)。
@@ -1321,7 +1299,7 @@ export function AccountsPanel({
 
   // 底部列表:跨币种按类型分组(每组小计按币种拆,见 computeTypeGroups)。
   // 只用在用账户 —— 隐藏账户退场到底部「已隐藏」分区(HiddenAccountsSection)。
-  const listGroups = useMemo(() => computeTypeGroups(visibleRows, t), [visibleRows, t])
+  const listGroups = useMemo(() => buildAccountSections(rows, accountGroups, t), [rows, accountGroups, t])
 
   // 顶部"新建账户"按钮 —— rows 空时也要显示,否则首次使用没法建账户。
   // 复用现有 dialog,form 重置成 defaults 让 dialog 进入 create 模式。
@@ -1338,7 +1316,8 @@ export function AccountsPanel({
           空数据时:把 button 显示在 EmptyState 上方,引导首次创建。 */}
       {rows.length === 0 ? (
         <>
-          <div className="mb-3 flex items-center justify-end">
+          <div className="mb-3 flex items-center justify-end gap-2">
+            {groupManagement}
             <Button size="sm" disabled={!canManage} onClick={handleOpenCreate}>
               {t('accounts.button.create')}
             </Button>
@@ -1361,6 +1340,7 @@ export function AccountsPanel({
         <MobileStyleAssets
           byCurrency={currencyBuckets}
           listGroups={listGroups}
+          groupManagement={groupManagement}
           hiddenRows={hiddenRows}
           canManage={canManage}
           onEdit={(row) => {
@@ -1391,33 +1371,15 @@ export function AccountsPanel({
                 onChange={(e) => onFormChange({ ...form, name: e.target.value })}
               />
             </div>
-            <div className="space-y-1">
-              <Label htmlFor={brandIconId}>{t('accounts.field.brandIcon')}</Label>
-              <Select
-                value={getAccountBrand(form.brand_icon)?.key ?? 'auto'}
-                onValueChange={(value) => onFormChange({ ...form, brand_icon: value === 'auto' ? '' : value })}
-              >
-                <SelectTrigger id={brandIconId}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className="max-h-72">
-                  <SelectItem value="auto">
-                    <span className="flex items-center gap-2">
-                      <AccountIcon type={form.account_type} name={form.name} bankName={form.bank_name} size={20} />
-                      {t('accounts.field.brandIconAuto')}
-                    </span>
-                  </SelectItem>
-                  {accountBrands.map((brand) => (
-                    <SelectItem key={brand.key} value={brand.key}>
-                      <span className="flex items-center gap-2">
-                        <AccountIcon type={form.account_type} brandIcon={brand.key} size={20} />
-                        {bankBrandLabel(brand, locale)}
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            <AccountIconPicker
+              label={t('accounts.field.brandIcon')}
+              value={form.brand_icon}
+              onChange={(brand_icon) => onFormChange({ ...form, brand_icon })}
+              onUploading={setUploading}
+              defaultLabel={t('accounts.field.brandIconAuto')}
+              disabled={saving}
+              preview={<AccountIcon type={form.account_type} name={form.name} bankName={form.bank_name} brandIcon={form.brand_icon} size={32} />}
+            />
             <div className="grid gap-3 md:grid-cols-2">
               <div className="space-y-1">
                 <Label>{t('accounts.table.type')}</Label>
@@ -1735,7 +1697,7 @@ export function AccountsPanel({
               {t('dialog.cancel')}
             </Button>
             <Button
-              disabled={!canManage || saving}
+              disabled={!canManage || saving || uploading || !isValidAccountIcon(form.brand_icon)}
               onClick={() =>
                 guard(async () => {
                   const success = await onSave()

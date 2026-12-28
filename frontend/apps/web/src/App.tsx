@@ -1,11 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
-import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 
 import { API_BASE, clearStoredSession, configureHttp, getStoredUserId, refreshAuth } from '@beecount/api-client'
 import { useT } from '@beecount/ui'
 
 import { AppShell } from './app/AppShell'
-import { RequireAuth } from './app/router'
+import { loginDestination, RequireAuth } from './app/router'
 import { clearPersistedUserCache } from './lib/persistentCache'
 import { LoginPage } from './pages/LoginPage'
 import { clearCursor } from './state/sync-client'
@@ -18,6 +18,7 @@ const TransactionsPage = lazy(() =>
 )
 const AttachmentsPage = lazy(() => import('./pages/sections/AttachmentsPage').then(m => ({ default: m.AttachmentsPage })))
 const RecurringPage = lazy(() => import('./pages/sections/RecurringPage'))
+const ReconciliationPage = lazy(() => import('./pages/sections/ReconciliationPage'))
 const AccountsPage = lazy(() =>
   import('./pages/sections/AccountsPage').then((m) => ({ default: m.AccountsPage })),
 )
@@ -123,6 +124,7 @@ export function App() {
 
 function AppRoutes() {
   const navigate = useNavigate()
+  const location = useLocation()
   const [token, setToken] = useState<string>(() => {
     const scoped = localStorage.getItem(TOKEN_KEY)
     if (scoped) return scoped
@@ -179,14 +181,9 @@ function AppRoutes() {
         path="/login"
         element={
           token ? (
-            <Navigate to="/app/overview" replace />
+            <Navigate to={loginDestination(location.state)} replace />
           ) : (
-            <LoginPage
-              onLoggedIn={(nextToken) => {
-                setToken(nextToken)
-                navigate('/app/overview', { replace: true })
-              }}
-            />
+            <LoginPage onLoggedIn={nextToken => setToken(nextToken)} />
           )
         }
       />
@@ -209,6 +206,7 @@ function AppRoutes() {
           }
         />
         <Route path="recurring" element={<Suspense fallback={<RouteFallback />}><RecurringPage /></Suspense>} />
+        <Route path="reconciliation" element={<Suspense fallback={<RouteFallback />}><ReconciliationPage /></Suspense>} />
         <Route path="attachments" element={<Suspense fallback={<RouteFallback />}><AttachmentsPage /></Suspense>} />
         <Route
           path="calendar"

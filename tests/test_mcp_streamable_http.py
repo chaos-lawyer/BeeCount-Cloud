@@ -139,6 +139,7 @@ def test_post_mcp_routes_to_session_manager(monkeypatch) -> None:
         )
         assert hits.get("called") is True, "POST 没有分流到 streamable session manager"
         assert res.status_code == 202
+        assert res.headers["cache-control"] == "no-store"
     finally:
         app.dependency_overrides.clear()
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 
 import {
@@ -138,8 +138,12 @@ export function AppShell({ token, onLogout }: Props) {
     reconcileActiveLedger(rows)
   }, [token, cacheScope, reconcileActiveLedger])
 
-  const refreshProfile = useCallback(async () => {
-    const row = await fetchProfileMe(token)
+  const profileRequest = useRef(0)
+  const refreshProfile = useCallback(async (updated?: ProfileMe) => {
+    const request = ++profileRequest.current
+    const row = updated ?? await fetchProfileMe(token)
+    // A GET started before a successful PATCH must not restore the old layout.
+    if (request !== profileRequest.current) return
     setProfileMe(row)
     writePersistedValue(cacheScope, 'shell:profileMe', row)
     applyIncomeColorScheme(row.income_is_red ?? true)

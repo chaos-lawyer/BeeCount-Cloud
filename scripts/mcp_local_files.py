@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""在客户端运行的 stdio MCP：用本地文件路径上传原图，其余工具转发到 Cloud。"""
+"""在客户端运行的 stdio MCP，支持从授权目录上传小票原图、银行账单和支付明细表格。"""
 from __future__ import annotations
 
 import argparse
@@ -21,6 +21,9 @@ from mcp.server.stdio import stdio_server
 from mcp import ClientSession
 
 MAX_BYTES = 64 * 1024 * 1024
+MAX_STATEMENT_BYTES = 5 * 1024 * 1024
+LOCAL_UPLOADS = {"upload_attachment", "upload_statement"}
+STATEMENT_TYPES = {"eml", "csv", "xlsx", "zip"}
 
 
 def read_receipt(file_path: str, allowed_dirs: list[Path], max_bytes: int = MAX_BYTES) -> tuple[str, bytes]:
@@ -42,7 +45,7 @@ def read_receipt(file_path: str, allowed_dirs: list[Path], max_bytes: int = MAX_
             if not stat.S_ISREG(info.st_mode):
                 raise ValueError("Receipt must be a regular file")
             if not 0 < info.st_size <= max_bytes:
-                raise ValueError("Receipt must be non-empty and at most 64 MiB; Cloud may use a lower limit")
+                raise ValueError(f"File must be non-empty and at most {max_bytes} bytes")
             data = file.read(max_bytes + 1)
     except OSError as exc:
         raise ValueError("Local receipt file is unreadable") from exc
@@ -54,17 +57,32 @@ def read_receipt(file_path: str, allowed_dirs: list[Path], max_bytes: int = MAX_
 def local_upload_tool(tool: types.Tool) -> types.Tool:
     """保持同名上传工具，把大块内联输入改成客户端的文件路径。"""
     schema = dict(tool.inputSchema)
+    statement = tool.name == "upload_statement"
     props = dict(schema.get("properties", {}))
     props.pop("content_base64", None)
     props.pop("file_name", None)
     props["file_path"] = {
         "type": "string", "minLength": 1,
-        "description": "Absolute path to the original receipt on this computer, inside a configured --allow-dir.",
+        "description": "Absolute path to an original file inside a configured --allow-dir.",
     }
     schema.update(properties=props, required=[
         *[key for key in schema.get("required", []) if key not in ("content_base64", "file_name")],
         "file_path",
     ], additionalProperties=False)
+    if statement:
+        if "file_type" in props:
+            props["file_type"] = {
+                "type": "string", "enum": sorted(STATEMENT_TYPES),
+                "description": "Optional. Inferred from file_path. Must match the file extension.",
+            }
+        return tool.model_copy(update={
+            "inputSchema": schema,
+            "description": "Stage a bank statement, payment export or compatible table from an "
+            "authorized local .eml, .csv, .xlsx or .zip containing one table (max 5 MiB). "
+            "Pass file_path. The client infers file_type and sends unchanged bytes without the path. "
+            "Never request passwords in chat. Extract locally or enter the password in BeeCount Web. "
+            "No automatic booking. Requires mcp:read, mcp:write and mcp:reconciliation.",
+        })
     return tool.model_copy(update={
         "inputSchema": schema,
         "description": "Upload an original local receipt file to the target BeeCount ledger. "
@@ -81,7 +99,7 @@ async def discover_tools(upstream: ClientSession) -> list[types.Tool]:
     seen = set()
     while True:
         page = await upstream.list_tools(cursor=cursor)
-        tools.extend(local_upload_tool(t) if t.name == "upload_attachment" else t for t in page.tools)
+        tools.extend(local_upload_tool(t) if t.name in LOCAL_UPLOADS else t for t in page.tools)
         cursor = page.nextCursor
         if not cursor:
             return tools
@@ -94,16 +112,31 @@ async def forward_call(
     upstream: ClientSession, name: str, arguments: dict[str, Any], allowed_dirs: list[Path],
 ) -> types.CallToolResult:
     payload = dict(arguments)
-    if name == "upload_attachment":
+    if name in LOCAL_UPLOADS:
         # 不提供 Base64 模式，确保本地客户端不会诱导模型搬运图片内容。
         if "content_base64" in payload or "file_name" in payload:
             raise ValueError("Use file_path for this local upload tool")
         file_path = payload.pop("file_path", None)
         if not isinstance(file_path, str) or not file_path.strip():
             raise ValueError("file_path is required")
-        name_on_disk, data = await asyncio.to_thread(read_receipt, file_path, allowed_dirs)
+        statement = name == "upload_statement"
+        if statement:
+            extension = Path(file_path).suffix.lower().removeprefix(".")
+            chosen = payload.pop("file_type", extension)
+            if payload or extension not in STATEMENT_TYPES or chosen != extension:
+                raise ValueError("Use a matching .eml, .csv, .xlsx or .zip file. Enter passwords only in BeeCount Web.")
+        name_on_disk, data = await asyncio.to_thread(
+            read_receipt, file_path, allowed_dirs, MAX_STATEMENT_BYTES if statement else MAX_BYTES
+        )
+        if statement and Path(name_on_disk).suffix.lower() != f".{extension}":
+            raise ValueError("Statement file type does not match the resolved file")
         encoded = await asyncio.to_thread(base64.b64encode, data)
-        payload.update(file_name=name_on_disk, content_base64=encoded.decode("ascii"))
+        payload["content_base64"] = encoded.decode("ascii")
+        if statement:
+            if extension != "eml":  # Existing Cloud servers accept only content_base64 for EML.
+                payload["file_type"] = extension
+            return await upstream.call_tool(name, payload)
+        payload["file_name"] = name_on_disk
         if not payload.get("mime_type"):
             payload["mime_type"] = mimetypes.guess_type(name_on_disk)[0] or "application/octet-stream"
     return await upstream.call_tool(name, payload)
@@ -167,7 +200,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--endpoint", required=True, help="Cloud URL ending in /api/v1/mcp")
     parser.add_argument("--allow-dir", action="append", required=True, type=Path,
-                        help="Allow local receipt reads in this directory; repeat to allow more directories")
+                        help="Allow local receipt and statement reads here. Repeat for more directories.")
     args = parser.parse_args()
     parsed = urlparse(args.endpoint)
     if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:

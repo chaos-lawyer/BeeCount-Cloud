@@ -16,15 +16,18 @@ SCOPE_APP_WRITE = "app_write"
 SCOPE_WEB_READ = "web_read"
 SCOPE_WEB_WRITE = "web_write"
 SCOPE_OPS_WRITE = "ops_write"
-# MCP 专用 scope。PAT 创建时用户选这两个之一或两个都选。MCP server 的
-# read tools 要求 `mcp:read`,write tools 要求 `mcp:write`。详见 .docs/mcp-
-# server-design.md。
+# MCP 对账权限需单独授予，读取还需 mcp:read，写入还需 mcp:write。
 SCOPE_MCP_READ = "mcp:read"
 SCOPE_MCP_WRITE = "mcp:write"
+SCOPE_MCP_RECONCILIATION = "mcp:reconciliation"
 
 # PAT token 明文前缀,识别"这是 BeeCount MCP token"。跟 GitHub PAT `ghp_` /
 # OpenAI `sk-` 同惯例,方便用户和 secret scanner 识别。
 PAT_PREFIX = "bcmcp_"
+# MCP OAuth 2.1 token 明文前缀 — 与 PAT(`bcmcp_`)、JWT access token 严格区分,
+# 仅允许用于 /api/v1/mcp 端点。
+OAUTH_ACCESS_PREFIX = "bcoauth_"
+OAUTH_REFRESH_PREFIX = "bcoauthr_"
 # Token 主体随机字节数。32 字节 base64url 后约 43 字符,加 PAT_PREFIX 共 ~49,
 # 熵 256 bit 远超暴力破解。
 PAT_RANDOM_BYTES = 32
@@ -121,6 +124,32 @@ def decode_token(token: str) -> dict:
     return jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
 
 
+def create_statement_inbox_token(user_id: str, refresh_id: str, expires_at: datetime) -> str:
+    """A read-only background credential, never a refresh or an access token."""
+    payload = {
+        "type": "statement_inbox",
+        "aud": "statement_inbox",
+        "sub": user_id,
+        "refresh_id": refresh_id,
+        "exp": int(expires_at.timestamp()),
+    }
+    return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+
+
+def decode_statement_inbox_token(token: str) -> dict:
+    # The audience also keeps these credentials out of the ordinary decode_token path.
+    payload = jwt.decode(
+        token,
+        settings.jwt_secret,
+        algorithms=[settings.jwt_algorithm],
+        audience="statement_inbox",
+        options={"require": ["exp", "sub", "refresh_id"], "strict_aud": True},
+    )
+    if payload.get("type") != "statement_inbox" or not isinstance(payload["refresh_id"], str):
+        raise jwt.InvalidTokenError("Invalid inbox token")
+    return payload
+
+
 def create_2fa_challenge_token(
     user_id: str,
     *,
@@ -181,6 +210,20 @@ def looks_like_pat(token: str) -> bool:
     两遍解码。
     """
     return token.startswith(PAT_PREFIX)
+
+
+def generate_oauth_token(prefix: str = OAUTH_ACCESS_PREFIX) -> tuple[str, str, str]:
+    """生成 MCP OAuth 2.1 access / refresh token，返回 `(plaintext, token_hash, display_prefix)`。"""
+    raw = secrets.token_urlsafe(PAT_RANDOM_BYTES)
+    plaintext = f"{prefix}{raw}"
+    token_hash = hash_token(plaintext)
+    display_prefix = plaintext[: min(len(plaintext), 18)]
+    return plaintext, token_hash, display_prefix
+
+
+def looks_like_oauth_access_token(token: str) -> bool:
+    """判断一个 Bearer token 是否为 MCP OAuth 2.1 access token。"""
+    return token.startswith(OAUTH_ACCESS_PREFIX)
 
 
 def verify_pat_hash(provided_token: str, stored_hash: str) -> bool:

@@ -247,6 +247,22 @@ export async function updateCategory(
   )
 }
 
+export async function reorderCategories(
+  token: string,
+  ledgerId: string,
+  baseChangeId: number,
+  items: Array<{ id: string; sort_order: number }>
+): Promise<WriteCommitMeta> {
+  return authedPost<WriteCommitMeta>(
+    `/write/ledgers/${encodeURIComponent(ledgerId)}/categories/reorder`,
+    token,
+    {
+      base_change_id: baseChangeId,
+      items
+    }
+  )
+}
+
 export async function deleteCategory(
   token: string,
   ledgerId: string,
