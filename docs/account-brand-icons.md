@@ -2,7 +2,11 @@
 
 ## Groups and custom icons
 
-Open **Assets → Manage groups** on Web or **Assets → More → Account groups** on Android. Create a group and select its accounts. Selecting an account moves it out of any previous custom group. Unchecking it or deleting its group returns it to its default section. The group follows the account's sync ID across renames. Account types, balances and the rules for hidden and excluded accounts stay intact.
+Open **Assets → Manage groups** on Web or **Assets → More → Account groups** on Android. Selecting an account moves it into that custom group. A group lists its accounts directly, even if their types differ. Removing an account from a custom group or deleting the group returns the account to its default group. If that default was deleted, the account goes to **Ungrouped**.
+
+You can delete any or all of the four default groups. The accounts remain available. Restoring a default group returns eligible ungrouped accounts to it without changing custom memberships. Account types, balances and the rules for hidden and excluded accounts stay intact.
+
+Choose **Sort assets** to reorder groups, including empty groups. On Web, drag rows or use the arrow buttons. Select a group to order its accounts. On Android, drag the handles in the Groups and Within groups tabs. Save once to apply both orders. Only groups with visible accounts appear in the main list. The asset page order is independent of the transaction editor.
 
 Choose a group to change its icon, including the four default groups. To override an individual icon, edit the account. Both pickers support bundled artwork, one emoji and local PNG, JPEG or WebP files up to 5 MiB. The client fits the image on a transparent 64 × 64 canvas and sends only the resulting PNG thumbnail. Resetting restores automatic matching for accounts and the default symbol for groups.
 
@@ -19,10 +23,19 @@ Read `appearance.account_groups` from `GET /api/v1/profile/me`. A missing layout
     "groups": [
       {"id": "travel", "name": "旅行", "icon": "emoji:🧳", "account_ids": ["demo-wallet"]}
     ],
-    "default_icons": {"daily": "gift"}
+    "default_icons": {"daily": "gift"},
+    "group_order": ["travel", "@ungrouped", "liability"],
+    "account_order": ["demo-wallet", "demo-card"],
+    "removed_defaults": ["daily"]
   }
 }
 ```
+
+Cloud advertises the capability `asset_group_order_v1`. The three optional layout fields use stable IDs. Omitted keys preserve the stored value for older clients. Send an empty array to reset a field.
+
+- `group_order` orders custom group IDs, active default group keys and the virtual `@ungrouped` section. A deleted custom group must be removed from the order.
+- `account_order` holds up to 5,000 distinct account sync IDs. Each section uses the relative order of its own members. Unranked accounts follow the existing local fallback order. Hidden and offline accounts retain their saved positions.
+- `removed_defaults` lists the default group keys that no longer assign accounts automatically. Remove a key from this list to restore that group with its previous icon.
 
 Use the returned version for the next edit. A stale version returns HTTP 409 with `ACCOUNT_GROUPS_CHANGED`. Reload before editing again. Android keeps offline edits locally and offers a choice of local or remote layout if both changed. Group names are unique within the custom list and have 1–32 characters. A layout can contain 100 custom groups and 5,000 total memberships. The default icon keys are `daily`, `liability`, `investment` and `fixed_receivable`.
 

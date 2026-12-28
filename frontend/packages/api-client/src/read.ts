@@ -54,16 +54,22 @@ export async function fetchLedgerChangeId(token: string, ledgerId: string): Prom
 export async function fetchReadTransactions(
   token: string,
   ledgerId: string,
-  options?: { limit?: number; q?: string; txType?: string }
+  options?: {
+    limit?: number; offset?: number; q?: string; txType?: string
+    reimbursement?: 'pending' | 'closed' | 'receipts'
+    signal?: AbortSignal
+  }
 ): Promise<ReadTransaction[]> {
   const query = new URLSearchParams()
+  if (options?.reimbursement) query.set('reimbursement', options.reimbursement)
+  if (options?.offset) query.set('offset', String(options.offset))
   if (options?.limit) query.set('limit', `${options.limit}`)
   if (options?.q) query.set('q', options.q)
   if (options?.txType) query.set('tx_type', options.txType)
   const suffix = query.toString() ? `?${query.toString()}` : ''
   const rows = await authedGet<ReadTransaction[]>(
     `/read/ledgers/${encodeURIComponent(ledgerId)}/transactions${suffix}`,
-    token
+    token, options?.signal
   )
   return rows.map((row) => ({
     ...row,
@@ -169,6 +175,7 @@ export async function fetchWorkspaceTransactions(
     q?: string
     txType?: string
     accountName?: string
+    groupReimbursements?: boolean
     txSyncId?: string
     tagSyncId?: string
     categorySyncId?: string
@@ -195,6 +202,7 @@ export async function fetchWorkspaceTransactions(
   if (options?.q) query.set('q', options.q)
   if (options?.txType) query.set('tx_type', options.txType)
   if (options?.accountName) query.set('account_name', options.accountName)
+  if (options?.groupReimbursements) query.set('group_reimbursements', 'true')
   if (options?.txSyncId) query.set('tx_sync_id', options.txSyncId)
   if (options?.tagSyncId) query.set('tag_sync_id', options.tagSyncId)
   if (options?.categorySyncId) query.set('category_sync_id', options.categorySyncId)

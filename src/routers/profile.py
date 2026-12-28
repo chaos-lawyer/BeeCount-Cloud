@@ -158,8 +158,7 @@ def _patched_appearance(saved_json: str | None, req: UserProfilePatchRequest) ->
         version = layout["version"] if layout else 0
         if req.account_groups.version != version:
             raise HTTPException(status_code=409, detail="ACCOUNT_GROUPS_CHANGED")
-        layout = req.account_groups.model_dump()
-        layout["version"] = version + 1
+        layout = req.account_groups.next_revision(layout)
     if layout is not None:
         appearance["account_groups"] = layout
     return _dump_appearance_json(appearance)

@@ -45,18 +45,21 @@ import { accountBanks, bankBrandLabel } from '../lib/accountBrands'
 import { isValidAccountIcon } from '../lib/accountIcons'
 import { AccountGroupIcon, AccountIcon, AccountIconPicker } from '../components/AccountIcon'
 
-type AssetSection = {
+export type AssetSection = {
   id: string
   name: string
   preset?: SystemAccountGroup
   icon?: string | null
-  groups: AssetGroup[]
+  rows: ReadAccount[]
+  /** 排序时保留隐藏账户的位置，卡片、计数和小计仍然只使用可见账户。 */
+  accountSlots?: string[]
+  subtotals: AssetGroup['subtotals']
 }
 
 type MobileStyleAssetsProps = {
   /** 按币种切分后的汇总(每币种各自 summary + 构成饼图)。单币种时只有 1 条。 */
   byCurrency: CurrencyBucket[]
-  /** 底部分组列表:跨币种按类型分组,每组小计按币种拆。 */
+  /** 资产列表每组直接展示账户卡片，小计按币种拆分。 */
   listGroups: AssetSection[]
   groupManagement?: ReactNode
   /** 账户隐藏(issue #240):已隐藏的账户原始行,渲染在所有在用分组之后的
@@ -80,12 +83,7 @@ type MobileStyleAssetsProps = {
   creditStatements?: Record<string, CreditCardStatement>
 }
 
-/**
- * 对齐 mobile accounts_page.dart 的展示：顶部是净值 hero（资产/负债/净值）+
- * 下面分类型折叠分组。每个分组是一个带左色带的 section，里面 row 是横向
- * 卡片：左侧 emoji 类型图标 + 账户名，右侧金额。跟 mobile 上的 ListTile 风格
- * 一致，和标签页的小卡片网格做出明显区分。
- */
+/** 资产概览、可折叠的分组和独立的已隐藏账户区域。 */
 function MobileStyleAssets({
   byCurrency,
   listGroups,
@@ -102,16 +100,15 @@ function MobileStyleAssets({
   creditStatements
 }: MobileStyleAssetsProps) {
   const t = useT()
-  // 多币种 → 每币种一张卡;单币种 → 维持原 hero + 饼图。底部列表小计是否带币种
-  // 符号也跟这个走(多币种才需要符号消歧)。
+  // 多币种页面的分组小计显示币种代码，避免 CNY 和 JPY 等符号相同的币种混淆。
   const multiCurrency = byCurrency.length > 1
   const single = byCurrency[0]
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
-  const toggle = (type: string) =>
+  const toggle = (id: string) =>
     setCollapsed((prev) => {
       const next = new Set(prev)
-      if (next.has(type)) next.delete(type)
-      else next.add(type)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
       return next
     })
 
@@ -138,7 +135,7 @@ function MobileStyleAssets({
       ) : null}
 
       {onCreate ? (
-        <div className="flex items-center justify-end gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           {groupManagement}
           <Button size="sm" disabled={!canManage} onClick={onCreate}>
             {t('accounts.button.create')}
@@ -147,124 +144,62 @@ function MobileStyleAssets({
       ) : null}
 
       <div className="space-y-5">
-        {listGroups.map((majorGroup) => {
-          const memberGroups = majorGroup.groups
-          const majorAccountCount = memberGroups.reduce((sum, g) => sum + g.rows.length, 0)
-          const majorHasExcluded = memberGroups.some((g) =>
-            g.rows.some((r) => !isCountedInTotal(r))
-          )
+        {listGroups.map((group) => {
+          const isCollapsed = collapsed.has(group.id)
           return (
-            <div key={majorGroup.id} className="space-y-3">
-              <div className="flex items-center justify-between gap-2 px-1">
-                <div className="flex min-w-0 items-center gap-2">
-                  <AccountGroupIcon preset={majorGroup.preset} icon={majorGroup.icon} />
-                  <span className="break-all text-sm font-semibold">
-                    {majorGroup.name}
-                  </span>
-                  <span className="rounded-full bg-muted/60 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                    {majorAccountCount}
-                  </span>
-                  {majorHasExcluded ? (
-                    <span className="rounded bg-amber-500/15 px-1.5 py-[1px] text-[10px] font-medium text-amber-700 dark:text-amber-300">
-                      {t('accounts.excludeFromTotal.groupHasExcluded')}
+            <section key={group.id} className="overflow-hidden rounded-2xl border border-border/50 bg-card/60">
+              <button
+                type="button"
+                aria-expanded={!isCollapsed}
+                onClick={() => toggle(group.id)}
+                className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-muted/20"
+              >
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <AccountGroupIcon preset={group.preset} icon={group.icon} size={26} />
+                  <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    <span className="break-all text-[15px] font-semibold">{group.name}</span>
+                    <span className="rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                      {group.rows.length}
                     </span>
-                  ) : null}
+                    {group.rows.some((row) => !isCountedInTotal(row)) ? (
+                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                        {t('accounts.excludeFromTotal.groupHasExcluded')}
+                      </span>
+                    ) : null}
+                  </span>
+                </span>
+                <span className="flex shrink-0 items-center gap-3">
+                  <span className="flex flex-col items-end gap-0.5">
+                    {group.subtotals.map(({ currency, value }) => (
+                      <span key={currency} className="flex items-baseline gap-1.5">
+                        {multiCurrency ? <span className="text-xs text-muted-foreground">{currency}</span> : null}
+                        <Amount value={value} size={group.subtotals.length > 1 ? 'md' : 'xl'} bold
+                          tone={value < 0 ? 'negative' : 'default'} />
+                      </span>
+                    ))}
+                  </span>
+                  <span className={`text-xl text-muted-foreground transition-transform ${isCollapsed ? '' : 'rotate-90'}`}
+                    aria-hidden>›</span>
+                </span>
+              </button>
+              {!isCollapsed ? (
+                <div className="grid gap-2 p-3 pt-0 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+                  {group.rows.map((row) => (
+                    <BankCardTile
+                      key={row.id}
+                      row={row}
+                      isLiability={LIABILITY_TYPES.has(row.account_type || '')}
+                      canManage={canManage}
+                      onEdit={() => onEdit(row)}
+                      onDelete={onDelete ? () => onDelete(row) : undefined}
+                      onAdjustBalance={onAdjustBalance ? () => onAdjustBalance(row) : undefined}
+                      onClick={onClickAccount ? () => onClickAccount(row) : undefined}
+                      creditStatement={creditStatements?.[row.id] ?? null}
+                    />
+                  ))}
                 </div>
-              </div>
-              <div className="space-y-3">
-                {memberGroups.map((group) => {
-                  const key = majorGroup.id + ':' + group.type
-                  const isCollapsed = collapsed.has(key)
-                  const groupHasExcluded = group.rows.some((r) => !isCountedInTotal(r))
-                  return (
-                    <div
-                      key={group.type}
-                      className="overflow-hidden rounded-2xl border border-border/50 bg-card/60"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => toggle(key)}
-                        className="relative flex w-full items-center justify-between gap-3 overflow-hidden px-5 py-3.5 text-left transition-colors hover:bg-muted/20"
-                      >
-                        <div
-                          className="pointer-events-none absolute inset-x-0 top-0 h-[3px]"
-                          style={{ background: group.color }}
-                          aria-hidden
-                        />
-                        <div className="relative flex items-center gap-3">
-                          <AccountIcon type={group.type} size={40} />
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className="text-[15px] font-semibold">{group.label}</span>
-                              <span className="rounded-full bg-muted/60 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                                {group.rows.length}
-                              </span>
-                              {group.isLiability ? (
-                                <span className="rounded-md border border-destructive/40 bg-destructive/10 px-1.5 py-0.5 text-[10px] leading-none text-destructive">
-                                  {t('accounts.badge.liability')}
-                                </span>
-                              ) : null}
-                              {groupHasExcluded ? (
-                                <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] leading-none text-muted-foreground">
-                                  {t('accounts.excludeFromTotal.groupHasExcluded')}
-                                </span>
-                              ) : null}
-                            </div>
-                            <div className="mt-0.5 text-[11px] text-muted-foreground">
-                              {group.isLiability ? t('accounts.totalOwed') : t('accounts.totalBalance')}
-                            </div>
-                          </div>
-                        </div>
-                        <div className="relative flex items-center gap-3">
-                          {/* 小计按币种逐条展示 —— 单币种 1 条(同原样);该组跨币种时各币种
-                              一行,绝不相加。多币种页统一带币种符号消歧。 */}
-                          <div className="flex flex-col items-end gap-0.5">
-                            {group.subtotals.map((st) => (
-                              <Amount
-                                key={st.currency}
-                                value={group.isLiability ? Math.abs(st.value) : st.value}
-                                currency={st.currency}
-                                showCurrency={multiCurrency}
-                                size={group.subtotals.length > 1 ? 'md' : 'xl'}
-                                bold
-                                tone={group.isLiability ? 'negative' : 'default'}
-                              />
-                            ))}
-                          </div>
-                          <span
-                            className={`text-xl text-muted-foreground transition-transform ${
-                              isCollapsed ? '' : 'rotate-90'
-                            }`}
-                            aria-hidden
-                          >
-                            ›
-                          </span>
-                        </div>
-                      </button>
-                      {!isCollapsed ? (
-                        <div className="grid gap-2 p-3 pt-0 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
-                          {group.rows.map((row) => (
-                            <BankCardTile
-                              key={row.id}
-                              row={row}
-                              isLiability={group.isLiability}
-                              canManage={canManage}
-                              onEdit={() => onEdit(row)}
-                              onDelete={onDelete ? () => onDelete(row) : undefined}
-                              onAdjustBalance={
-                                onAdjustBalance ? () => onAdjustBalance(row) : undefined
-                              }
-                              onClick={onClickAccount ? () => onClickAccount(row) : undefined}
-                              creditStatement={creditStatements?.[row.id] ?? null}
-                            />
-                          ))}
-                        </div>
-                      ) : null}
-                    </div>
-                  )
-                })}
-              </div>
-            </div>
+              ) : null}
+            </section>
           )
         })}
       </div>
@@ -273,6 +208,7 @@ function MobileStyleAssets({
           净资产/资产构成(上面的 hero + 饼图)已按 D1 用全量 rows 计算,不受此分区影响。 */}
       <HiddenAccountsSection
         rows={hiddenRows}
+        onDelete={onDelete}
         canManage={canManage}
         onEdit={onEdit}
         onAdjustBalance={onAdjustBalance}
@@ -292,6 +228,7 @@ function HiddenAccountsSection({
   rows,
   canManage,
   onEdit,
+  onDelete,
   onAdjustBalance,
   onRestore,
   onClickAccount
@@ -299,6 +236,7 @@ function HiddenAccountsSection({
   rows: ReadAccount[]
   canManage: boolean
   onEdit: (row: ReadAccount) => void
+  onDelete?: (row: ReadAccount) => void
   onAdjustBalance?: (row: ReadAccount) => void
   onRestore?: (row: ReadAccount) => void
   onClickAccount?: (row: ReadAccount) => void
@@ -373,7 +311,7 @@ function HiddenAccountsSection({
                   </span>
                 ) : null}
               </button>
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="flex max-w-[62%] flex-wrap items-center justify-end gap-2">
                 <Amount
                   value={accountBalance(row)}
                   currency={row.currency || 'CNY'}
@@ -398,6 +336,12 @@ function HiddenAccountsSection({
                 >
                   {t('common.edit')}
                 </button>
+                {onDelete ? (
+                  <button type="button" disabled={!canManage} onClick={() => onDelete(row)}
+                    className="text-xs text-destructive hover:underline disabled:opacity-40">
+                    {t('common.delete')}
+                  </button>
+                ) : null}
                 {onRestore ? (
                   <button
                     type="button"
@@ -904,7 +848,7 @@ function BankCardTile({
       </div>
 
       {/* hover 操作按钮浮层（右上角，避开正文 stats） */}
-      <div className="absolute right-1.5 top-9 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+      <div className="absolute right-1.5 top-9 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
         {onAdjustBalance ? (
           <button
             type="button"
@@ -1058,8 +1002,7 @@ export type CurrencyBucket = {
 // 类型展示顺序:按 4 大分组顺序展开(日常资金 → 信用与负债 → 投资与储蓄 → 固定与应收)。
 export const ACCOUNT_ORDER: string[] = ACCOUNT_TYPE_GROUPS.flatMap((g) => [...g.types])
 
-/** 按账户类型分组。每组小计再按币种拆:同一类型若混多币种(只会出现在底部跨币种
- *  列表),各币种独立累计、不相加。单币种入参时每组只有 1 条 subtotal。 */
+/** 构成图按账户类型分组，各币种独立累计、不相加。 */
 export function computeTypeGroups(rows: ReadAccount[], t: (k: string) => string): AssetGroup[] {
   const buckets: Record<string, ReadAccount[]> = {}
   for (const row of rows) {
@@ -1102,35 +1045,63 @@ export function computeTypeGroups(rows: ReadAccount[], t: (k: string) => string)
   })
 }
 
-/** 只改变资产页列表的归属。每组内仍按原始账户类型和币种计算小计。 */
+// 排序仅覆盖已指定的 ID。其余分组沿用原有顺序，账户沿用类型、名称顺序。
+function compareOrder(order?: string[]) {
+  const rank = new Map(order?.map((id, index) => [id, index]))
+  return (a: { id: string }, b: { id: string }) =>
+    (rank.get(a.id) ?? rank.size) - (rank.get(b.id) ?? rank.size)
+}
+
+const typeOrder = new Map(ACCOUNT_ORDER.map((type, index) => [type, index]))
+const typeGroup = new Map<string, SystemAccountGroup>()
+for (const group of ACCOUNT_TYPE_GROUPS) {
+  for (const type of group.types) typeGroup.set(type, group.id)
+}
+
+/** 分组仅影响资产列表。自定义归属优先，删除默认组后没有其他归属的账户放入未分组。 */
 export function buildAccountSections(
   rows: ReadAccount[],
   layout: AccountGroups | undefined,
-  t: (key: string) => string
+  t: (key: string) => string,
+  { includeEmpty = false, includeHiddenSlots = false }: { includeEmpty?: boolean, includeHiddenSlots?: boolean } = {}
 ): AssetSection[] {
-  const custom = layout?.groups ?? []
-  const byAccountId = new Map<string, ReadAccount[]>()
-  const buckets = custom.map((group) => {
-    const members: ReadAccount[] = []
-    for (const id of group.account_ids) byAccountId.set(id, members)
-    return members
-  })
-  const unassigned: ReadAccount[] = []
-  for (const row of rows) {
-    if (row.hidden) continue
-    const target = byAccountId.get(row.id) ?? unassigned
-    target.push(row)
+  const sections = new Map<string, AssetSection>()
+  const customMembership = new Map<string, string>()
+  for (const { id, name, icon, account_ids } of layout?.groups ?? []) {
+    sections.set(id, { id, name, icon, rows: [], subtotals: [] })
+    for (const accountId of account_ids) customMembership.set(accountId, id)
   }
-  const remaining = computeTypeGroups(unassigned, t)
-  return [
-    ...custom.map(({ id, name, icon }, index) => ({
-      id, name, icon, groups: computeTypeGroups(buckets[index], t)
-    })),
-    ...ACCOUNT_TYPE_GROUPS.map(({ id, labelKey, types }) => ({
-      id, preset: id, name: t(labelKey), icon: layout?.default_icons?.[id],
-      groups: remaining.filter((group) => (types as readonly string[]).includes(group.type))
+  for (const { id, labelKey } of ACCOUNT_TYPE_GROUPS) {
+    if (layout?.removed_defaults?.includes(id)) continue
+    sections.set(id, { id, preset: id, icon: layout?.default_icons?.[id], name: t(labelKey), rows: [], subtotals: [] })
+  }
+  const ungrouped: AssetSection = { id: '@ungrouped', name: t('accounts.groups.ungrouped'), rows: [], subtotals: [] }
+  sections.set(ungrouped.id, ungrouped)
+  for (const row of rows) {
+    if (row.hidden && !includeHiddenSlots) continue
+    const groupId = customMembership.get(row.id) ?? typeGroup.get(row.account_type || '') ?? 'daily'
+    const section = sections.get(groupId) ?? ungrouped
+    section.rows.push(row)
+  }
+
+  // Let the user position a group before assigning its first account.
+  // The virtual fallback only exists when it has visible members.
+  const visible = [...sections.values()].filter((section) =>
+    section.rows.some((row) => !row.hidden) || (includeEmpty && section !== ungrouped))
+  const compareAccount = compareOrder(layout?.account_order)
+  const typeRank = (row: ReadAccount) => typeOrder.get(row.account_type || '') ?? typeOrder.get('other')!
+  for (const section of visible) {
+    section.rows.sort((a, b) => compareAccount(a, b) || typeRank(a) - typeRank(b) || a.name.localeCompare(b.name))
+    if (includeHiddenSlots) {
+      section.accountSlots = section.rows.map((row) => row.id)
+      section.rows = section.rows.filter((row) => !row.hidden)
+    }
+    // 一组可同时包含资产和负债。按币种计算带符号的净额，保留溢缴款并排除不计入项。
+    section.subtotals = [...splitByCurrency(section.rows)].map(([currency, members]) => ({
+      currency, value: computeCurrencySummary(members).netWorth
     }))
-  ].filter((section) => section.groups.length > 0)
+  }
+  return visible.sort(compareOrder(layout?.group_order))
 }
 
 /**
@@ -1297,7 +1268,7 @@ export function AccountsPanel({
       )
   }, [rows, t])
 
-  // 底部列表:跨币种按类型分组(每组小计按币种拆,见 computeTypeGroups)。
+  // 底部列表按用户的分组和排序展示，每组按币种计算小计。
   // 只用在用账户 —— 隐藏账户退场到底部「已隐藏」分区(HiddenAccountsSection)。
   const listGroups = useMemo(() => buildAccountSections(rows, accountGroups, t), [rows, accountGroups, t])
 
@@ -1316,7 +1287,7 @@ export function AccountsPanel({
           空数据时:把 button 显示在 EmptyState 上方,引导首次创建。 */}
       {rows.length === 0 ? (
         <>
-          <div className="mb-3 flex items-center justify-end gap-2">
+          <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
             {groupManagement}
             <Button size="sm" disabled={!canManage} onClick={handleOpenCreate}>
               {t('accounts.button.create')}

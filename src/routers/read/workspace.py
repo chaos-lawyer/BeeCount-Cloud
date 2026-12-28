@@ -11,6 +11,7 @@ import statistics as _stats
 from pydantic import BaseModel
 from sqlalchemy import false as sa_false
 
+from ._settlement_rows import settlement_links, transaction_page
 from ._shared import *  # noqa: F401,F403 — imports + helpers + router
 from ._category_hierarchy import (
     workspace_category_filter_clause,
@@ -43,6 +44,7 @@ def list_workspace_transactions(
     tx_type: str | None = Query(default=None),
     account_name: str | None = Query(default=None),
     q: str | None = Query(default=None),
+    group_reimbursements: bool = False,
     tx_sync_id: str | None = Query(default=None, description="按 tx 自身 syncId 精确过滤(用于 admin/integrity 跳到具体交易)"),
     tag_sync_id: str | None = Query(default=None, description="按 tag syncId 精确过滤,不走模糊搜索"),
     category_sync_id: str | None = Query(default=None, description="按 category syncId 过滤"),
@@ -135,15 +137,9 @@ def list_workspace_transactions(
     if date_to is not None:
         query = query.where(ReadTxProjection.happened_at < _to_utc(date_to))
 
-    total = int(db.scalar(
-        select(func.count()).select_from(query.subquery())
-    ) or 0)
-
-    query = query.order_by(
-        ReadTxProjection.happened_at.desc(),
-        ReadTxProjection.tx_index.desc(),
-    ).offset(offset).limit(limit)
-    rows = db.scalars(query).all()
+    rows, total, visible_count, groups = transaction_page(
+        db, query, grouped=group_reimbursements, offset=offset, limit=limit
+    )
 
     # §7 共享账本:per-tx 创建者/编辑者头像 + name 用。从 projection 收集
     # 所有出现过的 user_id,一次查 User + UserProfile,O(N) → O(distinct users)。
@@ -172,6 +168,7 @@ def list_workspace_transactions(
     }
     category_hierarchies = load_owner_hierarchies(db, missing_category_owners)
 
+    origins, settlement_totals = settlement_links(db, rows)
     out_items: list[WorkspaceTransactionOut] = []
     for row in rows:
         led_ext_id, led_name = ledger_meta.get(row.ledger_id, ("", ""))
@@ -207,6 +204,9 @@ def list_workspace_transactions(
         out_items.append(
             WorkspaceTransactionOut(
                 id=row.sync_id,
+                revision=row.source_change_id,
+                settlement_original=origins.get((row.ledger_id, row.settlement_origin_id)),
+                settlement_totals=settlement_totals.get((row.ledger_id, row.sync_id)),
                 tx_index=row.tx_index,
                 tx_type=row.tx_type,
                 amount=row.amount,
@@ -251,8 +251,13 @@ def list_workspace_transactions(
                 last_edited_by_avatar_version=editor_info[3] if editor_info[2] else None,
             )
         )
+    visible = out_items[:visible_count]
+    for row, item in zip(rows, visible):
+        if indices := groups.get((row.ledger_id, row.sync_id)):
+            # Copy before attaching the list, so the first member cannot reference itself.
+            item.reimbursement_group = [item.model_copy(), *(out_items[index] for index in indices)]
     return WorkspaceTransactionPageOut(
-        items=out_items,
+        items=visible,
         total=total,
         limit=limit,
         offset=offset,

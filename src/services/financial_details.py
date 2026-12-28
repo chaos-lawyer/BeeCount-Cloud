@@ -21,6 +21,7 @@ class FinancialDetails(BaseModel):
     fee_mode: Literal["added", "deducted"] = "added"
     settlement_kind: Literal["refund", "reimbursement_receipt"] | None = None
     original_transaction_id: str | None = Field(default=None, min_length=1, max_length=255)
+    reimbursement_batch_id: str | None = Field(default=None, min_length=1, max_length=128)
     reimbursement_closed: bool = False
     debt_kind: DebtKind | None = None
     debt_origin_id: str | None = Field(default=None, min_length=1, max_length=255)
@@ -29,6 +30,10 @@ class FinancialDetails(BaseModel):
     def validate_link(self) -> "FinancialDetails":
         if bool(self.settlement_kind) != bool(self.original_transaction_id):
             raise ValueError("settlement kind and original transaction are required together")
+        if self.reimbursement_batch_id is not None and (
+            self.settlement_kind != "reimbursement_receipt" or not self.reimbursement_batch_id.strip()
+        ):
+            raise ValueError("only reimbursements can have a batch ID")
         if self.reimbursement_closed and not self.reimbursable:
             raise ValueError("only reimbursable expenses can be closed")
         if self.debt_origin_id and self.debt_kind not in {"repay", "collect"}:

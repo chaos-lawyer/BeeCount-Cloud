@@ -28,7 +28,7 @@ BeeCount Cloud 是 [蜜蜂记账（BeeCount）](https://github.com/TNT-Likely/Be
 
 ### 资产与账户
 
-Web 在「资产 → 管理分组」、安卓在「资产 → 更多 → 账户分组」新建分组、勾选账户或更换分组图标。编辑账户时也可选择内置图标、Emoji 或本地图片。删除分组后，账户回到默认分组，余额和流水保留。详见[账户分组与图标同步](./docs/account-brand-icons.md)。
+Web 和安卓的「资产排序」都能调整分组顺序，也能在组内混排不同类型的账户。账户直接显示在分组下。Web 通过「管理分组」、安卓通过「更多 → 账户分组」增删分组、分配账户、更换图标。删除默认分组后，组内账户移到「未分组」，余额和流水保留，可随时恢复。详见[账户分组与图标同步](./docs/account-brand-icons.md)。
 
 ![资产与账户](./docs/screenshots/zh-05-assets.png)
 

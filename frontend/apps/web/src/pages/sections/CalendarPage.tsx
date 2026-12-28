@@ -8,6 +8,7 @@ import {
   type WorkspaceAnalyticsSeriesItem,
   type WorkspaceTransaction,
 } from '@beecount/api-client'
+import { TransactionRow } from '@beecount/web-features'
 import { Button, Card, CardContent, useLocale, useT } from '@beecount/ui'
 import { ChevronLeft, ChevronRight, Info, Plus, Sparkles } from 'lucide-react'
 
@@ -224,6 +225,7 @@ export function CalendarPage() {
       const end = new Date(y, m - 1, d + 1, 0, 0, 0).toISOString()
       const data = await fetchWorkspaceTransactions(token, {
         ledgerId: activeLedgerId,
+        groupReimbursements: true,
         dateFrom: start,
         dateTo: end,
         limit: 200,
@@ -793,7 +795,11 @@ function DayTxList({ txs, loading, currency }: DayTxListProps) {
   if (txs.length === 0) return null
   return (
     <ul className="divide-y divide-border/40 px-2 py-1">
-      {txs.map((tx) => (
+      {txs.map((tx) => tx.reimbursement_group?.length || tx.financial_details?.settlement_kind || tx.settlement_totals ? (
+        <li key={tx.id}>
+          <TransactionRow row={tx} variant="compact" onSelect={() => dispatchOpenDetailTx(tx)} />
+        </li>
+      ) : (
         <li key={tx.id}>
           <button
             type="button"

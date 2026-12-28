@@ -7,6 +7,8 @@ export type TxForm = {
   financial_details?: FinancialDetails | null
   editingId: string | null
   editingOwnerUserId: string
+  editingLedgerId?: string
+  editingRevision?: number
   tx_type: 'expense' | 'income' | 'transfer'
   amount: string
   happened_at: string
@@ -14,10 +16,14 @@ export type TxForm = {
   category_id?: string
   category_name: string
   category_kind: 'expense' | 'income' | 'transfer'
+  account_id?: string
   account_name: string
+  from_account_id?: string
   from_account_name: string
+  to_account_id?: string
   to_account_name: string
   tags: string[]
+  originalTags?: readonly string[]
   attachments: AttachmentRef[]
   /** 交易币种(v30 多币种):'' = 跟随账户/账本本位币;显式值 = 用户手选。
    *  选了币种后账户下拉按该币种过滤(币种优先联动)。 */

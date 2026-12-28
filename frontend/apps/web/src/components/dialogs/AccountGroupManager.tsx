@@ -1,5 +1,5 @@
 import { useId, useMemo, useState } from 'react'
-import { ChevronRight, Folders, Plus } from 'lucide-react'
+import { ArrowUpDown, ChevronRight, Folders, Plus } from 'lucide-react'
 
 import {
   ApiError, patchAccountGroups,
@@ -15,8 +15,10 @@ import {
 
 import { useAuth } from '../../context/AuthContext'
 import {
-  emptyAccountGroups, newAccountGroup, removeAccountGroup, saveAccountGroup, setSystemGroupIcon
+  emptyAccountGroups, isDuplicateGroupName, newAccountGroup, removeAccountGroup, saveAccountGroup,
+  setDefaultGroupRemoved, setSystemGroupIcon
 } from '../../lib/accountGroups'
+import { AccountOrderEditor } from './AccountOrderEditor'
 
 type Editor = {
   // Pin this version while editing. A profile_change event must not hide a concurrent edit.
@@ -33,29 +35,32 @@ export function AccountGroupManager({ rows }: { rows: ReadAccount[] }) {
   const layout = profileMe?.appearance?.account_groups ?? emptyAccountGroups
   const [open, setOpen] = useState(false)
   const [editor, edit] = useState<Editor | null>(null)
+  const [sorting, setSorting] = useState<{ base: AccountGroups, draft: AccountGroups } | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState('')
   const { saving, guard } = useSingleFlight()
 
   const draft = editor?.draft
-  const existing = editor?.base.groups.some((group) => group.id === draft?.id)
+  const existing = !!editor?.preset || editor?.base.groups.some((group) => group.id === draft?.id)
   const name = draft?.name.trim() ?? ''
-  const duplicate = !editor?.preset && editor?.base.groups.some((group) =>
-    group.id !== draft?.id && group.name.toLowerCase() === name.toLowerCase())
+  const duplicate = editor && !editor.preset && isDuplicateGroupName(editor.base, editor.draft, [
+    ...ACCOUNT_TYPE_GROUPS.map(({ labelKey }) => t(labelKey)), t('accounts.groups.ungrouped')
+  ])
   const tooLong = [...name].length > 32
   const invalid = !name || duplicate || tooLong || !isValidAccountIcon(draft?.icon)
   const reset = () => {
     edit(null)
+    setSorting(null)
     setError('')
     setDeleting(false)
   }
 
-  const save = () => guard(async () => {
-    if (!draft || !editor || (!deleting && invalid) || uploading) return
-    const { base, preset } = editor
-    const next = preset ? setSystemGroupIcon(base, preset, draft.icon)
-      : deleting ? removeAccountGroup(base, draft.id) : saveAccountGroup(base, draft)
+  const persist = (next: AccountGroups) => guard(async () => {
+    if (next.version !== layout.version) {
+      setError(t('accounts.groups.conflict'))
+      return
+    }
     setError('')
     try {
       const profile = await patchAccountGroups(token, next)
@@ -64,8 +69,9 @@ export function AccountGroupManager({ rows }: { rows: ReadAccount[] }) {
         return
       }
       await refreshProfile(profile)
+      if (sorting) setOpen(false)
       reset()
-      toast.success(t('accounts.groups.saved'), t('notice.success'))
+      toast.success(t(sorting ? 'accounts.groups.sorted' : 'accounts.groups.saved'), t('notice.success'))
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         setError(t('accounts.groups.conflict'))
@@ -76,14 +82,33 @@ export function AccountGroupManager({ rows }: { rows: ReadAccount[] }) {
     }
   })
 
-  const title = !editor ? t('accounts.groups.manage') : deleting ? t('accounts.groups.remove')
-    : editor.preset ? draft?.name : t(existing ? 'accounts.groups.edit' : 'accounts.groups.create')
-  const description = !editor ? t('accounts.groups.hint') : deleting ? t('accounts.groups.removeHint', { name })
+  const save = () => {
+    if (sorting) return persist(sorting.draft)
+    if (!draft || !editor || (!deleting && invalid) || uploading) return
+    const { base, preset } = editor
+    if (preset) return persist(deleting
+      ? setDefaultGroupRemoved(base, preset, true)
+      : setSystemGroupIcon(base, preset, draft.icon))
+    return persist(deleting ? removeAccountGroup(base, draft.id) : saveAccountGroup(base, draft))
+  }
+
+  const title = sorting ? t('accounts.groups.sort') : !editor ? t('accounts.groups.manage')
+    : deleting ? t('accounts.groups.remove') : editor.preset ? draft?.name
+    : t(existing ? 'accounts.groups.edit' : 'accounts.groups.create')
+  const description = sorting ? t('accounts.groups.sortHint') : !editor ? t('accounts.groups.hint')
+    : deleting ? t(editor.preset ? 'accounts.groups.removePresetHint' : 'accounts.groups.removeHint', { name })
     : editor.preset ? t('accounts.groups.presetHint') : t('accounts.groups.editHint')
+  const presets = ACCOUNT_TYPE_GROUPS.filter(({ id }) => !layout.removed_defaults?.includes(id))
+  const removed = ACCOUNT_TYPE_GROUPS.filter(({ id }) => layout.removed_defaults?.includes(id))
 
   return (
     <>
-      <Button variant="outline" size="sm" disabled={!profileMe} onClick={() => setOpen(true)}>
+      <Button variant="outline" size="sm" className="gap-1.5"
+        disabled={!profileMe || (!presets.length && !layout.groups.length && !rows.some((row) => !row.hidden))}
+        onClick={() => { setSorting({ base: layout, draft: layout }); setOpen(true) }}>
+        <ArrowUpDown size={16} aria-hidden />{t('accounts.groups.sort')}
+      </Button>
+      <Button variant="outline" size="sm" className="gap-1.5" disabled={!profileMe} onClick={() => setOpen(true)}>
         <Folders size={16} aria-hidden />{t('accounts.groups.manage')}
       </Button>
       <Dialog open={open} onOpenChange={(next) => {
@@ -96,12 +121,15 @@ export function AccountGroupManager({ rows }: { rows: ReadAccount[] }) {
             <DialogTitle>{title}</DialogTitle>
             <DialogDescription className="break-words">{description}</DialogDescription>
           </DialogHeader>
-          {!editor ? (
+          {sorting ? (
+            <AccountOrderEditor rows={rows} layout={sorting.draft} disabled={saving}
+              onChange={(draft) => setSorting({ ...sorting, draft })} />
+          ) : !editor ? (
             <div className="min-h-0 space-y-5 overflow-y-auto pr-1">
               <section>
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <h3 className="text-sm font-medium">{t('accounts.groups.custom')}</h3>
-                  <Button size="sm" disabled={layout.groups.length >= 100}
+                  <Button size="sm" disabled={saving || layout.groups.length >= 100}
                     onClick={() => edit({ base: layout, draft: newAccountGroup() })}>
                     <Plus size={15} aria-hidden />{t('accounts.groups.create')}
                   </Button>
@@ -110,7 +138,7 @@ export function AccountGroupManager({ rows }: { rows: ReadAccount[] }) {
                   <p className="py-2 text-sm text-muted-foreground">{t('accounts.groups.empty')}</p>
                 ) : null}
                 {layout.groups.map((group) => (
-                  <button type="button" key={group.id} onClick={() => edit({ base: layout, draft: group })}
+                  <button type="button" key={group.id} disabled={saving} onClick={() => edit({ base: layout, draft: group })}
                     className="flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left text-sm hover:bg-muted">
                     <AccountGroupIcon icon={group.icon} size={24} />
                     <span className="flex-1 truncate">{group.name}</span>
@@ -119,19 +147,36 @@ export function AccountGroupManager({ rows }: { rows: ReadAccount[] }) {
                   </button>
                 ))}
               </section>
-              <section>
-                <h3 className="mb-2 text-sm font-medium">{t('accounts.groups.presets')}</h3>
-                {ACCOUNT_TYPE_GROUPS.map(({ id, labelKey }) => (
-                  <button key={id} type="button" onClick={() => edit({
-                    base: layout, preset: id,
-                    draft: { id, name: t(labelKey), icon: layout.default_icons[id] ?? null, account_ids: [] }
-                  })} className="flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left text-sm hover:bg-muted">
-                    <AccountGroupIcon icon={layout.default_icons[id]} preset={id} size={24} />
-                    <span className="flex-1">{t(labelKey)}</span>
-                    <ChevronRight size={16} aria-hidden className="text-muted-foreground" />
-                  </button>
-                ))}
-              </section>
+              {presets.length ? (
+                <section>
+                  <h3 className="mb-2 text-sm font-medium">{t('accounts.groups.presets')}</h3>
+                  {presets.map(({ id, labelKey }) => (
+                    <button key={id} type="button" disabled={saving} onClick={() => edit({
+                      base: layout, preset: id,
+                      draft: { id, name: t(labelKey), icon: layout.default_icons[id] ?? null, account_ids: [] }
+                    })} className="flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left text-sm hover:bg-muted">
+                      <AccountGroupIcon icon={layout.default_icons[id]} preset={id} size={24} />
+                      <span className="flex-1">{t(labelKey)}</span>
+                      <ChevronRight size={16} aria-hidden className="text-muted-foreground" />
+                    </button>
+                  ))}
+                </section>
+              ) : null}
+              {removed.length ? (
+                <section>
+                  <h3 className="mb-2 text-sm font-medium">{t('accounts.groups.removed')}</h3>
+                  {removed.map(({ id, labelKey }) => (
+                    <div key={id} className="flex items-center gap-3 px-2 py-1 text-sm">
+                      <AccountGroupIcon icon={layout.default_icons[id]} preset={id} size={24} />
+                      <span className="flex-1">{t(labelKey)}</span>
+                      <Button variant="outline" size="sm" disabled={saving}
+                        onClick={() => void persist(setDefaultGroupRemoved(layout, id, false))}>
+                        {t('accounts.groups.restore')}
+                      </Button>
+                    </div>
+                  ))}
+                </section>
+              ) : null}
             </div>
           ) : draft && !deleting ? (
             <div className="min-h-0 space-y-4 overflow-y-auto px-1 pb-1">
@@ -160,7 +205,7 @@ export function AccountGroupManager({ rows }: { rows: ReadAccount[] }) {
             </div>
           ) : null}
           {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
-          {editor ? (
+          {editor || sorting ? (
             <DialogFooter>
               {existing && !deleting ? (
                 <Button size="sm" variant="ghost" className="mr-auto text-destructive"
@@ -169,17 +214,23 @@ export function AccountGroupManager({ rows }: { rows: ReadAccount[] }) {
                 </Button>
               ) : null}
               <Button size="sm" variant="outline" disabled={saving}
-                onClick={() => { if (deleting) { setError(''); setDeleting(false) } else reset() }}>
+                onClick={() => {
+                  if (deleting) { setError(''); setDeleting(false); return }
+                  if (sorting) setOpen(false)
+                  reset()
+                }}>
                 {t('common.cancel')}
               </Button>
               <Button size="sm" variant={deleting ? 'destructive' : 'default'}
-                disabled={saving || uploading || (!deleting && invalid)} onClick={() => void save()}>
+                disabled={saving || uploading || (sorting ? sorting.draft === sorting.base : !deleting && invalid)}
+                onClick={() => void save()}>
                 {t(deleting ? 'accounts.groups.remove' : 'common.save')}
               </Button>
             </DialogFooter>
           ) : (
             <DialogFooter>
-              <Button variant="outline" size="sm" onClick={() => setOpen(false)}>{t('common.close')}</Button>
+              <Button variant="outline" size="sm" disabled={saving}
+                onClick={() => { setOpen(false); reset() }}>{t('common.close')}</Button>
             </DialogFooter>
           )}
         </DialogContent>

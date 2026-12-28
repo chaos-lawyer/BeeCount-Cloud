@@ -34,6 +34,7 @@ import {
 
 import { useAuth } from '../../context/AuthContext'
 import { useShowTransactionTime } from '../../hooks/useShowTransactionTime'
+import type { DetailTransactionActions } from '../../lib/detailTransactions'
 import { dispatchOpenDetailTx, type DetailScope } from '../../lib/txDialogEvents'
 import { DetailScopeToggle } from './DetailScopeToggle'
 
@@ -49,6 +50,7 @@ interface Props {
   scope: DetailScope
   onScopeChange: (next: DetailScope) => void
   transactions: WorkspaceTransaction[]
+  transactionActions?: DetailTransactionActions
   total: number
   offset: number
   loading: boolean
@@ -73,6 +75,7 @@ export function AccountDetailDialog({
   scope,
   onScopeChange,
   transactions,
+  transactionActions,
   total,
   offset,
   loading,
@@ -162,6 +165,7 @@ export function AccountDetailDialog({
                 items={transactions}
                 tags={tags}
                 variant="compact"
+                {...transactionActions}
                 onSelect={(row) => dispatchOpenDetailTx(row as WorkspaceTransaction)}
                 loading={loading}
                 hasMore={transactions.length < total}

@@ -1,6 +1,9 @@
 import type { AttachmentRef, ReadCategory, ReadTag, ReadTransaction } from '@beecount/api-client'
 import { useT } from '@beecount/ui'
 
+import { Amount } from './Amount'
+import { ReimbursementGroupRow } from './ReimbursementGroupRow'
+import { fullRefund, settlementOriginal, settlementTitle } from '../lib/transactionSettlements'
 import { CategoryIcon } from './CategoryIcon'
 import { TagChip } from './TagChip'
 import { currencySymbol } from '../lib/currencies'
@@ -93,11 +96,19 @@ export function TransactionRow({
   currentAccountId
 }: CommonProps) {
   const t = useT()
+  if (row.reimbursement_group?.length) {
+    return <ReimbursementGroupRow members={row.reimbursement_group} compact={variant === 'compact'}
+      showTime={showTransactionTime} showLedger={showLedger}
+      onOpen={onSelect ? () => onSelect(row) : undefined} />
+  }
+  const receiptTitle = settlementTitle(row, t)
+  const refund = row.tx_type === 'expense' ? row.settlement_totals?.refund_minor || 0 : 0
+  const reimbursed = row.tx_type === 'expense' ? row.settlement_totals?.reimbursement_minor || 0 : 0
   const attachments = Array.isArray(row.attachments) ? row.attachments : []
 
-  const editableOnEdit = onEdit
-  const amountTone =
-    row.tx_type === 'expense' ? 'negative' : row.tx_type === 'income' ? 'positive' : 'default'
+  const amountClass = receiptTitle
+    ? row.financial_details?.settlement_kind === 'refund' ? 'text-muted-foreground' : 'text-sky-600 dark:text-sky-400'
+    : row.tx_type === 'expense' ? 'text-expense' : row.tx_type === 'income' ? 'text-income' : 'text-foreground'
   const transferOut = Boolean(currentAccountId && row.from_account_id === currentAccountId)
   const transferIn = Boolean(currentAccountId && row.to_account_id === currentAccountId)
   const sign = row.tx_type === 'expense' ? '-' : row.tx_type === 'income' ? '+'
@@ -109,7 +120,10 @@ export function TransactionRow({
     row.native_amount != null &&
     row.native_amount !== row.amount
   const categoryText = row.category_name || (row.tx_type === 'transfer' ? t('enum.txType.transfer') : '-')
-  const rowTitle = composeTransactionRowTitle({
+  const rowTitle = receiptTitle ? {
+    primary: receiptTitle,
+    parenNote: row.note || settlementOriginal(row)?.note,
+  } : composeTransactionRowTitle({
     mode: noteDisplayMode,
     categoryName: row.category_name,
     categoryText,
@@ -121,6 +135,17 @@ export function TransactionRow({
       : row.account_name || '-'
 
   const isCompact = variant === 'compact'
+  // Keep the refund/reimbursement type visible on narrow screens, even with
+  // action buttons, a note and a ledger chip in the same row.
+  const stackActions = isCompact || Boolean(receiptTitle)
+  const ledgerChip = showLedger && row.ledger_name ? (
+    <span
+      className="inline-flex max-w-full shrink-0 items-center rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium leading-none text-primary"
+      title={row.ledger_name}
+    >
+      <span className="truncate">{row.ledger_name}</span>
+    </span>
+  ) : null
 
   // 分类图标:优先按 category_id 精确匹配;匹配不到(跨账本 id 冲突 /
   // 脏数据)退化到按 name+kind 兜底,避免一整列空白。
@@ -147,6 +172,38 @@ export function TransactionRow({
     if (onSelect) onSelect(row)
   }
   const isInteractive = selectionMode || Boolean(onSelect)
+
+  // 详情弹窗没有可靠的 hover 区域，操作常显在金额下方，给标题和备注留出空间。
+  const actions = !selectionMode && (!isCompact || canManage) && (onEdit || onDelete) ? (
+    <div className={`flex items-center gap-0.5 ${isCompact ? '' : 'opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100'}`}>
+      {onEdit ? (
+        <button
+          type="button"
+          disabled={!canManage}
+          onClick={(event) => {
+            event.stopPropagation()
+            onEdit(row)
+          }}
+          className="rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-primary/15 hover:text-primary"
+        >
+          {t('common.edit')}
+        </button>
+      ) : null}
+      {onDelete ? (
+        <button
+          type="button"
+          disabled={!canManage}
+          onClick={(event) => {
+            event.stopPropagation()
+            onDelete(row)
+          }}
+          className="rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+        >
+          {t('common.delete')}
+        </button>
+      ) : null}
+    </div>
+  ) : null
 
   return (
     <div
@@ -217,61 +274,19 @@ export function TransactionRow({
               className="shrink-0 text-muted-foreground"
             />
           ) : null}
-          <span className="truncate text-sm font-medium">{rowTitle.primary}</span>
+          <span className={`truncate text-sm font-medium ${receiptTitle ? 'shrink-0 max-w-full' : ''}`}>{rowTitle.primary}</span>
           {rowTitle.parenNote ? (
             <span className="truncate text-xs text-muted-foreground">
               ({rowTitle.parenNote})
             </span>
           ) : null}
-          {showLedger && row.ledger_name ? (
-            <span
-              className="inline-flex shrink-0 items-center rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium leading-none text-primary"
-              title={row.ledger_name}
-            >
-              {row.ledger_name}
-            </span>
-          ) : null}
+          {!receiptTitle && ledgerChip}
         </div>
 
         {/* 右上:hover 动作 + 金额 — self-start 钉顶 */}
         <div className="flex shrink-0 items-center justify-end gap-2 self-start">
-          {(editableOnEdit || onDelete) && !isCompact && !selectionMode ? (
-            <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
-              {editableOnEdit ? (
-                <button
-                  type="button"
-                  disabled={!canManage}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    editableOnEdit(row)
-                  }}
-                  className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-primary/15 hover:text-primary"
-                >
-                  {t('common.edit')}
-                </button>
-              ) : null}
-              {onDelete ? (
-                <button
-                  type="button"
-                  disabled={!canManage}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    onDelete(row)
-                  }}
-                  className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                >
-                  {t('common.delete')}
-                </button>
-              ) : null}
-            </div>
-          ) : null}
-          <span className={`font-mono tabular-nums font-bold ${
-            amountTone === 'positive'
-              ? 'text-income'
-              : amountTone === 'negative'
-                ? 'text-expense'
-                : 'text-foreground'
-          } ${isCompact ? 'text-sm' : 'text-base'}`}>
+          {!stackActions && actions}
+          <span className={`font-mono tabular-nums font-bold ${amountClass} ${isCompact ? 'text-sm' : 'text-base'}`}>
             {sign}
             {/* 外币显示其币种符号(JP¥/US$…,与本位币一眼区分);本位币维持纯数字 */}
             {isForeignCurrency ? currencySymbol(row.currency_code as string) : ''}
@@ -283,7 +298,7 @@ export function TransactionRow({
         </div>
 
         {/* 左下:时间·账户·标签·附件 — self-end 钉到 row 底部 */}
-        <div className={`mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 self-end ${
+        <div className={`mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 self-end ${
           isCompact ? 'text-[11px]' : 'text-xs'
         } text-muted-foreground`}>
           <span className="font-mono tabular-nums">
@@ -292,6 +307,21 @@ export function TransactionRow({
           {accountText && accountText !== '-' ? (
             <span className="truncate">· {accountText}</span>
           ) : null}
+          {receiptTitle && ledgerChip}
+          {refund > 0 && (
+            <span className="inline-flex items-center gap-1">
+              {t(fullRefund(row, refund) ? 'settlementView.fullRefund' : 'settlementView.refunded')}
+              <Amount compact={false} size={isCompact ? 'xs' : 'sm'} tone="muted"
+                value={refund / 100} currency={row.currency_code} showCurrency={!!row.currency_code} />
+            </span>
+          )}
+          {reimbursed > 0 && (
+            <span className="inline-flex items-center gap-1">
+              {t('settlementView.reimbursed')}
+              <Amount compact={false} size={isCompact ? 'xs' : 'sm'} tone="muted"
+                value={reimbursed / 100} currency={row.currency_code} showCurrency={!!row.currency_code} />
+            </span>
+          )}
           {row.tags_list && row.tags_list.length > 0
             ? row.tags_list.map((tagName) => (
                 <TagChip
@@ -327,7 +357,7 @@ export function TransactionRow({
 
         {/* 右下:≈折算(反馈14:与左下时间行平齐)+ 创建/编辑头像 chip —
             self-end 钉到 row 底部,跟左下 meta 同 grid row,水平自动对齐 */}
-        <div className="mt-1 flex shrink-0 items-center justify-end gap-2 self-end">
+        <div className={`mt-1 flex shrink-0 self-end ${stackActions && actions ? 'flex-col items-end' : 'items-center justify-end gap-2'}`}>
           {showCreator ? (
             <CreatorEditorChip row={row} currentUserId={currentUserId} t={t} />
           ) : null}
@@ -344,6 +374,7 @@ export function TransactionRow({
               })}
             </span>
           ) : null}
+          {stackActions && actions}
         </div>
       </div>
     </div>

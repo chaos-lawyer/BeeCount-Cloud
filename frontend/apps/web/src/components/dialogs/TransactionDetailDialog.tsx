@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { readDebt, readSettlement, resolveApiUrl, updateTransaction, type DebtSummary, type AttachmentRef, type SettlementSummary, type WorkspaceTag, type WorkspaceTransaction } from '@beecount/api-client'
 import {
   Button,
@@ -9,12 +9,14 @@ import {
   DialogTitle,
   useT,
 } from '@beecount/ui'
-import { buildTagColorMap, formatTransactionTime, TagChip } from '@beecount/web-features'
-import { Calendar, ChevronLeft, ChevronRight, Edit3, Hash, ImageOff, Tag, User, Wallet, X } from 'lucide-react'
+import { buildTagColorMap, formatTransactionTime, settlementTitle, TagChip } from '@beecount/web-features'
+import { Calendar, ChevronLeft, ChevronRight, Edit3, Hash, ImageOff, Tag, Trash2, User, Wallet, X } from 'lucide-react'
 
 import { useAttachmentPreview } from '../../context/AttachmentPreviewContext'
 import { useAttachmentCache } from '../../context/AttachmentCacheContext'
 import { useToken } from '../../context/AuthContext'
+import { followSettlement, loadSettlementTarget, type SettlementTarget } from '../../lib/settlementNavigation'
+import { OriginalTransactionLink, ReimbursementList, SettlementRecords, type OpenSettlement } from './SettlementLinks'
 import { dispatchOpenNewTx } from '../../lib/txDialogEvents'
 
 interface Props {
@@ -25,6 +27,7 @@ interface Props {
   tags?: WorkspaceTag[]
   onClose: () => void
   onEdit: (tx: WorkspaceTransaction) => void
+  onDelete: (tx: WorkspaceTransaction) => void
 }
 
 /**
@@ -38,17 +41,92 @@ interface Props {
  *   2) 主体:分类 / 账户 / 备注 / 标签 / 附件 / 创建者
  *   3) 底部:删除(左下,destructive)+ 关闭 / 编辑(右下)
  */
-export function TransactionDetailDialog({
+export function TransactionDetailDialog(props: Props) {
+  const tx = props.tx
+  if (!tx) return null
+  return <TransactionViewer key={JSON.stringify([tx.ledger_id, tx.id, !!tx.reimbursement_group?.length])}
+    {...props} tx={tx} />
+}
+
+function TransactionViewer(props: Props & { tx: WorkspaceTransaction }) {
+  const t = useT()
+  const token = useToken()
+  const [history, setHistory] = useState([props.tx])
+  const [loading, setLoading] = useState(false)
+  const [unavailable, setUnavailable] = useState(false)
+  const request = useRef(0)
+  const current = history[history.length - 1]
+  const previous = history[history.length - 2]
+  const members = props.tx.reimbursement_group
+  const showingList = Boolean(current.reimbursement_group?.length)
+
+  function back() {
+    request.current++
+    setLoading(false)
+    setUnavailable(false)
+    setHistory(items => items.slice(0, -1))
+  }
+
+  async function openLinked(target: SettlementTarget) {
+    const seq = ++request.current
+    setLoading(true)
+    setUnavailable(false)
+    try {
+      const next = await loadSettlementTarget(token, props.tx.ledger_id, target)
+      if (seq !== request.current) return
+      if (next) setHistory(items => followSettlement(items, next))
+      else setUnavailable(true)
+    } catch {
+      if (seq === request.current) setUnavailable(true)
+    } finally {
+      if (seq === request.current) setLoading(false)
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && props.onClose()}>
+      <DialogContent aria-describedby={undefined} className={'flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 ' +
+        (showingList ? 'max-w-lg' : 'max-w-md')}>
+        <DialogHeader className="border-b border-border/60 px-5 py-4 pr-10">
+          <div className="flex flex-wrap items-center gap-3">
+            {previous && (
+              <button type="button" onClick={back} className="inline-flex items-center gap-1 text-xs font-medium hover:underline">
+                <ChevronLeft size={15} aria-hidden />
+                {t(previous.reimbursement_group?.length ? 'settlementView.backToList' : 'settlementView.back')}
+              </button>
+            )}
+            <DialogTitle className="text-sm font-medium text-muted-foreground">
+              {t(showingList ? 'settlementView.list' : 'detail.transaction.title')}
+            </DialogTitle>
+            {loading && <span role="status" className="text-xs text-muted-foreground">{t('common.loading')}</span>}
+          </div>
+        </DialogHeader>
+        {unavailable && <p role="alert" className="px-5 pt-3 text-sm text-destructive">{t('settlementView.unavailable')}</p>}
+        {/* Keep the list mounted so going back preserves the position in a long batch. */}
+        {!!members?.length && (
+          <div className={showingList ? 'flex min-h-0 flex-col' : 'hidden'}>
+            <ReimbursementList members={members} onOpen={openLinked} />
+          </div>
+        )}
+        {!showingList && <TransactionContent key={current.id} {...props} tx={current} onOpen={openLinked} />}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function TransactionContent({
   tx,
   canManage = true,
   tags,
   onClose,
   onEdit,
-}: Props) {
+  onDelete,
+  onOpen,
+}: Props & { tx: WorkspaceTransaction; onOpen: OpenSettlement }) {
   const t = useT()
   const token = useToken()
-  const originalId = tx?.tx_type === 'expense' && tx.amount > 0 ? tx.id : null
-  const ledgerId = tx?.ledger_id
+  const originalId = tx.tx_type === 'expense' && tx.amount > 0 ? tx.id : null
+  const ledgerId = tx.ledger_id
   const [settlement, setSettlement] = useState<SettlementSummary | null>(null)
   const [settlementError, setSettlementError] = useState(false)
   const [savingSettlement, setSavingSettlement] = useState(false)
@@ -65,8 +143,8 @@ export function TransactionDetailDialog({
     return () => { current = false }
   }, [ledgerId, originalId, token])
 
-  const debtKind = tx?.financial_details?.debt_kind
-  const debtId = debtKind === 'borrow' || debtKind === 'lend' ? tx?.id : undefined
+  const debtKind = tx.financial_details?.debt_kind
+  const debtId = debtKind === 'borrow' || debtKind === 'lend' ? tx.id : undefined
   const [debt, setDebt] = useState<DebtSummary | null>(null)
   useEffect(() => {
     let current = true
@@ -80,7 +158,7 @@ export function TransactionDetailDialog({
   }, [ledgerId, debtId, token])
 
   function recordDebtPayment() {
-    if (!tx || !ledgerId || !debtId) return
+    if (!ledgerId || !debtId) return
     onClose()
     dispatchOpenNewTx({
       ledgerId,
@@ -99,13 +177,13 @@ export function TransactionDetailDialog({
     onClose()
     dispatchOpenNewTx({
       ledgerId,
-      currency: tx?.currency_code || undefined,
+      currency: tx.currency_code || undefined,
       settlement: { original_transaction_id: originalId, settlement_kind: kind },
     })
   }
 
   async function toggleClosure() {
-    if (!tx?.financial_details || !ledgerId || !originalId || !settlement) return
+    if (!tx.financial_details || !ledgerId || !originalId || !settlement) return
     setSavingSettlement(true)
     try {
       await updateTransaction(token, ledgerId, originalId, tx.last_change_id ?? 0, {
@@ -123,234 +201,210 @@ export function TransactionDetailDialog({
   // tag name(lowercased)→ color 字典,跟 TransactionRow 用同样模式
   const tagColorByName = useMemo(() => buildTagColorMap(tags), [tags])
 
-  const open = Boolean(tx)
-  const sign = tx?.tx_type === 'expense'
-      ? '−'
-      : tx?.tx_type === 'income'
-        ? '+'
-        : ''
-  const tone = tx?.tx_type === 'expense'
-      ? 'text-expense'
-      : tx?.tx_type === 'income'
-        ? 'text-income'
-        : 'text-foreground'
-  const typeLabel = debtKind ? t(`recording.debt.${debtKind}`) : tx ? t(`enum.txType.${tx.tx_type}`) : ''
-  const accountText = tx
-    ? tx.tx_type === 'transfer'
-      ? `${tx.from_account_name || '-'} → ${tx.to_account_name || '-'}`
-      : tx.account_name || '-'
-    : '-'
-  const attachments = Array.isArray(tx?.attachments) ? tx.attachments : []
+  const sign = tx.tx_type === 'expense' ? '−' : tx.tx_type === 'income' ? '+' : ''
+  const receiptKind = tx.financial_details?.settlement_kind
+  const tone = receiptKind === 'refund' ? 'text-muted-foreground'
+    : receiptKind === 'reimbursement_receipt' ? 'text-sky-600 dark:text-sky-400'
+    : tx.tx_type === 'expense' ? 'text-expense' : tx.tx_type === 'income' ? 'text-income' : 'text-foreground'
+  const typeLabel = settlementTitle(tx, t) || (debtKind ? t(`recording.debt.${debtKind}`) : t(`enum.txType.${tx.tx_type}`))
+  const accountText = tx.tx_type === 'transfer'
+    ? `${tx.from_account_name || '-'} → ${tx.to_account_name || '-'}`
+    : tx.account_name || '-'
+  const attachments = Array.isArray(tx.attachments) ? tx.attachments : []
   const tagsList =
-    tx?.tags_list && tx.tags_list.length > 0
+    tx.tags_list && tx.tags_list.length > 0
       ? tx.tags_list
-      : (tx?.tags || '')
+      : (tx.tags || '')
           .split(',')
           .map((s) => s.trim())
           .filter((s) => s.length > 0)
 
   return (
-    <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="flex max-h-[90dvh] max-w-md flex-col gap-0 overflow-hidden p-0">
-        <DialogHeader className="border-b border-border/60 px-6 py-4">
-          <DialogTitle className="text-sm font-medium text-muted-foreground">
-            {t('detail.transaction.title')}
-          </DialogTitle>
-        </DialogHeader>
+    <>
+      <div className="min-h-0 overflow-y-auto">
+        {/* 大金额 */}
+        <div className="flex flex-col items-center gap-1 border-b border-border/60 bg-muted/20 px-6 py-6">
+          <span className="text-[11px] uppercase tracking-widest text-muted-foreground">
+            {typeLabel}
+          </span>
+          <span className={`text-4xl font-bold tabular-nums ${tone}`}>
+            {sign}
+            {tx.amount.toLocaleString('zh-CN', {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            })}
+            {tx.currency_code && (receiptKind || (tx.native_amount != null && tx.native_amount !== tx.amount)) ? (
+              <span className="ml-2 align-middle text-sm font-medium text-muted-foreground">
+                {tx.currency_code}
+              </span>
+            ) : null}
+          </span>
+          {/* 交易级多币种:外币交易显示折账本本位币快照(记账时汇率) */}
+          {tx.currency_code && tx.native_amount != null && tx.native_amount !== tx.amount ? (
+            <span
+              className="text-sm tabular-nums text-muted-foreground"
+              title={t('transactions.convertedToBase')}
+            >
+              ≈ {tx.native_amount.toLocaleString('zh-CN', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })}
+            </span>
+          ) : null}
+          {/* 详情始终显示到秒(与 App 详情页一致),不受「显示交易时间」偏好影响。 */}
+          <span className="text-xs text-muted-foreground">
+            <Calendar className="mr-1 inline h-3 w-3" />
+            {formatTransactionTime(tx.happened_at, 'datetime')}
+          </span>
+        </div>
 
-        {tx ? (
-          <div className="min-h-0 overflow-y-auto">
-            {/* 大金额 */}
-            <div className="flex flex-col items-center gap-1 border-b border-border/60 bg-muted/20 px-6 py-6">
-              <span className="text-[11px] uppercase tracking-widest text-muted-foreground">
-                {typeLabel}
-              </span>
-              <span className={`text-4xl font-bold tabular-nums ${tone}`}>
-                {sign}
-                {tx.amount.toLocaleString('zh-CN', {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                })}
-                {tx.currency_code && tx.native_amount != null && tx.native_amount !== tx.amount ? (
-                  <span className="ml-2 align-middle text-sm font-medium text-muted-foreground">
-                    {tx.currency_code}
-                  </span>
-                ) : null}
-              </span>
-              {/* 交易级多币种:外币交易显示折账本本位币快照(记账时汇率) */}
-              {tx.currency_code && tx.native_amount != null && tx.native_amount !== tx.amount ? (
-                <span
-                  className="text-sm tabular-nums text-muted-foreground"
-                  title={t('transactions.convertedToBase')}
-                >
-                  ≈ {tx.native_amount.toLocaleString('zh-CN', {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  })}
-                </span>
-              ) : null}
-              {/* 详情始终显示到秒(与 App 详情页一致),不受「显示交易时间」偏好影响。 */}
-              <span className="text-xs text-muted-foreground">
-                <Calendar className="mr-1 inline h-3 w-3" />
-                {formatTransactionTime(tx.happened_at, 'datetime')}
-              </span>
-            </div>
-
-            {/* 字段列表 */}
-            <div className="flex flex-col divide-y divide-border/40 px-6">
-              {tx.financial_details?.reimbursable && (
-                <DetailRow icon={<Hash className="h-4 w-4" />}
-                  label={t('recording.reimburse')}
-                  value={t(settlement?.reimbursement_closed ? 'recording.closedReimbursement' : 'recording.pendingReimbursement')} />
-              )}
-              {(tx.financial_details?.discount_minor ?? 0) > 0 && (
-                <DetailRow icon={<Hash className="h-4 w-4" />} label={t('recording.discount')}
-                  value={((tx.financial_details?.discount_minor ?? 0) / 100).toFixed(2)} />
-              )}
-              {(tx.financial_details?.fee_minor ?? 0) > 0 && (
-                <DetailRow icon={<Hash className="h-4 w-4" />} label={t('recording.fee')}
-                  value={((tx.financial_details?.fee_minor ?? 0) / 100).toFixed(2)} />
-              )}
-              <DetailRow
-                icon={<Hash className="h-4 w-4" />}
-                label={t('detail.transaction.category')}
-                value={tx.category_name || '—'}
-              />
-              <DetailRow
-                icon={<Wallet className="h-4 w-4" />}
-                label={
-                  tx.tx_type === 'transfer'
-                    ? t('detail.transaction.transferRoute')
-                    : t('detail.transaction.account')
-                }
-                value={accountText}
-              />
-              {tx.note ? (
-                <DetailRow
-                  icon={<Edit3 className="h-4 w-4" />}
-                  label={t('detail.transaction.note')}
-                  value={tx.note}
-                />
-              ) : null}
-              {tagsList.length > 0 ? (
-                <DetailRow
-                  icon={<Tag className="h-4 w-4" />}
-                  label={t('detail.transaction.tags')}
-                  value={
-                    <div className="flex flex-wrap justify-end gap-1">
-                      {tagsList.map((name) => (
-                        <TagChip
-                          key={name}
-                          name={name}
-                          color={tagColorByName.get(name.trim().toLowerCase())}
-                        />
-                      ))}
-                    </div>
-                  }
-                />
-              ) : null}
-              {attachments.length > 0 ? (
-                <AttachmentRow attachments={attachments} />
-              ) : null}
-              {tx.created_by_email ? (
-                <DetailRow
-                  icon={<User className="h-4 w-4" />}
-                  label={t('detail.transaction.createdBy')}
-                  value={
-                    <UserBadge
-                      displayName={tx.created_by_display_name}
-                      email={tx.created_by_email}
-                      avatarUrl={tx.created_by_avatar_url}
+        {/* 字段列表 */}
+        <div className="flex flex-col divide-y divide-border/40 px-6">
+          {tx.financial_details?.reimbursable && (
+            <DetailRow icon={<Hash className="h-4 w-4" />}
+              label={t('recording.reimburse')}
+              value={t(settlement?.reimbursement_closed || settlement?.remaining_minor === 0
+                ? 'recording.closedReimbursement' : 'recording.pendingReimbursement')} />
+          )}
+          {(tx.financial_details?.discount_minor ?? 0) > 0 && (
+            <DetailRow icon={<Hash className="h-4 w-4" />} label={t('recording.discount')}
+              value={((tx.financial_details?.discount_minor ?? 0) / 100).toFixed(2)} />
+          )}
+          {(tx.financial_details?.fee_minor ?? 0) > 0 && (
+            <DetailRow icon={<Hash className="h-4 w-4" />} label={t('recording.fee')}
+              value={((tx.financial_details?.fee_minor ?? 0) / 100).toFixed(2)} />
+          )}
+          <DetailRow
+            icon={<Hash className="h-4 w-4" />}
+            label={t('detail.transaction.category')}
+            value={tx.category_name || (receiptKind ? typeLabel : '—')}
+          />
+          <DetailRow
+            icon={<Wallet className="h-4 w-4" />}
+            label={
+              tx.tx_type === 'transfer'
+                ? t('detail.transaction.transferRoute')
+                : t('detail.transaction.account')
+            }
+            value={accountText}
+          />
+          {tx.note ? (
+            <DetailRow
+              icon={<Edit3 className="h-4 w-4" />}
+              label={t('detail.transaction.note')}
+              value={tx.note}
+            />
+          ) : null}
+          {tagsList.length > 0 ? (
+            <DetailRow
+              icon={<Tag className="h-4 w-4" />}
+              label={t('detail.transaction.tags')}
+              value={
+                <div className="flex flex-wrap justify-end gap-1">
+                  {tagsList.map((name) => (
+                    <TagChip
+                      key={name}
+                      name={name}
+                      color={tagColorByName.get(name.trim().toLowerCase())}
                     />
-                  }
+                  ))}
+                </div>
+              }
+            />
+          ) : null}
+          {attachments.length > 0 ? (
+            <AttachmentRow attachments={attachments} />
+          ) : null}
+          {tx.created_by_email ? (
+            <DetailRow
+              icon={<User className="h-4 w-4" />}
+              label={t('detail.transaction.createdBy')}
+              value={
+                <UserBadge
+                  displayName={tx.created_by_display_name}
+                  email={tx.created_by_email}
+                  avatarUrl={tx.created_by_avatar_url}
                 />
-              ) : null}
-              {/* §7 共享账本:tx 被他人编辑过(last_edited_by_user_id 不等于
-                  creator)就额外显示一行。同一人创建并编辑则不冗余显示。 */}
-              {tx.last_edited_by_email &&
-              tx.last_edited_by_user_id &&
-              tx.last_edited_by_user_id !== tx.created_by_user_id ? (
-                <DetailRow
-                  icon={<Edit3 className="h-4 w-4" />}
-                  label={t('detail.transaction.lastEditedBy')}
-                  value={
-                    <UserBadge
-                      displayName={tx.last_edited_by_display_name}
-                      email={tx.last_edited_by_email}
-                      avatarUrl={tx.last_edited_by_avatar_url}
-                    />
-                  }
+              }
+            />
+          ) : null}
+          {/* §7 共享账本:tx 被他人编辑过(last_edited_by_user_id 不等于
+              creator)就额外显示一行。同一人创建并编辑则不冗余显示。 */}
+          {tx.last_edited_by_email &&
+          tx.last_edited_by_user_id &&
+          tx.last_edited_by_user_id !== tx.created_by_user_id ? (
+            <DetailRow
+              icon={<Edit3 className="h-4 w-4" />}
+              label={t('detail.transaction.lastEditedBy')}
+              value={
+                <UserBadge
+                  displayName={tx.last_edited_by_display_name}
+                  email={tx.last_edited_by_email}
+                  avatarUrl={tx.last_edited_by_avatar_url}
                 />
-              ) : null}
-            </div>
-            {(originalId || tx.financial_details?.settlement_kind) && (
-              <div className="mx-6 my-4 grid gap-2 border-t pt-3">
-                {tx.financial_details?.settlement_kind && (
-                  <p className="text-sm">
-                    {t(tx.financial_details.settlement_kind === 'refund' ? 'recording.registerRefund' : 'recording.registerReimbursement')}
-                  </p>
-                )}
-                {settlement && (settlement.reimbursable || settlement.receipts.length > 0) && (
-                  <div className="grid gap-1 text-sm">
-                    <span>{t('recording.received')} {(settlement.received_minor / 100).toFixed(2)}</span>
-                    <span>{t('recording.remaining')} {(settlement.remaining_minor / 100).toFixed(2)}</span>
-                    {settlement.excess_minor > 0 && <span>{t('recording.excess')} {(settlement.excess_minor / 100).toFixed(2)}</span>}
-                    {settlement.receipts.map((receipt) => (
-                      <div key={receipt.id} className="flex justify-between gap-2 text-muted-foreground">
-                        <span>{formatTransactionTime(receipt.happened_at, 'datetime')}</span>
-                        <span>{(receipt.received_minor / 100).toFixed(2)}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                {settlementError && <p role="alert" className="text-sm text-destructive">{t('recording.settlementError')}</p>}
-                {canManage && originalId && ledgerId && (
-                  <div className="flex flex-wrap gap-2">
-                    <Button variant="outline" size="sm" onClick={() => recordReceipt('refund')}>
-                      {t('recording.registerRefund')}
+              }
+            />
+          ) : null}
+        </div>
+        {(originalId || tx.financial_details?.settlement_kind) && (
+          <div className="mx-6 my-4 grid gap-2 border-t pt-3">
+            {receiptKind && <OriginalTransactionLink receipt={tx} onOpen={onOpen} />}
+            {settlement && (settlement.reimbursable || settlement.receipts.length > 0) && (
+              <SettlementRecords original={tx} summary={settlement} onOpen={onOpen} />
+            )}
+            {settlementError && <p role="alert" className="text-sm text-destructive">{t('recording.settlementError')}</p>}
+            {canManage && originalId && ledgerId && (
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" size="sm" onClick={() => recordReceipt('refund')}>
+                  {t('recording.registerRefund')}
+                </Button>
+                {tx.financial_details?.reimbursable && (
+                  <>
+                    <Button variant="outline" size="sm" onClick={() => recordReceipt('reimbursement_receipt')}>
+                      {t('recording.registerReimbursement')}
                     </Button>
-                    {tx.financial_details?.reimbursable && (
-                      <>
-                        <Button variant="outline" size="sm" onClick={() => recordReceipt('reimbursement_receipt')}>
-                          {t('recording.registerReimbursement')}
-                        </Button>
-                        <Button variant="outline" size="sm" disabled={!settlement || savingSettlement} onClick={() => void toggleClosure()}>
-                          {t(settlement?.reimbursement_closed ? 'recording.reopenReimbursement' : 'recording.closeReimbursement')}
-                        </Button>
-                      </>
-                    )}
-                  </div>
+                    <Button variant="outline" size="sm" disabled={!settlement || savingSettlement} onClick={() => void toggleClosure()}>
+                      {t(settlement?.reimbursement_closed ? 'recording.reopenReimbursement' : 'recording.closeReimbursement')}
+                    </Button>
+                  </>
                 )}
               </div>
             )}
           </div>
-        ) : null}
+        )}
+      </div>
 
-        {debt ? (
-          <div className="flex items-center justify-between gap-2 border-t border-border/60 px-6 py-3 text-sm">
-            <span>{t('recording.debtRemaining')} {(debt.remaining_minor / 100).toFixed(2)}</span>
-            {canManage && debt.remaining_minor > 0 ? (
-              <Button size="sm" variant="outline" onClick={recordDebtPayment}>
-                {t(debt.kind === 'borrow' ? 'recording.debt.repay' : 'recording.debt.collect')}
-              </Button>
-            ) : null}
-          </div>
+      {debt ? (
+        <div className="flex items-center justify-between gap-2 border-t border-border/60 px-6 py-3 text-sm">
+          <span>{t('recording.debtRemaining')} {(debt.remaining_minor / 100).toFixed(2)}</span>
+          {canManage && debt.remaining_minor > 0 ? (
+            <Button size="sm" variant="outline" onClick={recordDebtPayment}>
+              {t(debt.kind === 'borrow' ? 'recording.debt.repay' : 'recording.debt.collect')}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      <DialogFooter className="flex flex-row items-center justify-end gap-2 border-t border-border/60 bg-muted/20 px-6 py-3">
+        {canManage ? (
+          <Button className="mr-auto text-destructive hover:text-destructive" variant="ghost" size="sm"
+            disabled={savingSettlement} onClick={() => onDelete(tx)}>
+            <Trash2 aria-hidden className="mr-1 h-3.5 w-3.5" />
+            {t('common.delete')}
+          </Button>
         ) : null}
-        <DialogFooter className="flex flex-row items-center justify-end gap-2 border-t border-border/60 bg-muted/20 px-6 py-3">
-          <Button variant="outline" size="sm" onClick={onClose}>
-            {t('dialog.cancel')}
-          </Button>
-          <Button
-            size="sm"
-            disabled={!canManage}
-            onClick={() => tx && onEdit(tx)}
-          >
-            <Edit3 className="mr-1 h-3.5 w-3.5" />
-            {t('common.edit')}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        <Button variant="outline" size="sm" onClick={onClose}>
+          {t('common.close')}
+        </Button>
+        <Button
+          size="sm"
+          disabled={!canManage || savingSettlement}
+          onClick={() => onEdit(tx)}
+        >
+          <Edit3 className="mr-1 h-3.5 w-3.5" />
+          {t('common.edit')}
+        </Button>
+      </DialogFooter>
+    </>
   )
 }
 

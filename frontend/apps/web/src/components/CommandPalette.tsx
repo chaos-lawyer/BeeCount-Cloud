@@ -47,7 +47,7 @@ import {
   dispatchOpenSharedJoin,
   dispatchOpenSharedManage,
 } from '../lib/sharedLedgerEvents'
-import { currentMonthRange, yearRange } from '@beecount/web-features'
+import { currentMonthRange, reimbursementAmount, settlementTitle, yearRange } from '@beecount/web-features'
 import { useLocale, useT, useTheme, useToast } from '@beecount/ui'
 import { VoiceInputButton } from './cmdk-ai/VoiceInputButton'
 
@@ -475,10 +475,11 @@ export function CommandPalette({ open, onClose, onOpenAnnualReport }: CommandPal
             <Group heading={t('cmdk.group.transactions')}>
               {results.transactions.slice(0, 5).map((tx) => (
                 <Item
-                  key={tx.id}
+                  key={JSON.stringify([tx.ledger_id, tx.id])}
+                  value={JSON.stringify([tx.ledger_id, tx.id])}
                   icon={<Receipt className="h-4 w-4" />}
-                  label={tx.note || tx.category_name || t('cmdk.transaction.untitled')}
-                  hint={`${tx.tx_type === 'expense' ? '−' : tx.tx_type === 'income' ? '+' : ''}${formatAmount(tx.amount)} · ${formatDate(tx.happened_at)}`}
+                  label={settlementTitle(tx, t) || tx.note || tx.category_name || t('cmdk.transaction.untitled')}
+                  hint={`${tx.tx_type === 'expense' ? '−' : tx.tx_type === 'income' ? '+' : ''}${formatAmount(tx.reimbursement_group?.length ? reimbursementAmount(tx.reimbursement_group) : tx.amount)} · ${formatDate(tx.happened_at)}`}
                   onSelect={() => handleSelectTransaction(tx)}
                 />
               ))}
@@ -744,7 +745,7 @@ async function runSearch(
 ): Promise<SearchResults> {
   // allSettled:任意一个失败不阻塞其它结果
   const results = await Promise.allSettled([
-    fetchWorkspaceTransactions(token, { q, limit: 5, ledgerId: ledgerId || undefined }),
+    fetchWorkspaceTransactions(token, { q, groupReimbursements: true, limit: 5, ledgerId: ledgerId || undefined }),
     fetchWorkspaceCategories(token, { q, limit: 4, ledgerId: ledgerId || undefined }),
     fetchWorkspaceAccounts(token, { q, limit: 4, ledgerId: ledgerId || undefined }),
     fetchWorkspaceTags(token, { q, limit: 4, ledgerId: ledgerId || undefined }),

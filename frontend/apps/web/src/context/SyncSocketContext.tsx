@@ -24,6 +24,7 @@ import { useAuth } from './AuthContext'
  */
 export type SyncEventKind =
   | 'profile_change'
+  | 'local_transaction_write'
   | 'sync_change'
   | 'backup_restore'
   /** 备份运行中的进度事件,字段:phase / bytesTransferred / bytesTotal /
@@ -214,4 +215,14 @@ export function useSyncRefresh(handler: () => void): void {
   useSyncEvent('sync_change', wrapped)
   useSyncEvent('backup_restore', wrapped)
   useSyncEvent('sync_change_batch', wrapped)
+  useSyncEvent('local_transaction_write', wrapped)
+}
+
+/** Refresh mounted views immediately after a successful write, even if WS is offline. */
+export function useNotifyTransactionChange() {
+  const ctx = useContext(SyncSocketContext)
+  if (!ctx) throw new Error('useNotifyTransactionChange must be used inside <SyncSocketProvider>')
+  return useCallback((ledgerId: string) => {
+    ctx._emit({ type: 'local_transaction_write', ledgerId })
+  }, [ctx])
 }

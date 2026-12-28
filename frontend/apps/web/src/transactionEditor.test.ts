@@ -1,0 +1,103 @@
+import { describe, expect, it } from 'vitest'
+import type { ReadAccount, ReadTransaction } from '@beecount/api-client'
+import { defaultFinancialDetails, financialAmounts, transactionEditDraft, transactionLinks, txDefaults } from '@beecount/web-features'
+import {
+  sameTransferAccount, swapTransferAccounts, switchTransactionMode, type TransactionModeMemory,
+} from '../../../packages/web-features/src/lib/transactionEditor'
+
+const account = (id: string, name: string): ReadAccount => ({
+  id, name, account_type: 'cash', currency: 'CNY', initial_balance: 0, last_change_id: 1,
+})
+
+const expense: ReadTransaction = {
+  id: 'original', revision: 47, ledger_id: 'trip', tx_index: 0, tx_type: 'expense',
+  amount: 11, happened_at: '2026-08-15T02:14:45Z', note: '  茶  ',
+  category_id: 'tea', category_name: '饮料', category_kind: 'expense',
+  account_name: '现金', account_id: 'cash', from_account_name: null, to_account_name: null,
+  tags_list: ['出差'], tags: '出差', attachments: [{ fileName: 'ticket.png' }],
+  last_change_id: 50, exclude_from_budget: true,
+  financial_details: { ...defaultFinancialDetails, discount_minor: 100, reimbursable: true },
+}
+
+describe('交易页和全局编辑器共享的草稿', () => {
+  it('保留原账本、交易版本、秒、原价、报销和附件', () => {
+    const form = transactionEditDraft(expense)
+    expect(form).toMatchObject({
+      editingId: 'original', editingRevision: 47, editingLedgerId: 'trip',
+      amount: '12.00', note: expense.note, happened_at: expense.happened_at,
+      attachments: expense.attachments, financial_details: expense.financial_details,
+    })
+    expect(financialAmounts(form)?.amount).toBe(11)
+  })
+
+  it('按稳定 ID 匹配已改名账户，保留标签引用和缺失字典中的历史引用', () => {
+    const form = transactionEditDraft(expense)
+    const links = transactionLinks(form, [account('cash', '旅行备用金'), account('other', '现金')], [], [])
+    expect(links).toMatchObject({
+      account_id: 'cash', account_name: '旅行备用金', category_id: 'tea',
+      from_account_id: null, to_account_id: null,
+    })
+    expect(transactionLinks(form, [account('other', '现金')], [], []).account_id).toBe('cash')
+  })
+
+  it('只修改备注时不动原有标签 ID，修改或清空标签时才同时写入名称和 ID', () => {
+    const form = transactionEditDraft({ ...expense, tag_ids: ['historical'] })
+    const preserved = transactionLinks({ ...form, note: '新备注' }, [], [], [])
+    expect(preserved).not.toHaveProperty('tags')
+    expect(preserved).not.toHaveProperty('tag_ids')
+    const tags = [{ id: 'business', name: '公务', color: null, last_change_id: 1 }]
+    expect(transactionLinks({ ...form, tags: ['公务'] }, [], [], tags))
+      .toMatchObject({ tags: ['公务'], tag_ids: ['business'] })
+    expect(transactionLinks({ ...form, tags: [] }, [], [], tags)).toMatchObject({ tags: null, tag_ids: null })
+  })
+
+  it('支出带入转出账户，转账互换后按方向带回账户和原分类', () => {
+    const memory: TransactionModeMemory = {}
+    const form = transactionEditDraft(expense)
+    const transfer = switchTransactionMode(form, 'transfer', memory)
+    expect(transfer).toMatchObject({
+      from_account_id: 'cash', from_account_name: '现金', to_account_name: '',
+      category_id: '', account_name: '', financial_details: null, exclude_from_budget: false,
+    })
+    const swapped = swapTransferAccounts({ ...transfer, to_account_id: 'bank', to_account_name: '银行卡' })
+    expect(transactionLinks(swapped, [], [], [])).toMatchObject({
+      from_account_id: 'bank', to_account_id: 'cash', account_id: null, category_id: null,
+    })
+    const back = switchTransactionMode({ ...swapped, note: '旅行' }, 'expense', memory)
+    expect(back).toMatchObject({
+      category_id: 'tea', account_id: 'bank', account_name: '银行卡', note: '旅行',
+      exclude_from_budget: true, financial_details: expense.financial_details,
+      amount: form.amount, tags: form.tags, attachments: form.attachments, happened_at: form.happened_at,
+    })
+  })
+
+  it('收入带入转入账户，避免转账两端相同，不复用其他币种的账户', () => {
+    const memory: TransactionModeMemory = {}
+    const form = { ...txDefaults(), tx_type: 'transfer' as const, from_account_id: 'a', from_account_name: 'A',
+      to_account_id: 'b', to_account_name: 'B', currency: 'USD' }
+    const income = switchTransactionMode(form, 'income', memory)
+    expect(income.account_id).toBe('b')
+    const next = switchTransactionMode({ ...income, account_id: 'a', account_name: 'A' }, 'transfer', memory)
+    expect(next).toMatchObject({ from_account_name: '', to_account_id: 'a' })
+    expect(sameTransferAccount({ ...form, to_account_id: 'a' })).toBe(true)
+    expect(switchTransactionMode({ ...income, currency: 'CNY', account_id: 'c', account_name: 'C' }, 'transfer', memory))
+      .toMatchObject({ from_account_name: '', to_account_id: 'c' })
+  })
+
+  it('收支切换隔离分类和优惠，切回保留修改', () => {
+    const memory: TransactionModeMemory = {}
+    const income = switchTransactionMode(transactionEditDraft(expense), 'income', memory)
+    expect(income).toMatchObject({ category_id: '', financial_details: null, exclude_from_budget: false })
+    const back = switchTransactionMode({ ...income, amount: '30' }, 'expense', memory)
+    expect(back).toMatchObject({ category_id: 'tea', amount: '30', financial_details: expense.financial_details })
+  })
+
+  it('有原单的退款和借贷还款不可切换类型', () => {
+    const refund = { ...txDefaults(), tx_type: 'income' as const,
+      financial_details: { ...defaultFinancialDetails, settlement_kind: 'refund' as const, original_transaction_id: 'expense' } }
+    const debt = { ...txDefaults(), tx_type: 'transfer' as const,
+      financial_details: { ...defaultFinancialDetails, debt_kind: 'repay' as const, debt_origin_id: 'debt' } }
+    expect(switchTransactionMode(refund, 'expense', {})).toBe(refund)
+    expect(switchTransactionMode(debt, 'income', {})).toBe(debt)
+  })
+})

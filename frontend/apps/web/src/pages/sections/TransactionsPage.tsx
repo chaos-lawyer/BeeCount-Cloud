@@ -1,4 +1,4 @@
-import { financialAmounts, financialInputAmount } from '@beecount/web-features'
+import { financialAmounts, transactionEditDraft, transactionLinks } from '@beecount/web-features'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate as useNavigateRR, useSearchParams } from 'react-router-dom'
 
@@ -25,7 +25,7 @@ import {
   isSharedEditorLedger,
 } from '../../lib/shared-ledger-mappers'
 
-import { CheckSquare, Download, SlidersHorizontal } from 'lucide-react'
+import { CheckSquare, Download, ReceiptText, SlidersHorizontal } from 'lucide-react'
 
 import {
   useToast,
@@ -101,6 +101,7 @@ import {
 
 import { useAttachmentPreview } from '../../context/AttachmentPreviewContext'
 import { useAttachmentCache } from '../../context/AttachmentCacheContext'
+import { ReimbursementDialog } from '../../components/tx-batch/ReimbursementDialog'
 import { BatchDeleteDialog } from '../../components/tx-batch/BatchDeleteDialog'
 import { SelectionToolbar } from '../../components/tx-batch/SelectionToolbar'
 import { localizeError } from '../../i18n/errors'
@@ -116,7 +117,7 @@ type Notice = {
 } | null
 
 type PendingDelete =
-  | { kind: 'tx'; id: string; ledgerId: string }
+  | { kind: 'tx'; id: string; ledgerId: string; revision?: number }
   | { kind: 'account'; id: string }
   | { kind: 'category'; id: string }
   | { kind: 'tag'; id: string }
@@ -403,6 +404,7 @@ export function TransactionsPage() {
   const [selectionMode, setSelectionMode] = useState(false)
   const [selectedTxIds, setSelectedTxIds] = useState<Set<string>>(new Set())
   const lastClickIndexRef = useRef<number | null>(null)
+  const [reimburseOpen, setReimburseOpen] = useState(false)
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false)
   const [batchSaving, setBatchSaving] = useState(false)
 
@@ -436,6 +438,7 @@ export function TransactionsPage() {
     txFilterApplied.dateTo,
     txPage,
     txPageSize,
+    selectionMode,
   ])
   const txRequest = useRef({ scope: txReadScope, sequence: 0 })
   txRequest.current.scope = txReadScope
@@ -488,7 +491,7 @@ export function TransactionsPage() {
     [sessionUserId, activeLedgerId]
   )
   const txWritableLedgers = useMemo(
-    () => ledgers.filter((ledger) => canWriteTransactions(ledger.role)),
+    () => ledgers.filter((ledger) => ledger.role !== 'viewer' && canWriteTransactions(ledger.role)),
     [ledgers]
   )
   const ownerLedgers = useMemo(
@@ -713,6 +716,8 @@ export function TransactionsPage() {
           amountMax: Number.isFinite(maxNum) && txFilterApplied.amountMax ? maxNum : undefined,
           dateFrom: dateFromIso,
           dateTo: dateToIso,
+          // Batch actions must select real IDs, never a group representative.
+          groupReimbursements: !selectionMode,
           limit: txPageSize,
           offset: (txPage - 1) * txPageSize
         }),
@@ -1008,7 +1013,8 @@ export function TransactionsPage() {
     isAdminUser,
     activeLedgerId,
     txPage,
-    txPageSize
+    txPageSize,
+    selectionMode
   ])
 
   useEffect(() => {
@@ -1126,7 +1132,7 @@ export function TransactionsPage() {
     refreshTo: AppSection,
     ledgerId?: string
   ): Promise<boolean> => {
-    if (!(err instanceof ApiError) || err.code !== 'WRITE_CONFLICT') return false
+    if (!(err instanceof ApiError) || (err.code !== 'WRITE_CONFLICT' && err.code !== 'REVISION_CONFLICT')) return false
     if (!ledgerId) return false
     await loadLedgerBase(ledgerId)
     await refreshSectionData(ledgerId, refreshTo)
@@ -1285,7 +1291,7 @@ export function TransactionsPage() {
 
   const onSaveTransaction = async (attachments = txForm.attachments): Promise<boolean> => {
     const ledgerId = txWriteLedgerId.trim()
-    if (!ledgerId) {
+    if (!ledgerId || (txForm.editingLedgerId && txForm.editingLedgerId !== ledgerId)) {
       setErrorNotice(t('transactions.error.ledgerRequired'))
       return false
     }
@@ -1323,35 +1329,10 @@ export function TransactionsPage() {
 
     try {
       const isTransfer = txForm.tx_type === 'transfer'
-      const accountByName = new Map(
-        txWriteAccounts
-          .filter((row) => row.name.trim())
-          .map((row) => [row.name.trim().toLowerCase(), row.id] as const)
-      )
-      const categoryByKey = new Map(
-        txWriteCategories
-          .filter((row) => row.name.trim())
-          .map((row) => [`${row.kind}:${row.name.trim().toLowerCase()}`, row.id] as const)
-      )
-      const tagByName = new Map(
-        txWriteTags
-          .filter((row) => row.name.trim())
-          .map((row) => [row.name.trim().toLowerCase(), row.id] as const)
-      )
-
-      const accountName = txForm.account_name.trim()
-      const fromAccountName = txForm.from_account_name.trim()
-      const toAccountName = txForm.to_account_name.trim()
-      const categoryName = txForm.category_name.trim()
-      const categoryKind = txForm.category_kind
-      const txTagIds = txForm.tags
-        .map((value) => tagByName.get(value.trim().toLowerCase()))
-        .filter((value): value is string => Boolean(value))
-
       // v30 多币种:共享 helper(手动 override > 自动源;编辑模式币种未变
       // 返回 null 不发字段 —— 金额变化由 server L14 按隐含汇率联动,避免
       // 「只改备注被今日汇率重算」的快照漂移;改回本位币显式发 base+amount)。
-      // 拉不到汇率阻断保存(绝不静默 1:1,与 App L8 一致)。transfer 不带。
+      // 两个转账账户按同一币种筛选。不得用 1:1 替代缺失的汇率。
       let currencyFields: { currency_code?: string; native_amount?: number } = {}
       const adjustment = financialAmounts(txForm)
       if (!adjustment) {
@@ -1359,20 +1340,18 @@ export function TransactionsPage() {
         return false
       }
       const submitAmount = adjustment.amount
-      if (!isTransfer) {
-        try {
-          const resolved = await resolveCurrencyFields({
-            token,
-            ledgerBase: txWriteLedgerCurrency,
-            currency: txFormCurrency,
-            amount: submitAmount,
-            originalCurrency: txForm.editingId ? txForm.original_currency : undefined
-          })
-          if (resolved) currencyFields = resolved
-        } catch {
-          setErrorNotice(t('transactions.error.rateMissing'))
-          return false
-        }
+      try {
+        const resolved = await resolveCurrencyFields({
+          token,
+          ledgerBase: txWriteLedgerCurrency,
+          currency: txFormCurrency,
+          amount: submitAmount,
+          originalCurrency: txForm.editingId ? txForm.original_currency : undefined
+        })
+        if (resolved) currencyFields = resolved
+      } catch {
+        setErrorNotice(t('transactions.error.rateMissing'))
+        return false
       }
 
       const payload = {
@@ -1381,74 +1360,26 @@ export function TransactionsPage() {
         financial_details: adjustment.details,
         happened_at: txForm.happened_at || new Date().toISOString(),
         note: txForm.note || null,
-        category_name: isTransfer ? null : categoryName || null,
-        category_kind: isTransfer ? null : categoryKind || null,
-        category_id: isTransfer
-          ? null
-          : (txForm.category_id || '').trim() ||
-            categoryByKey.get(`${categoryKind}:${categoryName.toLowerCase()}`) ||
-            null,
-        account_name: isTransfer ? null : accountName || null,
-        account_id: isTransfer ? null : accountByName.get(accountName.toLowerCase()) || null,
-        from_account_name: isTransfer ? fromAccountName || null : null,
-        from_account_id: isTransfer ? accountByName.get(fromAccountName.toLowerCase()) || null : null,
-        to_account_name: isTransfer ? toAccountName || null : null,
-        to_account_id: isTransfer ? accountByName.get(toAccountName.toLowerCase()) || null : null,
-        tags: txForm.tags.length > 0 ? txForm.tags : null,
-        tag_ids: txTagIds.length > 0 ? txTagIds : null,
+        ...transactionLinks(txForm, txWriteAccounts, txWriteCategories, txWriteTags),
         attachments,
         // §三 标记按 type 条件落库:转账两者都 false;收入只允许 stats;支出两者都允许。
         exclude_from_stats: isTransfer ? false : txForm.exclude_from_stats,
         exclude_from_budget: txForm.tx_type === 'expense' ? txForm.exclude_from_budget : false,
         ...currencyFields
       }
-      // eslint-disable-next-line no-console
-      console.info('[tx-save] request', {
-        editingId: txForm.editingId,
-        ledgerId,
-        payload_tags: payload.tags,
-        payload_account_name: payload.account_name,
-        payload_account_id: payload.account_id
-      })
       const res = await retryOnConflict(ledgerId, (base) =>
         txForm.editingId
-          ? updateTransaction(token, ledgerId, txForm.editingId, base, payload)
+          ? updateTransaction(token, ledgerId, txForm.editingId, base, {
+              ...payload, expected_revision: txForm.editingRevision,
+            })
           : createTransaction(token, ledgerId, base, payload)
       )
-      // eslint-disable-next-line no-console
-      console.info('[tx-save] response', {
-        entity_id: res.entity_id,
-        new_change_id: res.new_change_id,
-        server_timestamp: res.server_timestamp
-      })
       if (activeLedgerId === ledgerId) {
         setBaseChangeId(res.new_change_id)
       }
-      const editingTxId = txForm.editingId
       setTxForm(txDefaults())
       const refreshLedger = activeLedgerId || ledgerId
       await refreshSectionData(refreshLedger, 'transactions')
-      // 再打一次查询看服务端回给我们的具体这条 tx 的 tags/account_name；
-      // 排查"更新没生效"时先看 server 是不是真的返回新值了。
-      if (editingTxId) {
-        try {
-          const verifyPage = await fetchWorkspaceTransactions(token, {
-            ledgerId: refreshLedger || undefined,
-            limit: txPageSize,
-            offset: (txPage - 1) * txPageSize
-          })
-          const hit = verifyPage.items.find((row) => row.id === editingTxId)
-          // eslint-disable-next-line no-console
-          console.info('[tx-save] server returned for updated tx', {
-            id: editingTxId,
-            tags: hit?.tags,
-            tags_list: hit?.tags_list,
-            account_name: hit?.account_name
-          })
-        } catch (_) {
-          // 诊断用，静默失败
-        }
-      }
       setSuccessNotice(txForm.editingId ? t('notice.txUpdated') : t('notice.txCreated'))
       return true
     } catch (err) {
@@ -1458,10 +1389,10 @@ export function TransactionsPage() {
     }
   }
 
-  const onDeleteTransaction = async (txId: string, ledgerId: string) => {
+  const onDeleteTransaction = async (txId: string, ledgerId: string, revision?: number) => {
     if (!ledgerId) return
     const res = await retryOnConflict(ledgerId, (base) =>
-      deleteTransaction(token, ledgerId, txId, base)
+      deleteTransaction(token, ledgerId, txId, base, revision)
     )
     if (activeLedgerId === ledgerId) {
       setBaseChangeId(res.new_change_id)
@@ -1489,7 +1420,7 @@ export function TransactionsPage() {
   const onConfirmDelete = async () => {
     if (!pendingDelete) return
     try {
-      if (pendingDelete.kind === 'tx') await onDeleteTransaction(pendingDelete.id, pendingDelete.ledgerId)
+      if (pendingDelete.kind === 'tx') await onDeleteTransaction(pendingDelete.id, pendingDelete.ledgerId, pendingDelete.revision)
       // pendingDelete.kind === 'account' 分支已删 —— AccountsPage 不走 pendingDelete;
       //   web AccountsPanel 根本不暴露 onDelete,按产品约定只能在 mobile 删账户。
       // category 删除已走 CategoriesPage 自带 ConfirmDialog,不再进 AppPage pendingDelete。
@@ -1740,6 +1671,13 @@ export function TransactionsPage() {
                   ) : null}
                 </div>
                 <div className="ml-auto flex items-center gap-2">
+                {canWriteTx && !selectionMode && (
+                  <Button className="h-9 w-9 px-0 md:w-auto md:px-3" aria-label={t('batchReimbursement.title')}
+                    size="sm" variant="outline" onClick={() => setReimburseOpen(true)}>
+                    <ReceiptText className="h-4 w-4 md:hidden" />
+                    <span className="hidden md:inline">{t('batchReimbursement.title')}</span>
+                  </Button>
+                )}
                 {/* 「批量选择」入口 — 桌面端独占,小屏完全不渲染。点击进选择
                     模式,toolbar 出现,行首加 checkbox。设计:.docs/web-tx-batch-actions.md */}
                 {canWriteTx && !selectionMode ? (
@@ -1942,41 +1880,15 @@ export function TransactionsPage() {
                   setTxWriteLedgerId(tx.ledger_id || txWriteLedgerOptions[0]?.ledger_id || '')
                   setTxDialogOpen(true)
                   setTxForm({
-                    editingId: tx.id,
-                    editingOwnerUserId: tx.created_by_user_id || '',
-                    tx_type: tx.tx_type,
-                    amount: financialInputAmount(tx),
-        financial_details: tx.financial_details || null,
-                    happened_at: tx.happened_at,
-                    note: tx.note || '',
-                    category_id: tx.category_id || '',
-                    category_name: tx.category_name || '',
-                    category_kind: (tx.category_kind as TxForm['category_kind']) || 'expense',
-                    account_name: tx.account_name || '',
-                    from_account_name: tx.from_account_name || '',
-                    to_account_name: tx.to_account_name || '',
-                    currency: (tx.currency_code || '').toUpperCase() === txWriteLedgerCurrency
-                      ? ''
-                      : (tx.currency_code || '').toUpperCase(),
-                    original_currency: (tx.currency_code || '').toUpperCase() === txWriteLedgerCurrency
-                      ? ''
-                      : (tx.currency_code || '').toUpperCase(),
-                    tags:
-                      tx.tags_list && tx.tags_list.length > 0
-                        ? tx.tags_list
-                        : (tx.tags || '')
-                            .split(',')
-                            .map((value) => value.trim())
-                            .filter((value) => value.length > 0),
+                    ...transactionEditDraft(tx),
                     attachments: normalizeAttachmentRefs(tx.attachments),
-                    exclude_from_stats: Boolean(tx.exclude_from_stats),
-                    exclude_from_budget: Boolean(tx.exclude_from_budget)
                   })
                 }}
                 onDelete={(row) =>
                   setPendingDelete({
                     kind: 'tx',
                     id: row.id,
+                    revision: row.revision,
                     ledgerId: row.ledger_id || txWriteLedgerId || activeLedgerId || ''
                   })
                 }
@@ -1985,6 +1897,18 @@ export function TransactionsPage() {
                   dispatchOpenDetailTx(row as WorkspaceTransaction)
                 }}
               />
+              {reimburseOpen && (
+                <ReimbursementDialog ledgers={txWritableLedgers} activeId={activeLedgerId || ''}
+                  onClose={() => setReimburseOpen(false)}
+                  onSaved={(count, book) => {
+                    setReimburseOpen(false)
+                    toast.success(t('batchReimbursement.saved', { count }))
+                    setTxPage(1)
+                    if (book !== activeLedgerId) setActiveLedgerId(book)
+                    else void refreshCurrent('transactions')
+                    void refreshLedgers()
+                  }} />
+              )}
               <BatchDeleteDialog
                 open={batchDeleteOpen}
                 count={selectedTxIds.size}

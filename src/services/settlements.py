@@ -1,5 +1,6 @@
 """Linked settlements use ordinary income rows for cash and a ledger-scoped link."""
 
+from datetime import timezone
 from typing import Literal
 
 from sqlalchemy import case, func, select
@@ -149,7 +150,8 @@ def settlement_summary(db: Session, origin: ReadTxProjection) -> dict:
         rows.append({
             "id": receipt.sync_id,
             "kind": (receipt.financial_details or {})["settlement_kind"],
-            "happened_at": receipt.happened_at,
+            "happened_at": (receipt.happened_at if receipt.happened_at.tzinfo
+                            else receipt.happened_at.replace(tzinfo=timezone.utc)),
             "account_id": receipt.account_sync_id,
             "received_minor": received,
             "applied_minor": applied.applied,
