@@ -40,6 +40,19 @@ const serviceBrands: readonly AccountBrand[] = [
   {"key": "freshippo", "chinese": "盒马", "traditional": "盒馬", "english": "Freshippo", "aliases": ["盒马鲜生", "盒馬鮮生"]},
 ]
 
+const generalAccountIcons: readonly AccountBrand[] = [
+  {"key": "vip", "chinese": "VIP卡", "traditional": "VIP卡", "english": "VIP card", "aliases": ["VIP", "会员卡", "會員卡", "贵宾卡", "貴賓卡", "membership card"]},
+  {"key": "meal", "chinese": "饭卡", "traditional": "飯卡", "english": "Meal card", "aliases": ["餐卡", "食堂卡", "食堂饭卡", "食堂飯卡", "餐饮卡", "餐飲卡", "餐费卡", "餐費卡", "饭票", "飯票", "膳食卡", "canteen card"]},
+  {"key": "haircut", "chinese": "理发", "traditional": "理髮", "english": "Haircut", "aliases": ["理发卡", "理髮卡", "理发会员卡", "理髮會員卡", "美发会员卡", "美髮會員卡", "美发", "美髮", "剪发", "剪髮", "发廊", "髮廊", "发型屋", "髮型屋", "barber", "barbershop", "hair salon"]},
+  {"key": "transit", "chinese": "公交卡", "traditional": "公車卡", "english": "Transit card", "aliases": ["交通卡", "地铁卡", "地鐵卡", "捷运卡", "捷運卡", "乘车卡", "乘車卡", "公交一卡通", "交通一卡通", "公交月票", "悠游卡", "悠遊卡", "八达通", "八達通", "bus card", "metro card", "transport card", "transit pass"]},
+  {"key": "topup", "chinese": "充值卡", "traditional": "儲值卡", "english": "Top-up card", "aliases": ["储值卡", "预付卡", "預付卡", "充值余额", "儲值餘額", "话费卡", "話費卡", "prepaid card", "top up card", "recharge card"]},
+  {"key": "gift", "chinese": "礼品卡", "traditional": "禮品卡", "english": "Gift card", "aliases": ["礼物卡", "禮物卡", "礼券", "禮券", "礼金卡", "禮金卡", "gift voucher"]},
+  {"key": "shopping", "chinese": "购物卡", "traditional": "購物卡", "english": "Shopping card", "aliases": ["超市卡", "商场卡", "商場卡", "百货卡", "百貨卡", "store card", "supermarket card"]},
+  {"key": "fuel", "chinese": "加油卡", "traditional": "加油卡", "english": "Fuel card", "aliases": ["油卡", "油费卡", "油費卡", "中石油", "中石化", "中国石油", "中國石油", "中国石化", "中國石化", "gas card", "petrol card"]},
+  {"key": "fitness", "chinese": "健身卡", "traditional": "健身卡", "english": "Gym card", "aliases": ["健身房", "健身年卡", "健身月卡", "健身会员卡", "健身會員卡", "gym membership", "fitness card", "gym pass"]},
+  {"key": "parking", "chinese": "停车卡", "traditional": "停車卡", "english": "Parking pass", "aliases": ["停车费", "停車費", "停车场", "停車場", "停车月卡", "停車月卡", "车位卡", "車位卡", "parking card"]},
+]
+
 export function bankBrandLabel(brand: AccountBrand, locale: string): string {
   if (!locale.startsWith('zh')) return brand.english
   return /(?:TW|HK|Hant)/i.test(locale) ? brand.traditional : brand.chinese
@@ -70,12 +83,14 @@ function matchBrand(input: string | null | undefined, catalog: readonly AccountB
 }
 
 export function resolveAccountBrand(type: string, name?: string, bankName?: string | null) {
-  if (type === 'cash' || type === 'vehicle' || type === 'real_estate') return undefined
+  if (type === 'vehicle' || type === 'real_estate') return undefined
+  if (type === 'cash') return matchBrand(name, generalAccountIcons)
   const bankType = ['bank_card', 'credit_card', 'deposit', 'investment', 'loan', 'other'].includes(type)
   const bank = bankType ? matchBrand(bankName, accountBanks) ?? matchBrand(name, accountBanks) : undefined
   return bank ??
     matchBrand(name, serviceBrands) ??
-    (type === 'alipay' ? serviceBrands[0] : type === 'wechat' ? serviceBrands[1] : undefined)
+    (type === 'alipay' ? serviceBrands[0] : type === 'wechat' ? serviceBrands[1] : undefined) ??
+    matchBrand(name, generalAccountIcons)
 }
 
 export function accountBrandIconUrl(key: string): string {

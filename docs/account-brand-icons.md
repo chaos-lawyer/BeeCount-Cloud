@@ -1,4 +1,17 @@
-# Account brand artwork
+# Account artwork
+
+## General icons
+
+BeeCount includes ten original 200 × 200 WebP icons for everyday accounts. The App and Web bundles use the same files and keys.
+
+| Icon keys | Account names |
+| --- | --- |
+| `vip`, `meal`, `haircut`, `transit`, `topup` | VIP卡、饭卡、理发、公交卡、充值卡 |
+| `gift`, `shopping`, `fuel`, `fitness`, `parking` | 礼品卡、购物卡、加油卡、健身卡、停车卡 |
+
+Automatic matching uses the longest matching name or alias in the general catalog after existing bank, merchant and payment matches. Cash accounts only use the general catalog. Vehicles and real estate keep their type icons. These icons are separate from the list of banks.
+
+## Brand artwork
 
 These bundled icons are supplied by the named developers in their App Store listings. The artwork identifies the institution or service associated with an account. Product entries such as Huabei or Yu’E Bao use the provider’s app icon.
 
