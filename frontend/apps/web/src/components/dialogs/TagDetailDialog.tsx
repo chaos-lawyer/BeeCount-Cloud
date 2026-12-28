@@ -11,7 +11,7 @@ import { TransactionList } from '@beecount/web-features'
 
 import { useAuth } from '../../context/AuthContext'
 import { useShowTransactionTime } from '../../hooks/useShowTransactionTime'
-import type { DetailScope } from '../../lib/txDialogEvents'
+import { dispatchOpenDetailTx, type DetailScope } from '../../lib/txDialogEvents'
 import { DetailScopeToggle } from './DetailScopeToggle'
 
 interface TagStats {
@@ -93,6 +93,7 @@ export function TagDetailDialog({
             <div className="min-h-0 flex-1 overflow-y-auto">
               <TransactionList
                 items={transactions}
+                onSelect={(row) => dispatchOpenDetailTx(row as WorkspaceTransaction)}
                 tags={tags}
                 variant="compact"
                 loading={loading}

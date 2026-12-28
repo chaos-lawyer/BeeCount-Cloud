@@ -205,6 +205,7 @@ export type FinancialDetails = {
   fee_mode: 'added' | 'deducted'
   settlement_kind?: 'refund' | 'reimbursement_receipt'
   original_transaction_id?: string
+  reimbursement_batch_id?: string | null
   reimbursement_closed?: boolean
   debt_kind?: DebtKind
   debt_origin_id?: string
@@ -228,7 +229,14 @@ export type SettlementSummary = {
   }[]
 }
 
+export type SettlementOriginal = Pick<ReadTransaction,
+  'id' | 'amount' | 'happened_at' | 'category_name' | 'account_name' | 'note' | 'currency_code'>
+
 export type ReadTransaction = {
+  /** Set only on a display row. Its own amount belongs to the first member. */
+  reimbursement_group?: WorkspaceTransaction[] | null
+  settlement_original?: SettlementOriginal | null
+  settlement_totals?: { refund_minor: number; reimbursement_minor: number } | null
   revision?: number
   financial_details?: FinancialDetails | null
   id: string

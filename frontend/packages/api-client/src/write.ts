@@ -364,3 +364,29 @@ export async function deleteTag(
 // updateCategory, deleteTag above) which carry base_change_id for conflict
 // detection. The server-side /write/workspace/* routes were already unwired
 // when multi-user collaboration was simplified out.
+
+export type ReimbursementBatch = {
+  base_change_id: number
+  account_id: string
+  account_name: string
+  currency: string
+  exchange_rate?: number
+  happened_at: string
+  allocations: {
+    original_transaction_id: string
+    expected_revision: number
+    remaining_minor: number
+    amount_minor: number
+  }[]
+}
+
+export function reimburseTransactions(
+  token: string,
+  ledgerId: string,
+  payload: ReimbursementBatch,
+  requestId: string
+): Promise<WriteCommitMeta> {
+  return authedPost<WriteCommitMeta>(
+    '/write/ledgers/' + encodeURIComponent(ledgerId) + '/reimbursements', token, payload, requestId
+  )
+}

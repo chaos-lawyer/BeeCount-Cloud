@@ -25,7 +25,7 @@ import {
   isSharedEditorLedger,
 } from '../../lib/shared-ledger-mappers'
 
-import { CheckSquare, Download, SlidersHorizontal } from 'lucide-react'
+import { CheckSquare, Download, ReceiptText, SlidersHorizontal } from 'lucide-react'
 
 import {
   useToast,
@@ -101,6 +101,7 @@ import {
 
 import { useAttachmentPreview } from '../../context/AttachmentPreviewContext'
 import { useAttachmentCache } from '../../context/AttachmentCacheContext'
+import { ReimbursementDialog } from '../../components/tx-batch/ReimbursementDialog'
 import { BatchDeleteDialog } from '../../components/tx-batch/BatchDeleteDialog'
 import { SelectionToolbar } from '../../components/tx-batch/SelectionToolbar'
 import { localizeError } from '../../i18n/errors'
@@ -403,6 +404,7 @@ export function TransactionsPage() {
   const [selectionMode, setSelectionMode] = useState(false)
   const [selectedTxIds, setSelectedTxIds] = useState<Set<string>>(new Set())
   const lastClickIndexRef = useRef<number | null>(null)
+  const [reimburseOpen, setReimburseOpen] = useState(false)
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false)
   const [batchSaving, setBatchSaving] = useState(false)
 
@@ -436,6 +438,7 @@ export function TransactionsPage() {
     txFilterApplied.dateTo,
     txPage,
     txPageSize,
+    selectionMode,
   ])
   const txRequest = useRef({ scope: txReadScope, sequence: 0 })
   txRequest.current.scope = txReadScope
@@ -713,6 +716,8 @@ export function TransactionsPage() {
           amountMax: Number.isFinite(maxNum) && txFilterApplied.amountMax ? maxNum : undefined,
           dateFrom: dateFromIso,
           dateTo: dateToIso,
+          // Batch actions must select real IDs, never a group representative.
+          groupReimbursements: !selectionMode,
           limit: txPageSize,
           offset: (txPage - 1) * txPageSize
         }),
@@ -1008,7 +1013,8 @@ export function TransactionsPage() {
     isAdminUser,
     activeLedgerId,
     txPage,
-    txPageSize
+    txPageSize,
+    selectionMode
   ])
 
   useEffect(() => {
@@ -1665,6 +1671,13 @@ export function TransactionsPage() {
                   ) : null}
                 </div>
                 <div className="ml-auto flex items-center gap-2">
+                {canWriteTx && !selectionMode && (
+                  <Button className="h-9 w-9 px-0 md:w-auto md:px-3" aria-label={t('batchReimbursement.title')}
+                    size="sm" variant="outline" onClick={() => setReimburseOpen(true)}>
+                    <ReceiptText className="h-4 w-4 md:hidden" />
+                    <span className="hidden md:inline">{t('batchReimbursement.title')}</span>
+                  </Button>
+                )}
                 {/* 「批量选择」入口 — 桌面端独占,小屏完全不渲染。点击进选择
                     模式,toolbar 出现,行首加 checkbox。设计:.docs/web-tx-batch-actions.md */}
                 {canWriteTx && !selectionMode ? (
@@ -1884,6 +1897,18 @@ export function TransactionsPage() {
                   dispatchOpenDetailTx(row as WorkspaceTransaction)
                 }}
               />
+              {reimburseOpen && (
+                <ReimbursementDialog ledgers={txWritableLedgers} activeId={activeLedgerId || ''}
+                  onClose={() => setReimburseOpen(false)}
+                  onSaved={(count, book) => {
+                    setReimburseOpen(false)
+                    toast.success(t('batchReimbursement.saved', { count }))
+                    setTxPage(1)
+                    if (book !== activeLedgerId) setActiveLedgerId(book)
+                    else void refreshCurrent('transactions')
+                    void refreshLedgers()
+                  }} />
+              )}
               <BatchDeleteDialog
                 open={batchDeleteOpen}
                 count={selectedTxIds.size}

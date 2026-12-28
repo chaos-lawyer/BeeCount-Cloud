@@ -114,6 +114,7 @@ export function GlobalEntityDialogs() {
   const [tagTotal, setTagTotal] = useState(0)
   const [tagOffset, setTagOffset] = useState(0)
   const [tagLoading, setTagLoading] = useState(false)
+  const tagTxSeq = useRef(0)
 
   // 共享 tags 字典 — 4 个详情弹窗里 TransactionList 渲染 tag chip 都要
   const [tagsDict, setTagsDict] = useState<WorkspaceTag[]>([])
@@ -140,6 +141,7 @@ export function GlobalEntityDialogs() {
         // 按账户 ID 查收支和转账两端，名称模糊搜索会混入名称相近的其他账户。
         const page = await loadDetailRange(offset, limit, (start, count) => fetchWorkspaceTransactions(token, {
           accountSyncId,
+          groupReimbursements: true,
           ledgerId: scope === 'current' ? activeLedgerId || undefined : undefined,
           limit: count, offset: start,
         }), () => seq === accountTxSeq.current)
@@ -271,6 +273,7 @@ export function GlobalEntityDialogs() {
         const page = await loadDetailRange(offset, limit, (start, count) => fetchWorkspaceTransactions(token, {
           categorySyncId,
           directOnly,
+          groupReimbursements: true,
           ledgerId: scope === 'current' ? activeLedgerId || undefined : undefined,
           limit: count, offset: start,
         }), () => seq === categoryTxSeq.current)
@@ -372,26 +375,32 @@ export function GlobalEntityDialogs() {
   )
 
   const loadTagTxs = useCallback(
-    async (tagSyncId: string, scope: DetailScope, offset: number) => {
+    async (tagSyncId: string, scope: DetailScope, offset: number, limit = DETAIL_PAGE_SIZE) => {
+      const seq = ++tagTxSeq.current
       setTagLoading(true)
       try {
-        const page = await fetchWorkspaceTransactions(token, {
+        const page = await loadDetailRange(offset, limit, (start, count) => fetchWorkspaceTransactions(token, {
           tagSyncId,
+          groupReimbursements: true,
           ledgerId: scope === 'current' ? activeLedgerId || undefined : undefined,
-          limit: DETAIL_PAGE_SIZE,
-          offset,
-        })
+          limit: count, offset: start,
+        }), () => seq === tagTxSeq.current)
+        if (!page || seq !== tagTxSeq.current) return
         setTagTxs((prev) => (offset === 0 ? page.items : [...prev, ...page.items]))
         setTagTotal(page.total)
         setTagOffset(offset + page.items.length)
       } catch {
         // ignore
       } finally {
-        setTagLoading(false)
+        if (seq === tagTxSeq.current) setTagLoading(false)
       }
     },
     [token, activeLedgerId],
   )
+
+  useSyncRefresh(() => {
+    if (tag) void loadTagTxs(tag.id, tagScope, 0, Math.max(DETAIL_PAGE_SIZE, tagOffset))
+  })
 
   // 监听 tag detail
   useEffect(() => {
@@ -441,15 +450,18 @@ export function GlobalEntityDialogs() {
       return
     }
     const { id, ledger_id, revision } = pendingDelete
+    // Deletion can start inside a batch or via the linked original. Close
+    // that viewer, but never a different transaction opened while saving.
+    const closeViewedTransaction = () => setTx((current) => current === tx ? null : current)
     setDeleting(true)
     try {
       await retryOnConflict(ledger_id, (base) => deleteTransaction(token, ledger_id, id, base, revision))
-      setTx((current) => current?.id === id && current.ledger_id === ledger_id ? null : current)
+      closeViewedTransaction()
       notifyTransactionChange(ledger_id)
       toast.success(t('notice.txDeleted'), t('notice.success'))
     } catch (err) {
       if (err instanceof ApiError && (err.code === 'REVISION_CONFLICT' || err.status === 404)) {
-        setTx((current) => current?.id === id && current.ledger_id === ledger_id ? null : current)
+        closeViewedTransaction()
         notifyTransactionChange(ledger_id)
       }
       toast.error(localizeError(err, t), t('notice.error'))
