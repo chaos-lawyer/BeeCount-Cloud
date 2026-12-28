@@ -4,7 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle, useT } from '@beecount/ui'
 import type { WorkspaceAccount } from '@beecount/api-client'
 import {
   ACCOUNT_TYPE_COLORS,
-  ACCOUNT_TYPE_ICON_URL,
+  AccountIcon,
   Amount,
   isCountedInTotal,
 } from '@beecount/web-features'
@@ -55,7 +55,6 @@ export function HomeTopAccounts({ accounts, currency = 'CNY', onSelectAccount }:
           <ul className="space-y-2.5">
             {top.list.map((a, i) => {
               const pct = top.maxCount > 0 ? (a.count / top.maxCount) * 100 : 0
-              const iconUrl = ACCOUNT_TYPE_ICON_URL[a.type] || ACCOUNT_TYPE_ICON_URL.other
               const color = ACCOUNT_TYPE_COLORS[a.type] || '#64748b'
               return (
                 <li
@@ -72,14 +71,7 @@ export function HomeTopAccounts({ accounts, currency = 'CNY', onSelectAccount }:
                     style={{ background: `${color}18`, border: `1px solid ${color}40` }}
                     aria-hidden
                   >
-                    <img
-                      src={iconUrl}
-                      alt=""
-                      width={20}
-                      height={20}
-                      className="select-none"
-                      draggable={false}
-                    />
+                    <AccountIcon type={a.type} name={a.name} bankName={a.raw.bank_name} size={22} />
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
