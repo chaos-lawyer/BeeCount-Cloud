@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     web_static_dir: str = "/app/static"
     # Cloud 的显式时区；Docker 默认 Asia/Shanghai，也支持 .env 中的 TZ。
     cloud_timezone: str = Field(default="", alias="TZ")
-    project_partnerships_enabled: bool = Field(default=True, alias="PROJECT_PARTNERSHIPS_ENABLED")
+    project_partnerships_enabled: bool = Field(default=False, alias="PROJECT_PARTNERSHIPS_ENABLED")
 
     database_url: str = Field(default="sqlite:///./beecount.db")
 
@@ -92,9 +92,9 @@ class Settings(BaseSettings):
     # Admins can still create users via POST /api/v1/admin/users regardless.
     registration_enabled: bool = Field(default=False, alias="REGISTRATION_ENABLED")
 
-    # 共享账本邀请短链域名前缀(Phase 2 才点击跳转,MVP 仅用于复制文案展示)。
+    # 共享账本邀请短链域名前缀（未配置时返回相对路径 /invite/<code>）。
     invite_share_origin: str = Field(
-        default="https://count.beejz.com", alias="INVITE_SHARE_ORIGIN"
+        default="", alias="INVITE_SHARE_ORIGIN"
     )
 
     # Legacy strict `base_change_id` check on /write/* endpoints. When mobile
@@ -134,11 +134,11 @@ class Settings(BaseSettings):
     # is cached on the persistent volume and hot-swapped without restart.
     rag_index_cache_dir: str = Field(default="./data/rag-index", alias="RAG_INDEX_CACHE_DIR")
     rag_index_source_url: str = Field(
-        default="https://raw.githubusercontent.com/TNT-Likely/BeeCount-Website/main/data",
+        default="",
         alias="RAG_INDEX_SOURCE_URL",
     )
     rag_index_refresh_interval_seconds: int = Field(
-        default=21600, alias="RAG_INDEX_REFRESH_INTERVAL_SECONDS",
+        default=0, alias="RAG_INDEX_REFRESH_INTERVAL_SECONDS",
     )
     rag_index_refresh_timeout: float = Field(default=15.0, alias="RAG_INDEX_REFRESH_TIMEOUT")
     # AI outbound HTTP SSL 校验。本地走自签根证书代理(MITM)调试时可临时关掉。

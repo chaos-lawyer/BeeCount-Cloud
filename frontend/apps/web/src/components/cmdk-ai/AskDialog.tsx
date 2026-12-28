@@ -268,7 +268,7 @@ export function AskDialog({ open, initialQuery, onOpenChange }: AskDialogProps) 
           )}
 
           {status === 'fallback' && (
-            <AskFallback kind={fallback ?? 'unknown'} query={activeQuery} locale={locale} t={t} />
+            <AskFallback kind={fallback ?? 'unknown'} t={t} />
           )}
 
           {status !== 'fallback' && answer && (
@@ -434,20 +434,11 @@ type T = ReturnType<typeof useT>
 
 function AskFallback({
   kind,
-  query,
-  locale,
   t,
 }: {
   kind: FallbackKind
-  query: string
-  locale: string
   t: T
 }) {
-  const docsBase = locale.startsWith('zh')
-    ? 'https://count.beejz.com/docs/'
-    : 'https://count.beejz.com/en/docs/'
-  const docsSearchUrl = `${docsBase}?q=${encodeURIComponent(query)}`
-
   let title: string
   let body: string
   if (kind === 'no-chat-provider') {
@@ -471,15 +462,6 @@ function AskFallback({
         <span className="font-medium">{title}</span>
       </div>
       <p className="text-sm text-muted-foreground">{body}</p>
-      <a
-        href={docsSearchUrl}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-muted/40 px-3 py-1.5 text-xs font-medium hover:bg-muted"
-      >
-        <ExternalLink className="h-3 w-3" />
-        {t('cmdk.ai.fallback.openDocs', { q: query })}
-      </a>
     </div>
   )
 }

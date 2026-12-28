@@ -43,7 +43,7 @@ export function SettingsHealthPage() {
       const [h, ov, rag] = await Promise.allSettled([
         fetchAdminHealth(token),
         isAdmin ? fetchAdminOverview(token) : Promise.resolve<AdminOverview | null>(null),
-        fetchRagIndexStatus(token, { checkLatest: true }),
+        fetchRagIndexStatus(token),
       ])
       if (h.status === 'fulfilled') setHealth(h.value)
       if (ov.status === 'fulfilled') setOverview(ov.value)

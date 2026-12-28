@@ -133,6 +133,8 @@ class DocsRefreshService:
 
     async def check_latest(self) -> DocsIndexStatus:
         """Check the small remote hash file without downloading either index."""
+        if not self.source_url and self._fetch_override is None:
+            return self._status
         checked_at = _now()
         try:
             remote_hash = await self._fetch_remote_hash()

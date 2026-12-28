@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
-  ExternalLink,
   Image as ImageIcon,
   Loader2,
   RotateCw,
@@ -305,15 +304,6 @@ function ParseTxFallback({ kind, t }: { kind: FallbackKind; t: T }) {
         <span className="font-medium">{title}</span>
       </div>
       <p className="text-sm text-muted-foreground">{body}</p>
-      <a
-        href="https://count.beejz.com/docs/ai/overview"
-        target="_blank"
-        rel="noopener noreferrer"
-        className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-muted/40 px-3 py-1.5 text-xs font-medium hover:bg-muted"
-      >
-        <ExternalLink className="h-3 w-3" />
-        {t('cmdk.parseTx.fallback.openDocs')}
-      </a>
     </div>
   )
 }
