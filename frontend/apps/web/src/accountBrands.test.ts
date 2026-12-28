@@ -64,3 +64,18 @@ it('uses the local bank and account artwork in actual rendered icons', () => {
   expect(branded).toContain('/icons/account/brands/psbc.webp')
   expect(generic).toContain('/icons/account/bank_card.svg')
 })
+
+it('prefers a manually selected brand and falls back to automatic matching for unknown keys', () => {
+  expect(resolveAccountBrand('bank_card', '建行工资卡', '工商银行', 'starbucks')?.key).toBe('starbucks')
+  expect(resolveAccountBrand('cash', '钱包', null, 'psbc')?.key).toBe('psbc')
+  expect(resolveAccountBrand('bank_card', '建行工资卡', null, 'unknown')?.key).toBe('ccb')
+  expect(renderToStaticMarkup(createElement(AccountIcon, { type: 'cash', brandIcon: 'sams' })))
+    .toContain('/icons/account/brands/sams.webp')
+})
+
+it('allows a general icon to override a brand until automatic matching is restored', () => {
+  for (const brandIcon of ['vip', 'meal', 'haircut', 'transit', 'topup', 'gift', 'shopping', 'fuel', 'fitness', 'parking']) {
+    expect(resolveAccountBrand('other', '京东礼品卡', null, brandIcon)?.key).toBe(brandIcon)
+  }
+  expect(resolveAccountBrand('other', '京东礼品卡', null, '')?.key).toBe('jd')
+})

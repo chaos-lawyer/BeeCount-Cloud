@@ -279,6 +279,7 @@ export type ReadAccount = {
   billing_day_rule?: CreditBillingDayRule | null
   /** 开户行,bank_card / credit_card 元信息。 */
   bank_name?: string | null
+  brand_icon?: string | null
   /** 卡号后四位,bank_card / credit_card。 */
   card_last_four?: string | null
   /** 账户隐藏(issue #240):true = 已隐藏 —— 记账/转账选择器不再出现,主列表
@@ -684,6 +685,7 @@ export type AccountPayload = {
   payment_due_day?: number | null
   billing_day_rule?: CreditBillingDayRule | null
   bank_name?: string | null
+  brand_icon?: string | null
   card_last_four?: string | null
   /** 账户隐藏(issue #240)。create 缺省 false;update 不传 = 不改(服务端
    *  merge 缺键保留,见 snapshot_mutator._apply_account_optional_fields)。 */
@@ -788,6 +790,7 @@ export type SharedAccountItem = {
   payment_due_day: number | null
   billing_day_rule?: CreditBillingDayRule | null
   bank_name: string | null
+  brand_icon?: string | null
   card_last_four: string | null
   hidden?: boolean
   exclude_from_total?: boolean

@@ -120,7 +120,7 @@ export function AccountDetailDialog({
                   border: `1px solid ${accountColor}40`,
                 }}
               >
-                <AccountIcon type={accountType} name={account.name} bankName={account.bank_name} size={20} />
+                <AccountIcon type={accountType} name={account.name} bankName={account.bank_name} brandIcon={account.brand_icon} size={20} />
               </span>
             ) : null}
             <div className="flex min-w-0 flex-wrap items-center gap-1.5">

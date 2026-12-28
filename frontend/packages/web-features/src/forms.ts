@@ -93,6 +93,7 @@ export type AccountForm = {
   billing_day_rule: CreditBillingDayRule
   /** 开户行,bank_card / credit_card 元信息。 */
   bank_name: string
+  brand_icon: string
   /** 卡号后四位,bank_card / credit_card 元信息。 */
   card_last_four: string
   /** 账户隐藏(issue #240)。只在编辑已有账户时通过「隐藏/恢复」切换修改;
@@ -250,6 +251,7 @@ export const accountDefaults = (): AccountForm => ({
   payment_due_day: '',
   billing_day_rule: 'next_cycle',
   bank_name: '',
+  brand_icon: '',
   card_last_four: '',
   hidden: false,
   exclude_from_total: false,

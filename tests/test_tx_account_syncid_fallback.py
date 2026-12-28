@@ -21,7 +21,7 @@ from sqlalchemy.pool import StaticPool
 
 from src.database import Base, get_db
 from src.main import app
-from src.models import Ledger, ReadTxProjection, UserAccountProjection
+from src.models import Ledger, ReadTxProjection, SyncChange, UserAccountProjection
 
 
 # --------------------------------------------------------------------------- #
@@ -262,6 +262,56 @@ def test_web_write_tx_name_only_resolves_account() -> None:
 # --------------------------------------------------------------------------- #
 # Test 3: 同名两账户 → 保持 NULL                                                #
 # --------------------------------------------------------------------------- #
+
+def test_web_transfer_name_only_update_reassigns_source_account() -> None:
+    client, sessions = _make_client()
+    try:
+        email = "fallback_transfer@example.com"
+        owner = _register(client, email)
+        token, device = owner["access_token"], owner["device_id"]
+        ledger = "FB_TRANSFER"
+        _seed_ledger(client, token, device, ledger)
+        _push(client, token, device, [
+            {
+                "ledger_id": ledger,
+                "entity_type": "account",
+                "entity_sync_id": account_id,
+                "action": "upsert",
+                "updated_at": _iso(),
+                "payload": {"syncId": account_id, "name": name, "type": "cash", "currency": "CNY"},
+            }
+            for account_id, name in (("old", "Old source"), ("new", "New source"), ("target", "Destination"))
+        ])
+        web = _login_web(client, email)
+        headers = {"Authorization": f"Bearer {web['access_token']}"}
+        path = f"/api/v1/write/ledgers/{ledger}/transactions"
+        created = client.post(path, headers=headers, json={
+            "base_change_id": 0, "tx_type": "transfer", "amount": 20, "happened_at": _iso(),
+            "from_account_id": "old", "from_account_name": "Old source",
+            "to_account_id": "target", "to_account_name": "Destination",
+        })
+        assert created.status_code == 200, created.text
+        tx_id = created.json()["entity_id"]
+        updated = client.patch(f"{path}/{tx_id}", headers=headers, json={
+            "base_change_id": created.json()["new_change_id"], "from_account_name": "New source",
+        })
+        assert updated.status_code == 200, updated.text
+        internal_id = _get_ledger_internal_id(sessions, ledger)
+        with sessions() as db:
+            tx = db.get(ReadTxProjection, (internal_id, tx_id))
+            assert tx is not None
+            assert (tx.from_account_sync_id, tx.to_account_sync_id) == ("new", "target")
+            event = db.get(SyncChange, updated.json()["new_change_id"])
+            assert event is not None
+            assert event.payload_json["fromAccountId"] == "new"
+
+        accounts = client.get("/api/v1/read/workspace/accounts", headers=headers)
+        assert accounts.status_code == 200, accounts.text
+        balances = {row["id"]: row["balance"] for row in accounts.json()}
+        assert balances == {"old": 0, "new": -20, "target": 20}
+    finally:
+        app.dependency_overrides.clear()
+
 
 def test_name_only_ambiguous_stays_null() -> None:
     """同名两个账户存在时,按名补全不确定 → account_sync_id 保持 NULL。"""

@@ -53,6 +53,12 @@ const generalAccountIcons: readonly AccountBrand[] = [
   {"key": "parking", "chinese": "停车卡", "traditional": "停車卡", "english": "Parking pass", "aliases": ["停车费", "停車費", "停车场", "停車場", "停车月卡", "停車月卡", "车位卡", "車位卡", "parking card"]},
 ]
 
+export const accountBrands = [...generalAccountIcons, ...accountBanks, ...serviceBrands]
+
+export function getAccountBrand(key?: string | null) {
+  return accountBrands.find((brand) => brand.key === key)
+}
+
 export function bankBrandLabel(brand: AccountBrand, locale: string): string {
   if (!locale.startsWith('zh')) return brand.english
   return /(?:TW|HK|Hant)/i.test(locale) ? brand.traditional : brand.chinese
@@ -82,7 +88,9 @@ function matchBrand(input: string | null | undefined, catalog: readonly AccountB
   return best
 }
 
-export function resolveAccountBrand(type: string, name?: string, bankName?: string | null) {
+export function resolveAccountBrand(type: string, name?: string, bankName?: string | null, brandIcon?: string | null) {
+  const selected = getAccountBrand(brandIcon)
+  if (selected) return selected
   if (type === 'vehicle' || type === 'real_estate') return undefined
   if (type === 'cash') return matchBrand(name, generalAccountIcons)
   const bankType = ['bank_card', 'credit_card', 'deposit', 'investment', 'loan', 'other'].includes(type)

@@ -1346,6 +1346,8 @@ const it = {
   "accounts.credit.statement.scopeFootnote": "Nota sul calcolo: il web somma tutti i registri visibili dello spazio di lavoro (compresi i registri condivisi a cui partecipi), mentre l'app esclude i registri condivisi di cui non sei proprietario, quindi i totali possono essere diversi. La stima si basa sui movimenti registrati e sul giorno dell'estratto conto; spese e pagamenti dopo quel giorno contano nel ciclo successivo. Per gli importi esatti fai riferimento all'estratto conto della banca.",
   "accounts.credit.statement.truncatedWarn": "Il recupero dei movimenti ha raggiunto il limite di pagine di sicurezza; la stima dell'estratto conto potrebbe essere incompleta.",
   "accounts.field.bankName": "Nome della banca",
+  "accounts.field.brandIcon": "Icona del conto",
+  "accounts.field.brandIconAuto": "Automatica",
   "accounts.field.bankNameHint": "es. Intesa Sanpaolo",
   "accounts.field.cardLastFour": "Ultime 4 cifre",
   "accounts.field.note": "Nota",

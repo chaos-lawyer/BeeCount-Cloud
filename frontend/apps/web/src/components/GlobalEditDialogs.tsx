@@ -334,6 +334,14 @@ export function GlobalEditDialogs() {
           )?.id ||
           null
 
+    const accountByName = new Map(
+      editTxAccounts.filter((row) => row.name.trim())
+        .map((row) => [row.name.trim().toLowerCase(), row.id] as const)
+    )
+    const isTransfer = editTxForm.tx_type === 'transfer'
+    const accountName = editTxForm.account_name.trim()
+    const fromAccountName = editTxForm.from_account_name.trim()
+    const toAccountName = editTxForm.to_account_name.trim()
     const payload = {
       tx_type: editTxForm.tx_type,
       amount: amountNum,
@@ -347,18 +355,12 @@ export function GlobalEditDialogs() {
           : editTxForm.category_name.trim() || null,
       category_kind:
         editTxForm.tx_type === 'transfer' ? null : editTxForm.tx_type,
-      account_name:
-        editTxForm.tx_type === 'transfer'
-          ? null
-          : editTxForm.account_name.trim() || null,
-      from_account_name:
-        editTxForm.tx_type === 'transfer'
-          ? editTxForm.from_account_name.trim()
-          : null,
-      to_account_name:
-        editTxForm.tx_type === 'transfer'
-          ? editTxForm.to_account_name.trim()
-          : null,
+      account_name: isTransfer ? null : accountName || null,
+      account_id: isTransfer ? null : accountByName.get(accountName.toLowerCase()) ?? null,
+      from_account_name: isTransfer ? fromAccountName : null,
+      from_account_id: isTransfer ? accountByName.get(fromAccountName.toLowerCase()) ?? null : null,
+      to_account_name: isTransfer ? toAccountName : null,
+      to_account_id: isTransfer ? accountByName.get(toAccountName.toLowerCase()) ?? null : null,
       tags: editTxForm.tags.filter((s) => s.length > 0),
       attachments,
       // §三 标记按 type 条件落库:转账两者都置 false;收入只允许 stats;支出两者都允许。

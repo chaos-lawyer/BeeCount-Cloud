@@ -71,7 +71,7 @@ export function HomeTopAccounts({ accounts, currency = 'CNY', onSelectAccount }:
                     style={{ background: `${color}18`, border: `1px solid ${color}40` }}
                     aria-hidden
                   >
-                    <AccountIcon type={a.type} name={a.name} bankName={a.raw.bank_name} size={22} />
+                    <AccountIcon type={a.type} name={a.name} bankName={a.raw.bank_name} brandIcon={a.raw.brand_icon} size={22} />
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">

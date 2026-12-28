@@ -151,7 +151,7 @@ def _upsert(db: Session, model, pk_fields: tuple[str, ...], values: dict) -> Non
 # 单实体:upsert / delete                                                       #
 # --------------------------------------------------------------------------- #
 
-def _resolve_account_sync_id_by_name(
+def resolve_account_sync_id_by_name(
     db: Session, *, user_id: str, name: str | None
 ) -> str | None:
     """按 (user_id, name) 唯一反查 user_account_projection 的 sync_id。
@@ -292,7 +292,7 @@ def upsert_tx(
         ("to_account_sync_id", "to_account_name"),
     ):
         if values[id_key] is None and values[name_key]:
-            values[id_key] = _resolve_account_sync_id_by_name(
+            values[id_key] = resolve_account_sync_id_by_name(
                 db, user_id=user_id, name=values[name_key]
             )
     validate_debt(db, ledger_id, sync_id, existing, values)
@@ -369,6 +369,7 @@ def upsert_account(
         "payment_due_day": _opt_int(payload.get("paymentDueDay")),
         "billing_day_rule": _opt_billing_day_rule(payload.get("billingDayRule")),
         "bank_name": _as_str(payload.get("bankName")),
+        "brand_icon": _as_str(payload.get("brandIcon")),
         "card_last_four": _as_str(payload.get("cardLastFour")),
         # 账户隐藏(issue #240)。merge_with_existing_user 已把缺键的 hidden
         # 从旧行补齐,这里直接取 merged payload 的值;全新 insert 首次缺失时给

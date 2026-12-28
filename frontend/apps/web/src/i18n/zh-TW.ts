@@ -1622,6 +1622,8 @@ const zhTW = {
   'accounts.credit.statement.scopeFootnote': '口徑說明：Web 工作區聚合包含全部可見帳本（含加入的共享帳本），App 端僅統計自有帳本，跨端金額可能存在口徑差異；按已記流水與設定帳單日估算，帳單日後的消費與還款計入下期，實際應還以銀行為準。',
   'accounts.credit.statement.truncatedWarn': '該帳戶帳期內流水過多已達擷取上限，本期應還可能存在偏差。',
   'accounts.field.bankName': '開戶行',
+  'accounts.field.brandIcon': '帳戶圖示',
+  'accounts.field.brandIconAuto': '自動配對',
   'accounts.field.bankNameHint': '如:招商銀行',
   'accounts.field.cardLastFour': '卡號後四位',
   'accounts.field.note': '備註',

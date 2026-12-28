@@ -19,9 +19,11 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from src.config import get_settings
 from src.database import Base, get_db
 from src.main import app
 from src.models import SyncChange, User, UserAccountProjection
+from src.routers.read import ledgers as read_ledgers
 
 
 def _make_client():
@@ -319,6 +321,49 @@ def _latest_account_change(TS, email: str, sync_id: str) -> SyncChange:
         return row
 
 
+def test_web_account_brand_icon_round_trips_and_can_be_cleared():
+    client, TS = _make_client()
+    email = "account-brand@t.com"
+    try:
+        app_token = _login(client, email, device_id="app", client_type="app")
+        web_token = _login(client, email, device_id="web", client_type="web")
+        app_headers = {"Authorization": f"Bearer {app_token}"}
+        web_headers = {"Authorization": f"Bearer {web_token}", "X-Device-ID": "web"}
+        _push(client, app_headers, "brands", "ledger", "brands",
+              {"syncId": "brands", "ledgerName": "Brands", "currency": "CNY"}, device_id="app")
+        accounts = "/api/v1/write/ledgers/brands/accounts"
+        created = client.post(accounts, headers=web_headers, json={
+            "base_change_id": 0, "name": "Card", "account_type": "bank_card",
+            "bank_name": "招商银行", "brand_icon": "starbucks",
+        })
+        assert created.status_code == 200, created.text
+        account_id = created.json()["entity_id"]
+        assert _latest_account_change(TS, email, account_id).payload_json["brandIcon"] == "starbucks"
+
+        account_url = f"{accounts}/{account_id}"
+        updated = client.patch(account_url, headers=web_headers, json={
+            "base_change_id": 0, "brand_icon": "ccb",
+        })
+        assert updated.status_code == 200, updated.text
+        _push(client, app_headers, "brands", "account", account_id,
+              {"syncId": account_id, "name": "Renamed by app"}, device_id="app")
+        for path in ("/api/v1/read/workspace/accounts", "/api/v1/read/ledgers/brands/accounts"):
+            response = client.get(path, headers=web_headers)
+            assert response.status_code == 200, response.text
+            row = next(item for item in response.json() if item["id"] == account_id)
+            assert row["brand_icon"] == "ccb"
+            assert row["bank_name"] == "招商银行"
+
+        cleared = client.patch(account_url, headers=web_headers, json={
+            "base_change_id": 0, "brand_icon": None,
+        })
+        assert cleared.status_code == 200, cleared.text
+        assert _account_row(TS, email, account_id).brand_icon is None
+        assert _latest_account_change(TS, email, account_id).payload_json["brandIcon"] is None
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_web_create_account_with_hidden():
     """POST /write/ledgers/{id}/accounts 带 hidden=true → 落投影 + 读端点可见。"""
     client, TS = _make_client()
@@ -351,7 +396,7 @@ def test_web_create_account_with_hidden():
         app.dependency_overrides.clear()
 
 
-def test_web_update_account_toggles_hidden_and_syncs_to_app():
+def test_web_update_account_toggles_hidden_and_syncs_to_app(monkeypatch):
     """PATCH hidden=true → snapshot 变更落投影 + 反向发射 SyncChange(payload 带
     hidden,键名跟 App serializeAccount 对齐)→ App 端正常 /sync/pull 收敛。"""
     client, TS = _make_client()
@@ -367,12 +412,33 @@ def test_web_update_account_toggles_hidden_and_syncs_to_app():
               {"syncId": "acc-w2", "name": "旧卡", "type": "cash", "currency": "CNY"},
               device_id="d-app")
 
+        ledger_path = "/api/v1/read/ledgers/lgw2"
+        detail = client.get(ledger_path, headers=hdr_web)
+        assert detail.status_code == 200, detail.text
+
+        def fail_if_aggregated(*args, **kwargs):
+            raise AssertionError("Reading the change ID must not aggregate the ledger")
+
+        monkeypatch.setattr(read_ledgers, "_projection_totals", fail_if_aggregated)
+        monkeypatch.setattr(get_settings(), "strict_base_change_id", True)
+        change_id_response = client.get(f"{ledger_path}/change-id", headers=hdr_web)
+        assert change_id_response.status_code == 200, change_id_response.text
+        base_change_id = detail.json()["source_change_id"]
+        assert change_id_response.json() == {"source_change_id": base_change_id}
+        outsider = _login(client, "hiddenw2-outsider@t.com", client_type="web")
+        denied = client.get(f"{ledger_path}/change-id", headers={"Authorization": f"Bearer {outsider}"})
+        assert denied.status_code == 404, denied.text
+
         r = client.patch(
             "/api/v1/write/ledgers/lgw2/accounts/acc-w2",
             headers=hdr_web,
-            json={"base_change_id": 0, "hidden": True},
+            json={"base_change_id": base_change_id, "hidden": True},
         )
         assert r.status_code == 200, r.text
+        after = client.get(f"{ledger_path}/change-id", headers=hdr_web)
+        assert after.status_code == 200, after.text
+        # Editing an account emits a user-global change, so the ledger cursor stays put.
+        assert after.json() == {"source_change_id": base_change_id}
 
         row = _account_row(TS, "hiddenw2@t.com", "acc-w2")
         assert row.hidden is True

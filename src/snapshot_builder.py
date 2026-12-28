@@ -159,6 +159,7 @@ def build(db: Session, ledger: Ledger) -> dict[str, Any]:
         UserAccountProjection.payment_due_day,
         UserAccountProjection.billing_day_rule,
         UserAccountProjection.bank_name,
+        UserAccountProjection.brand_icon,
         UserAccountProjection.card_last_four,
         UserAccountProjection.hidden,
         UserAccountProjection.exclude_from_total,
@@ -175,6 +176,7 @@ def build(db: Session, ledger: Ledger) -> dict[str, Any]:
         payment_due_day,
         billing_day_rule,
         bank_name,
+        brand_icon,
         card_last_four,
         hidden,
         exclude_from_total,
@@ -198,6 +200,7 @@ def build(db: Session, ledger: Ledger) -> dict[str, Any]:
             acc["billingDayRule"] = billing_day_rule
         if bank_name:
             acc["bankName"] = bank_name
+        acc["brandIcon"] = brand_icon
         if card_last_four:
             acc["cardLastFour"] = card_last_four
         # 账户隐藏(issue #240):无条件输出(不像其它扩展字段那样"有值才带

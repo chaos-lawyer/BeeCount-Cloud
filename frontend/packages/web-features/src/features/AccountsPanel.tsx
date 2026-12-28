@@ -41,7 +41,14 @@ import {
   type CreditCardStatement
 } from '../lib/creditCardStatement'
 import { useSingleFlight } from '../lib/singleFlight'
-import { accountBanks, accountBrandIconUrl, bankBrandLabel, resolveAccountBrand } from '../lib/accountBrands'
+import {
+  accountBanks,
+  accountBrandIconUrl,
+  accountBrands,
+  bankBrandLabel,
+  getAccountBrand,
+  resolveAccountBrand,
+} from '../lib/accountBrands'
 
 
 type MobileStyleAssetsProps = {
@@ -358,7 +365,7 @@ function HiddenAccountsSection({
                 onClick={() => onClickAccount?.(row)}
                 className="flex min-w-0 flex-1 items-center gap-2 text-left"
               >
-                <AccountIcon type={row.account_type || 'other'} name={row.name} bankName={row.bank_name} size={20} />
+                <AccountIcon type={row.account_type || 'other'} name={row.name} bankName={row.bank_name} brandIcon={row.brand_icon} size={20} />
                 <span className="truncate text-sm">{row.name}</span>
                 <span className="shrink-0 rounded bg-muted px-1 py-[1px] text-[9px] font-medium uppercase tracking-wide text-muted-foreground">
                   {t('accounts.hidden.badge')}
@@ -689,7 +696,7 @@ function BankCardTile({
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
             style={{ backgroundColor: `${color}1a` }}
           >
-            <AccountIcon type={accountType} name={row.name} bankName={row.bank_name} size={26} />
+            <AccountIcon type={accountType} name={row.name} bankName={row.bank_name} brandIcon={row.brand_icon} size={26} />
           </div>
           <div className="min-w-0 flex-1">
             <div className="truncate text-sm font-semibold leading-tight">
@@ -1037,15 +1044,16 @@ export const ACCOUNT_TYPE_ICON_URL: Record<string, string> = {
 }
 
 export function AccountIcon({
-  type, name, bankName, size = 28
+  type, name, bankName, brandIcon, size = 28
 }: {
   type: string
   name?: string
   bankName?: string | null
+  brandIcon?: string | null
   size?: number
 }) {
   const generic = ACCOUNT_TYPE_ICON_URL[type] || ACCOUNT_TYPE_ICON_URL.other
-  const brand = resolveAccountBrand(type, name, bankName)
+  const brand = resolveAccountBrand(type, name, bankName, brandIcon)
   return (
     <img
       src={brand ? accountBrandIconUrl(brand.key) : generic}
@@ -1261,6 +1269,7 @@ export function AccountsPanel({
 }: AccountsPanelProps) {
   const t = useT()
   const { locale } = useLocale()
+  const brandIconId = useId()
   const bankInputId = useId()
   const bankChoicesId = useId()
   const [open, setOpen] = useState(false)
@@ -1381,6 +1390,33 @@ export function AccountsPanel({
                 value={form.name}
                 onChange={(e) => onFormChange({ ...form, name: e.target.value })}
               />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor={brandIconId}>{t('accounts.field.brandIcon')}</Label>
+              <Select
+                value={getAccountBrand(form.brand_icon)?.key ?? 'auto'}
+                onValueChange={(value) => onFormChange({ ...form, brand_icon: value === 'auto' ? '' : value })}
+              >
+                <SelectTrigger id={brandIconId}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="max-h-72">
+                  <SelectItem value="auto">
+                    <span className="flex items-center gap-2">
+                      <AccountIcon type={form.account_type} name={form.name} bankName={form.bank_name} size={20} />
+                      {t('accounts.field.brandIconAuto')}
+                    </span>
+                  </SelectItem>
+                  {accountBrands.map((brand) => (
+                    <SelectItem key={brand.key} value={brand.key}>
+                      <span className="flex items-center gap-2">
+                        <AccountIcon type={form.account_type} brandIcon={brand.key} size={20} />
+                        {bankBrandLabel(brand, locale)}
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
             <div className="grid gap-3 md:grid-cols-2">
               <div className="space-y-1">

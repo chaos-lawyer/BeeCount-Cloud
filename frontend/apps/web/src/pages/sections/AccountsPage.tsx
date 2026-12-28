@@ -281,10 +281,8 @@ export function AccountsPage() {
   // 看 tx_count 决定是否提示用户(对齐 mobile account_edit_page._delete)。
   const [rows, setRows] = usePageCache<WorkspaceAccount[]>('accounts:rows', [])
   const [tags, setTags] = usePageCache<WorkspaceTag[]>('accounts:tags', [])
-  const [creditStatements, setCreditStatements] = usePageCache<Record<string, CreditCardStatement>>(
-    'accounts:creditStatements',
-    {},
-  )
+  // 周期字段是 Date，账单摘要只在页面内保留，由后台请求重新计算。
+  const [creditStatements, setCreditStatements] = useState<Record<string, CreditCardStatement>>({})
   const statementReqSeq = useRef(0)
   const [form, setForm] = useState<AccountForm>(accountDefaults())
   const [externalEditTrigger, setExternalEditTrigger] = useState<{
@@ -359,7 +357,7 @@ export function AccountsPage() {
       setTags(tagRows)
       setNetWorthHistory(history)
 
-      // 信用卡本期账单在后台异步派生，不阻塞账户列表首屏渲染（SWR 缓存兜底）。
+      // 信用卡本期账单在后台异步派生，不阻塞账户列表首屏渲染。
       const seq = ++statementReqSeq.current
       void loadCreditCardStatementsBatch(token, accountRows)
         .then((nextStatements) => {
@@ -432,6 +430,7 @@ export function AccountsPage() {
             : '',
         billing_day_rule: normalizeBillingDayRule(row.billing_day_rule),
         bank_name: row.bank_name ?? '',
+        brand_icon: row.brand_icon ?? '',
         card_last_four: row.card_last_four ?? '',
         hidden: row.hidden ?? false,
         exclude_from_total: row.exclude_from_total ?? false,
@@ -526,6 +525,7 @@ export function AccountsPage() {
         payment_due_day: isCreditCard ? paymentDueDayNum : null,
         billing_day_rule: isCreditCard && billingDayNum !== null ? form.billing_day_rule : null,
         bank_name: isBankOrCredit ? form.bank_name.trim() || null : null,
+        brand_icon: form.brand_icon || null,
         card_last_four: isBankOrCredit ? form.card_last_four.trim() || null : null,
         // 账户隐藏(issue #240):新建默认 false;编辑时带当前切换状态。
         hidden: form.hidden,
@@ -537,7 +537,7 @@ export function AccountsPage() {
           ? updateAccount(token, ownerWriteLedgerId, form.editingId, base, payload)
           : createAccount(token, ownerWriteLedgerId, base, payload)
       )
-      setForm(accountDefaults())
+      // 刷新期间保留编辑状态。弹窗会在保存完成后关闭，下次打开时再填充表单。
       await refresh()
       notifySuccess(form.editingId ? t('notice.accountUpdated') : t('notice.accountCreated'))
       return true

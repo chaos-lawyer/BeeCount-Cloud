@@ -583,6 +583,21 @@ def _stage_transaction_upsert(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     item = snapshot["items"][0]
+    if previous is not None:
+        # 旧版网页只提交新账户名时，不能把原账户 ID 写入同步事件。
+        for request_name, request_id, item_name, item_id in (
+            ("account_name", "account_id", "accountName", "accountId"),
+            ("from_account_name", "from_account_id", "fromAccountName", "fromAccountId"),
+            ("to_account_name", "to_account_id", "toAccountName", "toAccountId"),
+        ):
+            if (
+                request_name in mutate_payload
+                and request_id not in mutate_payload
+                and item.get(item_name) != previous.get(item_name)
+            ):
+                item[item_id] = projection.resolve_account_sync_id_by_name(
+                    db, user_id=ledger.user_id, name=item.get(item_name),
+                )
     change = SyncChange(
         user_id=ledger.user_id,
         ledger_id=ledger.id,
