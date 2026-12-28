@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { CircleAlert, CreditCard, FileSpreadsheet, Info, Mail } from 'lucide-react'
 import { Dialog, DialogContent, DialogTitle, useLocale, useT } from '@beecount/ui'
-import { accountBrandIconUrl, bankBrandLabel, resolveAccountBrand } from '@beecount/web-features'
+import { AccountIcon, bankBrandLabel, resolveAccountBrand } from '@beecount/web-features'
 import type { StatementSummary, StatementLine, StatementMailbox, StatementTx } from '@beecount/api-client'
 import { bindingKey, minor } from './reviewModel'
 
@@ -59,7 +59,7 @@ export function Bank({ data }: { data: StatementSummary }) {
     bank ? bankBrandLabel(bank, locale) : data.bank
   return <div className="flex min-w-0 items-center gap-3">
     <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full border bg-white text-zinc-600">
-      {bank ? <img width="32" height="32" alt="" src={accountBrandIconUrl(bank.key)}/> :
+      {bank ? <AccountIcon type="other" brandIcon={bank.key} size={32}/> :
         table ? <FileSpreadsheet/> : <CreditCard/>}
     </span>
     <div className="min-w-0 text-left">

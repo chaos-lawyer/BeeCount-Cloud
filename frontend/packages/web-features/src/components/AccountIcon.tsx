@@ -4,7 +4,7 @@ import { ChartNoAxesCombined, CreditCard, Folder, House, Upload, Wallet } from '
 import { Button, Input, useLocale, useT } from '@beecount/ui'
 import type { SystemAccountGroup } from '@beecount/api-client'
 
-import { accountBrandIconUrl, accountBrands, bankBrandLabel, getAccountBrand, resolveAccountBrand } from '../lib/accountBrands'
+import { accountBrandIconUrl, accountBrands, bankBrandLabel, generalAccountIcons, getAccountBrand, resolveAccountBrand } from '../lib/accountBrands'
 import { accountEmoji, EMOJI_PREFIX, isAccountPng, isValidAccountIcon, thumbnailFromFile } from '../lib/accountIcons'
 
 // 账户类型 → 品牌 SVG 图标路径。SVG 已从 BeeCount (mobile) `assets/icons/*.svg`
@@ -42,18 +42,26 @@ export function AccountIcon({
   }
   const generic = Object.prototype.hasOwnProperty.call(ACCOUNT_TYPE_ICON_URL, type)
     ? ACCOUNT_TYPE_ICON_URL[type] : ACCOUNT_TYPE_ICON_URL.other
-  const brand = resolveAccountBrand(type, name, bankName, brandIcon)
-  const src = isAccountPng(brandIcon) ? brandIcon! : brand ? accountBrandIconUrl(brand.key) : generic
+  const upload = isAccountPng(brandIcon) ? brandIcon : null
+  const brand = upload ? undefined : resolveAccountBrand(type, name, bankName, brandIcon)
+  const src = upload ?? (brand ? accountBrandIconUrl(brand.key) : generic)
+  // Square card artwork follows the rounded corners of the bundled bank logos.
+  const roundCard = brand && generalAccountIcons.includes(brand)
   return (
     <img
+      key={src}
       src={src}
       alt=""
       width={size}
       height={size}
       className="block shrink-0 select-none object-contain"
+      style={roundCard ? { borderRadius: '26%' } : undefined}
       draggable={false}
       onError={src !== generic ? (event) => {
-        if (!event.currentTarget.src.endsWith(generic)) event.currentTarget.src = generic
+        if (!event.currentTarget.src.endsWith(generic)) {
+          event.currentTarget.style.removeProperty('border-radius')
+          event.currentTarget.src = generic
+        }
       } : undefined}
     />
   )

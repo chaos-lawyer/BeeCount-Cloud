@@ -187,6 +187,7 @@ describe('personal account and group icons', () => {
     const html = renderToStaticMarkup(createElement(AccountGroupIcon, { icon }))
     expect(html).toContain(emoji)
     expect(html).not.toContain('emoji:')
+    expect(html).not.toContain('border-radius')
   })
 
   it.each(['emoji:', 'emoji:🍜🍜', 'emoji:s', 'emoji:1', 'emoji:' + '👩‍'.repeat(9) + '👦',
@@ -202,6 +203,8 @@ describe('personal account and group icons', () => {
     const props = { type: 'bank_card', name: '建行' }
     expect(renderToStaticMarkup(createElement(AccountIcon, { ...props, brandIcon: png }))).toContain(png)
     expect(renderToStaticMarkup(createElement(AccountGroupIcon, { icon: png }))).toContain(png)
+    expect(renderToStaticMarkup(createElement(AccountIcon, { type: 'cash', name: '充值卡', brandIcon: png })))
+      .not.toContain('border-radius')
     expect(renderToStaticMarkup(createElement(AccountIcon, props))).toContain('/brands/ccb.webp')
   })
 

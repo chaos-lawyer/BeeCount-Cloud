@@ -40,7 +40,7 @@ const serviceBrands: readonly AccountBrand[] = [
   {"key": "freshippo", "chinese": "盒马", "traditional": "盒馬", "english": "Freshippo", "aliases": ["盒马鲜生", "盒馬鮮生"]},
 ]
 
-const generalAccountIcons: readonly AccountBrand[] = [
+export const generalAccountIcons: readonly AccountBrand[] = [
   {"key": "vip", "chinese": "VIP卡", "traditional": "VIP卡", "english": "VIP card", "aliases": ["VIP", "会员卡", "會員卡", "贵宾卡", "貴賓卡", "membership card"]},
   {"key": "meal", "chinese": "饭卡", "traditional": "飯卡", "english": "Meal card", "aliases": ["餐卡", "食堂卡", "食堂饭卡", "食堂飯卡", "餐饮卡", "餐飲卡", "餐费卡", "餐費卡", "饭票", "飯票", "膳食卡", "canteen card"]},
   {"key": "haircut", "chinese": "理发", "traditional": "理髮", "english": "Haircut", "aliases": ["理发卡", "理髮卡", "理发会员卡", "理髮會員卡", "美发会员卡", "美髮會員卡", "美发", "美髮", "剪发", "剪髮", "发廊", "髮廊", "发型屋", "髮型屋", "barber", "barbershop", "hair salon"]},

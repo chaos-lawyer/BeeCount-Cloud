@@ -1,4 +1,4 @@
-import { AccountIcon, resolveAccountBrand } from '@beecount/web-features'
+import { AccountGroupIcon, AccountIcon, resolveAccountBrand } from '@beecount/web-features'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it } from 'vitest'
@@ -28,8 +28,10 @@ it.each([
   expect(resolveAccountBrand('cash', cn)?.key).toBe(key)
   expect(resolveAccountBrand('other', tw)?.key).toBe(key)
   expect(resolveAccountBrand('other', en.toUpperCase())?.key).toBe(key)
-  expect(renderToStaticMarkup(createElement(AccountIcon, { type: 'cash', name: cn })))
-    .toContain(`/icons/account/brands/${key}.webp`)
+  const auto = renderToStaticMarkup(createElement(AccountIcon, { type: 'cash', name: cn }))
+  expect(auto).toContain(`/icons/account/brands/${key}.webp`)
+  expect(auto).toContain('border-radius:26%')
+  expect(renderToStaticMarkup(createElement(AccountGroupIcon, { icon: key }))).toContain('border-radius:26%')
 })
 
 it('prefers haircut membership cards over generic membership cards', () => {
@@ -62,7 +64,9 @@ it('uses the local bank and account artwork in actual rendered icons', () => {
     type: 'bank_card', name: '未识别的银行',
   }))
   expect(branded).toContain('/icons/account/brands/psbc.webp')
+  expect(branded).not.toContain('border-radius')
   expect(generic).toContain('/icons/account/bank_card.svg')
+  expect(generic).not.toContain('border-radius')
 })
 
 it('prefers a manually selected brand and falls back to automatic matching for unknown keys', () => {
