@@ -971,3 +971,68 @@ class AnnualReminder(Base):
     shown_at: Mapped[int] = mapped_column(BigInteger, server_default="0")
     viewed_year: Mapped[int] = mapped_column(Integer, server_default="0")
     hidden_year: Mapped[int] = mapped_column(Integer, server_default="0")
+
+
+class OAuthClient(Base):
+    """MCP OAuth 2.1 动态注册客户端（RFC 7591），供 ChatGPT / Gemini / Claude 等连接。"""
+
+    __tablename__ = "oauth_clients"
+
+    client_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    client_secret_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    client_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    redirect_uris_json: Mapped[str] = mapped_column(Text, nullable=False)
+    grant_types_json: Mapped[str] = mapped_column(
+        Text, nullable=False, default='["authorization_code", "refresh_token"]'
+    )
+    response_types_json: Mapped[str] = mapped_column(Text, nullable=False, default='["code"]')
+    token_endpoint_auth_method: Mapped[str] = mapped_column(String(32), nullable=False, default="none")
+    scope: Mapped[str] = mapped_column(String(255), nullable=False, default="mcp:read mcp:write")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class OAuthAuthorizationCode(Base):
+    """MCP OAuth 2.1 一次性授权码（绑定 PKCE S256 与 redirect_uri）。"""
+
+    __tablename__ = "oauth_auth_codes"
+
+    code_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    client_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("oauth_clients.client_id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    redirect_uri: Mapped[str] = mapped_column(Text, nullable=False)
+    scopes_json: Mapped[str] = mapped_column(Text, nullable=False)
+    code_challenge: Mapped[str] = mapped_column(String(128), nullable=False)
+    code_challenge_method: Mapped[str] = mapped_column(String(16), nullable=False, default="S256")
+    resource: Mapped[str | None] = mapped_column(Text, nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class OAuthToken(Base):
+    """MCP OAuth 2.1 access / refresh token（仅存哈希，仅限 /api/v1/mcp 端点）。"""
+
+    __tablename__ = "oauth_tokens"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    client_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("oauth_clients.client_id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    access_token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    access_token_prefix: Mapped[str] = mapped_column(String(24), nullable=False)
+    refresh_token_hash: Mapped[str | None] = mapped_column(String(64), unique=True, index=True, nullable=True)
+    scopes_json: Mapped[str] = mapped_column(Text, nullable=False)
+    resource: Mapped[str | None] = mapped_column(Text, nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    refresh_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used_ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
