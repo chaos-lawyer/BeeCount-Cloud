@@ -21,6 +21,7 @@ from ...services.settlements import (
     settled_expense_column,
     settlement_summary,
 )
+from ._settlement_rows import settlement_links
 from ._shared import *  # noqa: F401,F403 — imports + helpers + router
 
 
@@ -357,9 +358,11 @@ def list_transactions(
     query = query.order_by(
         ReadTxProjection.happened_at.desc(),
         ReadTxProjection.tx_index.desc(),
+        ReadTxProjection.sync_id.desc(),
     ).offset(offset).limit(limit)
     rows = db.scalars(query).all()
 
+    origins, settlement_totals = settlement_links(db, rows)
     results: list[ReadTransactionOut] = []
     for row in rows:
         tag_ids: list[str] = []
@@ -382,6 +385,8 @@ def list_transactions(
             ReadTransactionOut(
                 id=row.sync_id,
                 revision=row.source_change_id,
+                settlement_original=origins.get((row.ledger_id, row.settlement_origin_id)),
+                settlement_totals=settlement_totals.get((row.ledger_id, row.sync_id)),
                 tx_index=row.tx_index,
                 tx_type=row.tx_type,
                 amount=row.amount,

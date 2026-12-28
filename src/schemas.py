@@ -527,7 +527,24 @@ class ReadLedgerDetailOut(ReadLedgerOut):
     source_change_id: int
 
 
+class SettlementOriginalOut(BaseModel):
+    id: str
+    amount: float
+    happened_at: datetime
+    category_name: str | None
+    account_name: str | None
+    note: str | None
+    currency_code: str | None
+
+
+class SettlementTotalsOut(BaseModel):
+    refund_minor: int = 0
+    reimbursement_minor: int = 0
+
+
 class ReadTransactionOut(BaseModel):
+    settlement_original: SettlementOriginalOut | None = None
+    settlement_totals: SettlementTotalsOut | None = None
     revision: int
     financial_details: FinancialDetails | None = None
     id: str
@@ -685,7 +702,8 @@ class ReadBudgetUsageOut(BaseModel):
 
 
 class WorkspaceTransactionOut(ReadTransactionOut):
-    pass
+    # Only the presentation endpoint populates groups. Member rows never nest.
+    reimbursement_group: list[ReadTransactionOut] | None = None
 
 
 class WorkspaceTransactionPageOut(BaseModel):

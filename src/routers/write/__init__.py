@@ -19,6 +19,7 @@ from . import (
     categories,
     exchange_rate_overrides,
     ledgers,
+    reimbursements,
     tags,
     transactions,
     transactions_batch,
@@ -29,6 +30,7 @@ from . import (
 router = APIRouter()
 router.include_router(ledgers.router)
 router.include_router(transactions.router)
+router.include_router(reimbursements.router)
 router.include_router(transactions_batch.router)
 router.include_router(transactions_batch_delete.router)
 router.include_router(transactions_move.router)

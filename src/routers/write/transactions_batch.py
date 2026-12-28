@@ -241,6 +241,7 @@ async def create_tx_batch(
 
         # 5. 循环 mutate snapshot,创建 N 笔
         created_sync_ids: list[str] = []
+        receipt_batch = str(uuid4())
         try:
             for i, item in enumerate(req.transactions):
                 tx_payload = _build_tx_payload(
@@ -250,6 +251,13 @@ async def create_tx_batch(
                     actor_user=current_user,
                     tag_name_to_sync_id=tag_name_to_sync_id,
                 )
+                detail = tx_payload.get("financial_details")
+                if (
+                    detail
+                    and detail.get("settlement_kind") == "reimbursement_receipt"
+                    and not detail.get("reimbursement_batch_id")
+                ):
+                    detail["reimbursement_batch_id"] = receipt_batch
                 tx_payload["exclude_from_stats"] = item.exclude_from_stats
                 tx_payload["exclude_from_budget"] = item.exclude_from_budget
                 if item.attachments is not None:

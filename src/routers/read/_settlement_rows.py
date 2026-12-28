@@ -1,0 +1,172 @@
+"""Page reimbursements as display groups without changing the underlying cash rows."""
+
+from collections.abc import Sequence
+from datetime import timezone
+from itertools import islice
+
+from sqlalchemy import Select, and_, case, func, or_, select, tuple_
+from sqlalchemy.orm import Session
+
+from ...models import Ledger
+from ...models import ReadTxProjection as Tx
+from ...schemas import SettlementOriginalOut, SettlementTotalsOut
+from ...services.financial_details import posted_minor
+
+Key = tuple[str, str]
+
+
+def _chunks(values):
+    remaining = iter(values)
+    while chunk := list(islice(remaining, 400)):
+        yield chunk
+
+
+def settlement_links(db: Session, rows: Sequence[Tx]):
+    """Resolve both directions, even when the other side is outside this page or date range."""
+    origins: dict[Key, SettlementOriginalOut] = {}
+    totals: dict[Key, SettlementTotalsOut] = {}
+    parents = {(r.ledger_id, r.settlement_origin_id) for r in rows if r.settlement_origin_id}
+    for keys in _chunks(parents):
+        columns = (
+            Tx.ledger_id,
+            Tx.sync_id,
+            Tx.amount,
+            Tx.happened_at,
+            Tx.category_name,
+            Tx.account_name,
+            Tx.note,
+            Tx.currency_code,
+        )
+        for tx in db.execute(
+            select(*columns).where(
+                tuple_(Tx.ledger_id, Tx.sync_id).in_(keys), Tx.tx_type == "expense"
+            )
+        ):
+            dt = tx.happened_at
+            origins[tx.ledger_id, tx.sync_id] = SettlementOriginalOut(
+                id=tx.sync_id,
+                amount=tx.amount,
+                happened_at=dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc),
+                category_name=tx.category_name,
+                account_name=tx.account_name,
+                note=tx.note,
+                currency_code=tx.currency_code,
+            )
+
+    expenses = {(r.ledger_id, r.sync_id) for r in rows if r.tx_type == "expense"}
+    for keys in _chunks(expenses):
+        receipts = select(
+            Tx.ledger_id,
+            Tx.settlement_origin_id,
+            Tx.amount,
+            Tx.financial_details["settlement_kind"].as_string(),
+        ).where(
+            tuple_(Tx.ledger_id, Tx.settlement_origin_id).in_(keys),
+            Tx.settlement_origin_id.is_not(None),
+        )
+        for book, original, amount, kind in db.execute(receipts):
+            summary = totals.setdefault((book, original), SettlementTotalsOut())
+            if kind == "refund":
+                summary.refund_minor += posted_minor(amount)
+            elif kind == "reimbursement_receipt":
+                summary.reimbursement_minor += posted_minor(amount)
+    return origins, totals
+
+
+def _members(db: Session, query: Select):
+    # Work on matching receipts only. New settlements have a stable batch ID.
+    # For older imports require the same payee account, second and currency,
+    # and never infer a group if the same expense occurs more than once.
+    batch = Tx.financial_details["reimbursement_batch_id"].as_string()
+    second = (
+        func.date_trunc("second", Tx.happened_at)
+        if db.get_bind().dialect.name == "postgresql"
+        else func.substr(Tx.happened_at, 1, 19)
+    )
+    candidates = (
+        query.join(Ledger, Ledger.id == Tx.ledger_id)
+        .where(
+            Tx.settlement_origin_id.is_not(None),
+            Tx.financial_details["settlement_kind"].as_string() == "reimbursement_receipt",
+            or_(batch.is_not(None), Tx.account_sync_id.is_not(None)),
+        )
+        .with_only_columns(
+            Tx.ledger_id,
+            Tx.sync_id,
+            Tx.happened_at,
+            Tx.tx_index,
+            Tx.settlement_origin_id,
+            func.upper(func.coalesce(Tx.currency_code, Ledger.currency)).label("currency"),
+            batch.label("batch"),
+            case((batch.is_(None), Tx.account_sync_id)).label("legacy_account"),
+            case((batch.is_(None), second)).label("legacy_time"),
+        )
+        .cte("receipts")
+    )
+    c = candidates.c
+    partition = (c.ledger_id, c.currency, c.batch, c.legacy_account, c.legacy_time)
+    ranked = select(
+        c.ledger_id,
+        c.sync_id,
+        c.batch,
+        func.first_value(c.sync_id)
+        .over(
+            partition_by=partition,
+            order_by=(c.happened_at.desc(), c.tx_index.desc(), c.sync_id.desc()),
+        )
+        .label("leader"),
+        func.count().over(partition_by=(*partition, c.settlement_origin_id)).label("copies"),
+    ).cte("ranked")
+    r = ranked.c
+    grouped = select(
+        r.ledger_id,
+        r.sync_id,
+        r.leader,
+        r.batch,
+        func.max(r.copies).over(partition_by=(r.ledger_id, r.leader)).label("max_copies"),
+    ).cte("grouped")
+    g = grouped.c
+    return (
+        select(g.ledger_id, g.sync_id, g.leader)
+        .where(
+            g.sync_id != g.leader,
+            or_(g.batch.is_not(None), g.max_copies == 1),
+        )
+        .cte("members")
+    )
+
+
+def transaction_page(db: Session, query: Select, *, grouped: bool, offset: int, limit: int):
+    order = (Tx.happened_at.desc(), Tx.tx_index.desc(), Tx.ledger_id, Tx.sync_id.desc())
+    members = _members(db, query) if grouped else None
+    if members is not None:
+        # Apply pagination only after choosing group leaders. Never split a batch,
+        # even when its size is greater than the page limit.
+        # SQLite can index this join instead of scanning all hidden members
+        # for every ordinary transaction in a multi-ledger page.
+        m = members.c
+        query = query.outerjoin(
+            members, and_(Tx.ledger_id == m.ledger_id, Tx.sync_id == m.sync_id)
+        ).where(m.sync_id.is_(None))
+    total = int(db.scalar(query.with_only_columns(func.count(), maintain_column_froms=True)) or 0)
+    rows = list(db.scalars(query.order_by(*order).offset(offset).limit(limit)))
+    visible = len(rows)
+    groups: dict[Key, list[int]] = {}
+    if members is not None:
+        m = members.c
+        leaders = {
+            (t.ledger_id, t.sync_id)
+            for t in rows
+            if (t.financial_details or {}).get("settlement_kind") == "reimbursement_receipt"
+        }
+        for keys in _chunks(leaders):
+            children = (
+                select(Tx, m.leader)
+                .join(members, and_(Tx.ledger_id == m.ledger_id, Tx.sync_id == m.sync_id))
+                .where(tuple_(m.ledger_id, m.leader).in_(keys))
+                .order_by(*order)
+            )
+            for tx, leader in db.execute(children):
+                groups.setdefault((tx.ledger_id, leader), []).append(len(rows))
+                rows.append(tx)
+    return rows, total, visible, groups
