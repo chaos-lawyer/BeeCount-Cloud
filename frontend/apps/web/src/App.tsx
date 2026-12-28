@@ -181,14 +181,9 @@ function AppRoutes() {
         path="/login"
         element={
           token ? (
-            <Navigate to="/app/overview" replace />
+            <Navigate to={loginDestination(location.state)} replace />
           ) : (
-            <LoginPage
-              onLoggedIn={(nextToken) => {
-                setToken(nextToken)
-                navigate(loginDestination(location.state), { replace: true })
-              }}
-            />
+            <LoginPage onLoggedIn={nextToken => setToken(nextToken)} />
           )
         }
       />
