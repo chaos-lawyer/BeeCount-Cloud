@@ -13,6 +13,8 @@ import { Bank, Hint, Modal, TxInfo } from './Shared'
 import { BindDialog, BulkDialog, PreviewDialog, ResultDialog, SummaryDialog } from './Dialogs'
 import { DecisionDialog } from './DecisionDialog'
 import { ReviewRow } from './ReviewRow'
+import { DateControls, DateHeading, useDates } from './DateControls'
+import { selectLines, type LineDate } from './dateFilter'
 import {
   bulkEligible, canCreate, claimedByOther, DraftWriter, errorKey, linkDraft, newRequestKey, onTab,
   minor, onlyNote, reviewDifferences, selectedIds, tabs, withDrafts, type Tab,
@@ -34,6 +36,7 @@ export function Review({ initial, back }: { initial: StatementDetail; back: () =
   const [panel, show] = useState<Panel | null>(null)
   const [tab, switchTab] = useState<Tab>(initial.status === 'complete' ? 'processed' : 'pending')
   const [query, search] = useState('')
+  const dates = useDates<LineDate>(['date', 'posted'])
   const [busy, setBusy] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -160,8 +163,10 @@ export function Review({ initial, back }: { initial: StatementDetail; back: () =
   const blocked = !data.verified || data.status === 'conflict' || data.status === 'invalid'
   const unbound = data.status === 'unbound'
   const ledger = data.ledgers.find(l => l.id === data.ledger_id)
-  const ids = selectedIds(lines)
-  const filtered = lines.filter(l => [l.description, l.last4].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+  const inRange = selectLines(lines, dates.field, dates.range, dates.order)
+  const ids = selectedIds(inRange)
+  const outside = dates.active ? selectedIds(lines).length - ids.length : 0
+  const filtered = inRange.filter(l => [l.description, l.last4].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
   const visible = filtered.filter(line => onTab(line, tab))
   const bulk = bulkEligible(lines, visible)
   const modal = { busy, close, error: error && t(error) }
@@ -226,7 +231,8 @@ export function Review({ initial, back }: { initial: StatementDetail; back: () =
             {tabs.map(key => <button className="rc-btn" key={key} aria-pressed={tab === key}
               onClick={() => switchTab(key)}>{t('recon.tab.' + key)} {filtered.filter(l => onTab(l, key)).length}</button>)}
           </nav>
-          <label className="relative flex min-w-0 flex-1 items-center gap-1 md:max-w-44">
+          <DateControls dates={dates}/>
+          <label className="rc-search relative flex min-w-0 flex-1 items-center gap-1 md:max-w-44">
             <Search size={14} className="absolute left-2 text-muted-foreground"/>
             <input className="rc-input" style={{ paddingLeft: 28 }} type="search" autoComplete="off"
               placeholder={t('recon.filter')} aria-label={t('recon.filter')} value={query}
@@ -239,19 +245,25 @@ export function Review({ initial, back }: { initial: StatementDetail; back: () =
         </div>
         {visible.length > 0 ? <>
           <div className="rc-grid rc-head">
+            <DateHeading dates={dates} field={dates.field}/>
             <span>{t('recon.bank')}</span>
             <span className="flex items-center gap-1">{t(tab === 'processed' ? 'recon.reviewNote' : 'recon.importNote')}<PencilLine size={14}/></span>
             <span>{t(tab === 'processed' ? 'recon.receipt' : 'recon.record')}</span>
             <span>{t('recon.state')}</span><span className="text-right">{t('recon.operation')}</span>
           </div>
-          {visible.map(line => <ReviewRow line={line} key={line.id} blocked={blocked}
+          {visible.map(line => <ReviewRow line={line} dateField={dates.field} key={line.id} blocked={blocked}
             select={mode => choose(line, mode)} flush={() => { void flush() }}
             note={value => change({ [line.id]: { ...line.draft, draft_note: value === line.note ? null : value } }, true)}/>)}
         </> : <div className="space-y-3 border-t p-10 text-center text-muted-foreground">
-          <p>{t(pending ? 'recon.empty' : 'recon.finished')}</p>
-          <button className="rc-btn" onClick={() => { switchTab(pending ? 'pending' : 'processed'); search('') }}>
-            {t(pending ? 'recon.tab.pending' : 'recon.receipt')}
-          </button>
+          {dates.active ? <>
+            <p>{t('recon.dates.empty')}</p>
+            <button className="rc-btn" onClick={dates.clear}>{t('recon.dates.reset')}</button>
+          </> : <>
+            <p>{t(pending ? 'recon.empty' : 'recon.finished')}</p>
+            <button className="rc-btn" onClick={() => { switchTab(pending ? 'pending' : 'processed'); search('') }}>
+              {t(pending ? 'recon.tab.pending' : 'recon.receipt')}
+            </button>
+          </>}
         </div>}
         <div className="rc-bottom">
           <span className="flex items-center gap-1"><Cloud size={16}/>{t('recon.sync')}</span>
@@ -260,12 +272,15 @@ export function Review({ initial, back }: { initial: StatementDetail; back: () =
         </div>
       </section>
       <footer className="rc-footer card">
-        <strong>{t('recon.selected', { n: ids.length })}</strong>
+        <div>
+          <strong>{t(dates.active ? 'recon.dates.inRange' : 'recon.selected', { n: ids.length })}</strong>
+          {outside > 0 && <p className="text-xs text-muted-foreground">{t('recon.dates.outside', { n: outside })}</p>}
+        </div>
         <span className="mr-auto hidden text-xs text-muted-foreground md:block" role="status">
           {t(saving ? 'recon.saving' : ids.length ? 'recon.saved' : 'recon.start')}
         </span>
         {!!ids.length && <button className="rc-link" onClick={() =>
-          change(Object.fromEntries(lines.filter(l => l.draft?.action).map(l => [l.id, onlyNote(l)])))}>
+          change(Object.fromEntries(inRange.filter(l => l.draft?.action).map(l => [l.id, onlyNote(l)])))}>
           {t('recon.reset')}</button>}
         <button className="rc-btn rc-primary" disabled={!ids.length || blocked || unbound} onClick={preview}>
           {t('recon.preview')}<ArrowRight size={15}/>

@@ -12,7 +12,7 @@ export function MailboxLine({ mailbox, busy, check }: {
   if (!mailbox?.enabled) return null
   const state = busy ? 'checking' : mailbox.state
   const time = mailbox.last_checked_at && new Date(mailbox.last_checked_at).toLocaleString(locale, {
-    dateStyle: 'short', timeStyle: 'short',
+    dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Shanghai',
   })
   return <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-muted/40 px-3 py-2 text-xs">
     <span className="flex items-center gap-1 font-medium"><Mail size={14}/>{t('recon.mail.title')}</span>
@@ -68,9 +68,13 @@ export function Bank({ data }: { data: StatementSummary }) {
 
 export function LineInfo({ line }: { line: StatementLine }) {
   const t = useT()
+  const dates = [
+    line.date && t('recon.dates.date') + ' ' + line.date,
+    line.posted !== line.date && t('recon.posted', { date: line.posted }),
+  ].filter(Boolean).join(' · ')
   return <div className="rc-line">
     <div><strong>{line.description}</strong>
-      <p>{line.date || line.posted} · {t('recon.kind.' + line.kind)} · {t('recon.tail', { n: line.last4 })}</p>
+      <p>{dates} · {t('recon.kind.' + line.kind)} · {t('recon.tail', { n: line.last4 })}</p>
     </div>
     <strong className="rc-money">{minor(-line.amount_minor, 'CNY', true)}</strong>
   </div>

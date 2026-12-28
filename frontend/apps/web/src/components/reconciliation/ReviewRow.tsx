@@ -6,10 +6,12 @@ import {
 import { useT } from '@beecount/ui'
 import type { StatementDraft, StatementLine } from '@beecount/api-client'
 
+import type { LineDate } from './dateFilter'
 import { minor, noteOf } from './reviewModel'
 
 type RowProps = {
   line: StatementLine
+  dateField?: LineDate
   blocked: boolean
   note: (note: string) => void
   flush: () => void
@@ -75,7 +77,10 @@ function Badge({ line, decision }: { line: StatementLine; decision?: StatementDr
 }
 
 export function ReviewRow(props: RowProps) {
-  const { line, blocked, select } = props
+  const { line, blocked, select, dateField = 'date' } = props
+  const day = line[dateField] || line.posted
+  const altField = dateField === 'date' ? 'posted' : 'date'
+  const otherDay = line[altField]
   const t = useT()
   const draft = line.draft?.action ? line.draft : null
   const decision = line.result ?? draft
@@ -95,10 +100,18 @@ export function ReviewRow(props: RowProps) {
   ].filter(Boolean).join(' · ') : t(reference ? 'recon.referenceShort' :
       line.result ? 'recon.receipt' : line.match === 'unbound' ? 'recon.needBind' : 'recon.window')
   return <article className={'rc-row rc-grid ' + (draft ? 'rc-selected' : '')}>
-    <div className="rc-line">
+    <div className="rc-day">
+      <small>{t('recon.dates.' + dateField)}</small>
+      <time dateTime={day}>{day}</time>
+      {!line.date && dateField === 'date' ? <span>{t('recon.dates.fallback')}</span> :
+        otherDay && otherDay !== day && <span>{t('recon.dates.' + altField)} <time dateTime={otherDay}>
+          {otherDay.slice(0, 4) === day.slice(0, 4) ? otherDay.slice(5) : otherDay}
+        </time></span>}
+    </div>
+    <div className="rc-line rc-bank-line">
       <span className={'rc-kind ' + (reference ? 'rc-gray' : credit ? 'rc-green' : 'rc-amber')}><Icon size={17}/></span>
       <div className="min-w-0 flex-1"><small>{t('recon.bank')}</small><strong>{line.description}</strong>
-        <p>{(line.date || line.posted).slice(5)} · {t('recon.kind.' + line.kind)} · {t('recon.tail', { n: line.last4 })}</p>
+        <p>{t('recon.kind.' + line.kind)} · {t('recon.tail', { n: line.last4 })}</p>
       </div>
       <strong className={'rc-money ' + (reference || line.kind === 'repayment' ? '' : credit ? 'rc-income' : 'rc-expense')}>
         {minor(-line.amount_minor, 'CNY', true)}
@@ -107,7 +120,7 @@ export function ReviewRow(props: RowProps) {
     {reference ? <div className="rc-ref-note">—</div> : line.result ?
       <div className="rc-diff"><small>{t('recon.reviewNote')}</small>{noteOf(line) || t('recon.blank')}</div> :
       <NoteEditor {...props}/>}
-    <div className="rc-line">
+    <div className="rc-line rc-ledger-line">
       <div><small>{t(line.result ? 'recon.receipt' : 'recon.record')}</small>
         <strong>{summary}</strong><p>{multi ? t('recon.compare') : secondary}</p>
       </div>
@@ -115,7 +128,7 @@ export function ReviewRow(props: RowProps) {
         {minor(candidate.amount_minor * (candidate.type === 'expense' ? -1 : 1), 'CNY', true)}
       </strong>}
     </div>
-    <div><Badge line={line} decision={decision}/></div>
+    <div className="rc-badge"><Badge line={line} decision={decision}/></div>
     <div className="rc-actions">
       <button className={'rc-btn ' + (primary === 'primary' && key !== 'exact' ? 'rc-soft' : '')}
         disabled={!reference && !line.result && blocked} onClick={() => select(primary)}>

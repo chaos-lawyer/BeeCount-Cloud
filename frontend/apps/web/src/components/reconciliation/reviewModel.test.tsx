@@ -7,7 +7,8 @@ import {
 import { LocaleProvider } from '@beecount/ui'
 import { dictionaries } from '../../i18n'
 import { ReviewRow } from './ReviewRow'
-import { MailboxLine } from './Shared'
+import { LineInfo, MailboxLine } from './Shared'
+import { emptyRange, selectLines } from './dateFilter'
 import {
   bulkEligible, claimedByOther, DraftWriter, errorKey, linkDraft, minor, noteOf, onlyNote,
   onTab, reviewDifferences, selectedIds, withDrafts,
@@ -40,6 +41,33 @@ function detail(lines: StatementLine[]): StatementDetail {
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('personal statement decisions', () => {
+  it('limits the preview and reset to selected dates, preserving notes outside the range', () => {
+    const outside = row('old', { date: '2025-12-31', draft: { action: 'ignore', draft_note: 'Tea' } })
+    const inside = row('new', { draft: { action: 'link', tx_id: 'tx', draft_note: 'Coffee' } })
+    const data = detail([outside, inside])
+    const range = { ...emptyRange, from: '2026-01-01' }
+    const scoped = selectLines(data.lines, 'date', range, 'desc')
+    expect(selectedIds(scoped)).toEqual(['new'])
+    const cleared = withDrafts(data, { new: onlyNote(scoped[0]) })
+    expect(selectedIds(cleared.lines)).toEqual(['old'])
+    expect(cleared.lines[0]).toEqual(outside)
+    expect(noteOf(cleared.lines[1])).toBe('Coffee')
+  })
+
+  it('shows the posting day in previews and uses it in the main column when the transaction day is absent', () => {
+    const line = row('missing', { date: null })
+    const html = renderToStaticMarkup(<LocaleProvider dictionaries={dictionaries}>
+      <ReviewRow line={line} blocked={false} flush={() => {}} note={() => {}} select={() => {}}/>
+    </LocaleProvider>)
+    const preview = renderToStaticMarkup(<LocaleProvider dictionaries={dictionaries}>
+      <LineInfo line={row('both')}/>
+    </LocaleProvider>)
+    expect(html).toMatch(/<time [^>]*>2026-01-04<\/time>/)
+    expect(preview).toContain('2026-01-02')
+    expect(preview).toContain('2026-01-04')
+    expect(html + preview).not.toContain('recon.')
+  })
+
   it('counts ignored entries and kept differences without counting stale or pending rows', () => {
     const lines = [
       row('one', { result: { action: 'ignore' }, amount_minor: -100 }),

@@ -7,16 +7,23 @@ import { useT, useToast } from '@beecount/ui'
 import { useAuth } from '../../context/AuthContext'
 import { Bank, Hint, MailboxLine } from '../../components/reconciliation/Shared'
 import { Review } from '../../components/reconciliation/Review'
+import { DateControls, DateHeading, useDates } from '../../components/reconciliation/DateControls'
+import { importMinute, selectStatements, type InboxDate } from '../../components/reconciliation/dateFilter'
 import { errorKey } from '../../components/reconciliation/reviewModel'
 import '../../components/reconciliation/reconciliation.css'
 
 export default function ReconciliationPage() {
   const { sessionUserId } = useAuth()
+  return <Workspace key={sessionUserId}/>
+}
+
+function Workspace() {
+  const dates = useDates<InboxDate>(['period_end', 'uploaded_at'])
   const [params, setParams] = useSearchParams()
   const id = params.get('statement') || ''
-  return <div className="rc" key={sessionUserId}>
+  return <div className="rc">
     {id ? <OpenStatement key={id} id={id} back={() => setParams({})}/>
-      : <Inbox open={statement => setParams({ statement })}/>}
+      : <Inbox dates={dates} open={statement => setParams({ statement })}/>}
   </div>
 }
 
@@ -48,7 +55,10 @@ function OpenStatement({ id, back }: { id: string; back: () => void }) {
   </LoadState>
 }
 
-function Inbox({ open }: { open: (id: string) => void }) {
+function Inbox({ open, dates }: {
+  open: (id: string) => void
+  dates: ReturnType<typeof useDates<InboxDate>>
+}) {
   const { token } = useAuth()
   const t = useT()
   const toast = useToast()
@@ -121,7 +131,7 @@ function Inbox({ open }: { open: (id: string) => void }) {
     }
   }
 
-  return <div className="mx-auto max-w-4xl space-y-4">
+  return <div className="mx-auto max-w-5xl space-y-4">
     <div className="rc-title"><h1>{t('nav.reconciliation')}</h1></div>
     <section className="card p-4 md:p-6">
       <input hidden ref={fileRef} type="file" accept=".eml,message/rfc822" disabled={busy}
@@ -145,23 +155,46 @@ function Inbox({ open }: { open: (id: string) => void }) {
       {error && <div className="mt-3"><Hint warn>{t(error)}</Hint></div>}
     </section>
     <section className="card p-4 md:p-6">
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <h2 className="text-base font-semibold">{t('recon.inbox')}</h2>
+      <div className="rc-list-toolbar mb-3 flex flex-wrap items-center gap-3">
+        <h2 className="mr-auto text-base font-semibold">{t('recon.inbox')}</h2>
+        <DateControls dates={dates}/>
         <button className="rc-link" onClick={() => refresh(n => n + 1)}><RefreshCw size={14}/>{t('recon.reload')}</button>
       </div>
       <MailboxLine mailbox={mailbox} busy={checking} check={checkMailbox}/>
       <LoadState<StatementSummary[]> key={reload} load={() => reconciliation.list(token)}>
-        {items => items.length ? items.map(item => <button key={item.id} onClick={() => open(item.id)}
-          className="flex w-full flex-wrap items-center justify-between gap-4 border-t py-4 hover:bg-muted/30">
-          <Bank data={item}/>
-          <div className="flex items-center gap-3">
-            {mailbox?.enabled && item.source === 'imap' && <span className="rc-tag rc-blue">{t('recon.mail.title')}</span>}
-            <span>{item.processed} / {item.total}</span>
-            <span className={'rc-tag ' + (!item.verified || item.status === 'conflict' ? 'rc-red' :
-              item.status === 'complete' ? 'rc-green' : 'rc-amber')}>{t('recon.status.' + item.status)}</span>
-            <ChevronRight size={16}/>
-          </div>
-        </button>) : <p className="py-5 text-center text-muted-foreground">{t('recon.emptyInbox')}</p>}
+        {items => {
+          if (!items.length) return <p className="py-5 text-center text-muted-foreground">{t('recon.emptyInbox')}</p>
+          const results = selectStatements(items, dates.field, dates.range, dates.order)
+          return <>
+            <div className="rc-list-grid rc-list-head">
+              <DateHeading dates={dates} field="period_end"/>
+              <span>{t('recon.dates.bank')}</span>
+              <DateHeading dates={dates} field="uploaded_at"/>
+              <span>{t('recon.dates.progress')}</span>
+              <span>{t('recon.state')}</span>
+            </div>
+            {results.map(item => <button key={item.id} onClick={() => open(item.id)}
+              className="rc-list-grid rc-list-item hover:bg-muted/30">
+              <time className="rc-statement-day" dateTime={item.period_end}>
+                <span>{t('recon.dates.period_end')}</span>{item.period_end}
+              </time>
+              <Bank data={item}/>
+              <div className="rc-imported">
+                <span>{t('recon.dates.uploaded_at')}</span>
+                <time dateTime={item.uploaded_at}>{importMinute(item).replace('T', ' ')}</time>
+                {item.source === 'imap' && <span className="rc-tag rc-blue">{t('recon.mail.title')}</span>}
+              </div>
+              <span className="rc-progress"><span>{t('recon.dates.progress')}</span>{item.processed} / {item.total}</span>
+              <span className={'rc-tag ' + (!item.verified || item.status === 'conflict' ? 'rc-red' :
+                item.status === 'complete' ? 'rc-green' : 'rc-amber')}>{t('recon.status.' + item.status)}</span>
+              <ChevronRight size={16}/>
+            </button>)}
+            {!results.length && <div className="space-y-2 py-7 text-center text-muted-foreground">
+              <p>{t('recon.dates.empty')}</p>
+              <button className="rc-btn" onClick={dates.clear}>{t('recon.dates.reset')}</button>
+            </div>}
+          </>
+        }}
       </LoadState>
     </section>
   </div>

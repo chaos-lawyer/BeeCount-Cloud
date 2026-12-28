@@ -141,7 +141,7 @@ export function DecisionDialog({ data, line, submit, initial, ...modal }: Props 
       {t('recon.stage.' + (choice === 'existing' ? changed ? 'update' : 'link' : choice))}
     </button>}>
     <LineInfo line={line}/>
-    <p className="text-xs text-muted-foreground">{t('recon.posted', { date: line.posted })} · {card}</p>
+    <p className="text-xs text-muted-foreground">{card}</p>
     <div className="rc-tabs">
       {choices.map(key => <button key={key} className="rc-btn" aria-pressed={choice === key}
         onClick={() => { choose(key); setWriteNote(false); setFields([]); setKeep(false) }}>
