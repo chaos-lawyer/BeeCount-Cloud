@@ -748,6 +748,26 @@ def update_category(snapshot: dict, category_id: str, payload: dict) -> dict:
     return target
 
 
+def reorder_categories(snapshot: dict, items: list[dict], payload: dict) -> dict:
+    """批量更新分类 sortOrder（一次原子写入，便于 Web 拖拽排序与同步）。"""
+    target = ensure_snapshot_v2(snapshot)
+    categories = _ensure_list(target, "categories")
+    seen: set[str] = set()
+    for entry in items:
+        cat_id = str(entry.get("id") or "").strip()
+        if not cat_id or cat_id in seen:
+            continue
+        seen.add(cat_id)
+        sort_order = int(entry["sort_order"])
+        if sort_order < 0:
+            raise ValueError("write validation failed: sort_order must be >= 0")
+        _, category = _find_by_sync_id(categories, cat_id, expected_prefix="cat")
+        _assert_actor_can_modify(category, payload)
+        category["sortOrder"] = sort_order
+        _mark_entity_actor(category, payload, create=False)
+    return target
+
+
 def delete_category(snapshot: dict, category_id: str, payload: dict | None = None) -> dict:
     target = ensure_snapshot_v2(snapshot)
     categories = _ensure_list(target, "categories")
