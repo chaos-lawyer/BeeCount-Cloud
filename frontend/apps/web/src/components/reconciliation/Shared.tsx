@@ -1,9 +1,29 @@
 import type { ReactNode } from 'react'
-import { CircleAlert, CreditCard, Info } from 'lucide-react'
+import { CircleAlert, CreditCard, Info, Mail } from 'lucide-react'
 import { Dialog, DialogContent, DialogTitle, useLocale, useT } from '@beecount/ui'
 import { accountBrandIconUrl, bankBrandLabel, resolveAccountBrand } from '@beecount/web-features'
-import type { StatementSummary, StatementLine, StatementTx } from '@beecount/api-client'
+import type { StatementSummary, StatementLine, StatementMailbox, StatementTx } from '@beecount/api-client'
 import { minor } from './reviewModel'
+
+export function MailboxLine({ mailbox, busy, check }: {
+  mailbox?: StatementMailbox; busy: boolean; check: () => void
+}) {
+  const { t, locale } = useLocale()
+  if (!mailbox?.enabled) return null
+  const state = busy ? 'checking' : mailbox.state
+  const time = mailbox.last_checked_at && new Date(mailbox.last_checked_at).toLocaleString(locale, {
+    dateStyle: 'short', timeStyle: 'short',
+  })
+  return <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-muted/40 px-3 py-2 text-xs">
+    <span className="flex items-center gap-1 font-medium"><Mail size={14}/>{t('recon.mail.title')}</span>
+    <span role="status" className={state === 'ok' ? 'rc-success' : state.endsWith('error') ? 'text-destructive' : ''}>
+      {t('recon.mail.' + state, { n: mailbox.added })}
+    </span>
+    <span className="text-muted-foreground">{t('recon.mail.last', { time: time || '—' })}</span>
+    <span>{t('recon.mail.skipped', { n: mailbox.skipped })}{mailbox.skipped > 0 && t('recon.mail.manual')}</span>
+    <button className="rc-btn ml-auto" disabled={state === 'checking'} onClick={check}>{t('recon.mail.check')}</button>
+  </div>
+}
 
 export function Modal({ title, children, close, footer, busy, error }: {
   title: string; children: ReactNode; close: () => void; footer?: ReactNode; busy?: boolean; error?: string

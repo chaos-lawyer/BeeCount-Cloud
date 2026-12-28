@@ -22,6 +22,8 @@ from ...database import get_db
 from ...deps import get_current_user, require_scopes
 from ...models import AuditLog, BankStatement, Ledger, StatementLine, StatementReceipt, User, utcnow
 from ...security import SCOPE_WEB_READ, SCOPE_WEB_WRITE
+from ...services.reconciliation import mailbox
+from ...services.reconciliation.intake import stage_statement
 from ...services.reconciliation.matching import (
     Review,
     accounts,
@@ -88,6 +90,27 @@ def _save_detail(db: Session, s: BankStatement, lines: list[StatementLine]) -> d
     return detail
 
 
+def _mailbox(request: Request, user: User) -> mailbox.MailboxConfig | None:
+    cfg = getattr(request.app.state, "statement_mailbox", None)
+    return cfg if cfg and cfg.owner_id == user.id else None
+
+
+@router.get("/mailbox")
+def mailbox_status(request: Request, db: Db, user: Owner) -> dict:
+    cfg = _mailbox(request, user)
+    return mailbox.status(db, cfg) if cfg else {"enabled": False}
+
+
+@router.post("/mailbox/check", dependencies=_WRITE)
+def check_mailbox(request: Request, db: Db, user: Owner) -> dict:
+    cfg = _mailbox(request, user)
+    if not cfg:
+        return {"enabled": False}
+    if not mailbox.poll(db, cfg, manual=True):
+        raise HTTPException(429, "MAILBOX_BUSY")
+    return mailbox.status(db, cfg)
+
+
 @router.get("/statements")
 def statements(db: Db, user: Owner) -> list[dict]:
     ledgers = personal_ledgers(db, user.id, "CNY")
@@ -111,78 +134,7 @@ def upload(file: UploadFile, db: Db, user: Owner) -> dict:
         meta = parse_statement(raw)
     except ParseError as exc:
         raise HTTPException(422, "INVALID_STATEMENT") from exc
-    facts = meta.pop("lines")
-    tails = sorted({x["last4"] for x in facts if x["included"]})
-    meta["total"] = sum(x["included"] for x in facts)
-    cycle = digest([meta["bank_code"], meta["currency"], meta["period_start"], meta["period_end"]])
-    # Multiset, not a set: two truly identical charges are still two rows.
-    fingerprint = digest(
-        [
-            cycle,
-            meta["opening_minor"],
-            meta["closing_minor"],
-            meta["verified"],
-            sorted(
-                digest({k: v for k, v in row.items() if k not in ("source_row", "note")})
-                for row in facts
-            ),
-        ]
-    )
-    lock_sqlite_writer(db)
-    # Serialize concurrent uploads for this owner, including first uploads of the same cycle.
-    db.scalar(select(User.id).where(User.id == user.id).with_for_update())
-    query = select(BankStatement).where(BankStatement.user_id == user.id)
-    existing = db.scalar(query.where(BankStatement.fingerprint == fingerprint))
-    ledgers = personal_ledgers(db, user.id, meta["currency"])
-    available = accounts(db, user.id, meta["currency"])
-    if existing:
-        return dict(statement_summary(existing, ledgers, available), duplicate=True)
-
-    # A replacement can add or remove a supplementary card. Disjoint cards
-    # may legitimately have separate statements for the same billing period.
-    overlapping_card = (
-        select(StatementLine.id)
-        .where(
-            StatementLine.statement_id == BankStatement.id,
-            StatementLine.facts["included"].as_boolean().is_(True),
-            StatementLine.facts["last4"].as_string().in_(tails),
-        )
-        .exists()
-    )
-    conflicts = list(
-        db.scalars(query.where(BankStatement.cycle == cycle, overlapping_card).with_for_update())
-    )
-    if meta["verified"]:
-        for old in conflicts:
-            if old.summary["verified"]:
-                old.conflict = True
-                old.version += 1
-    s = BankStatement(
-        user_id=user.id,
-        fingerprint=fingerprint,
-        cycle=cycle,
-        summary=meta,
-        conflict=meta["verified"] and any(x.summary["verified"] for x in conflicts),
-    )
-    # Reuse only explicitly confirmed, still valid mappings from the same bank.
-    for previous in db.scalars(
-        query.where(BankStatement.ledger_id.is_not(None)).order_by(BankStatement.created_at.desc())
-    ):
-        if previous.summary["bank_code"] == meta["bank_code"]:
-            if (
-                not previous.conflict
-                and previous.ledger_id in ledgers
-                and set(tails) == previous.bindings.keys()
-                and valid_cards(previous.bindings, available)
-            ):
-                s.ledger_id, s.bindings = previous.ledger_id, previous.bindings
-            break
-    db.add(s)
-    db.flush()
-    db.add_all(
-        StatementLine(statement_id=s.id, position=pos, facts=row) for pos, row in enumerate(facts)
-    )
-    result = dict(statement_summary(s, ledgers, available), duplicate=False)
+    result = stage_statement(db, user.id, meta)
     db.commit()
     return result
 

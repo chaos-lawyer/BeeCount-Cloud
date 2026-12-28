@@ -1,7 +1,16 @@
 import { authedGet, authedPost, authedPostForm, authedPut } from './http'
 
+export type StatementMailbox = { enabled: false } | {
+  enabled: true
+  state: 'waiting' | 'checking' | 'ok' | 'auth_error' | 'error'
+  last_checked_at: string | null
+  skipped: number
+  added: number
+}
+
 export type StatementSummary = {
   id: string
+  source?: 'imap' | 'upload'
   bank: string
   bank_code: string
   period_start: string
@@ -107,6 +116,9 @@ const path = (id: string) => `${base}/${encodeURIComponent(id)}`
 const timeout = () => AbortSignal.timeout(30_000)
 
 export const reconciliation = {
+  mailbox: (token: string) => authedGet<StatementMailbox>('/reconciliation/mailbox', token, timeout()),
+  checkMailbox: (token: string) =>
+    authedPost<StatementMailbox>('/reconciliation/mailbox/check', token, {}, undefined, AbortSignal.timeout(120_000)),
   list: (token: string) => authedGet<StatementSummary[]>(base, token, timeout()),
   detail: (token: string, id: string) => authedGet<StatementDetail>(path(id), token, timeout()),
   upload(token: string, file: File) {

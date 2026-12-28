@@ -7,6 +7,7 @@ import {
 import { LocaleProvider } from '@beecount/ui'
 import { dictionaries } from '../../i18n'
 import { ReviewRow } from './ReviewRow'
+import { MailboxLine } from './Shared'
 import {
   bulkEligible, claimedByOther, DraftWriter, errorKey, linkDraft, minor, noteOf, onlyNote,
   onTab, reviewDifferences, selectedIds, withDrafts,
@@ -139,6 +140,35 @@ describe('draft serialization', () => {
 })
 
 describe('statement client', () => {
+  it('hides optional mailbox controls by default and disables checks in progress', () => {
+    function render(mailbox?: Parameters<typeof MailboxLine>[0]['mailbox']) {
+      return renderToStaticMarkup(<LocaleProvider dictionaries={dictionaries}>
+        <MailboxLine mailbox={mailbox} busy={false} check={() => {}}/>
+      </LocaleProvider>)
+    }
+    expect(render()).toBe('')
+    expect(render({ enabled: false })).toBe('')
+    const settings = { enabled: true, last_checked_at: null, skipped: 12, added: 5 } as const
+    expect(render({ ...settings, state: 'checking' })).toContain('disabled')
+    const ok = render({ ...settings, state: 'ok' })
+    expect(ok).toContain('12')
+    expect(ok).toContain('5')
+    expect(ok).not.toContain('recon.mail.')
+  })
+
+  it('separates reading a private mailbox status from requesting a check', async () => {
+    const request = vi.fn().mockImplementation(async () => new Response('{"enabled":false}'))
+    vi.stubGlobal('fetch', request)
+    await reconciliation.mailbox('token')
+    await reconciliation.checkMailbox('token')
+    const [[statusPath, get], [checkPath, post]] = request.mock.calls
+    expect(statusPath).toMatch(/\/reconciliation\/mailbox$/)
+    expect(get.cache).toBe('no-store')
+    expect(get.body).toBeUndefined()
+    expect(checkPath).toBe(statusPath + '/check')
+    expect(post).toMatchObject({ method: 'POST', body: '{}' })
+  })
+
   it('uploads multipart, searches privately and reuses the preview key on retries', async () => {
     const fetchMock = vi.fn().mockImplementation(async () => new Response('{}'))
     vi.stubGlobal('fetch', fetchMock)

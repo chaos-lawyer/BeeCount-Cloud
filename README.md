@@ -86,7 +86,7 @@ docker compose logs -f beecount-cloud
 - **离线记账与双向同步**。App 可以离线记账，联网后与其他设备和 Web 同步交易、账户、分类、标签、预算及相关偏好。
 - **共享账本**。邀请家人或队友一起记账，查看每笔交易由谁创建和编辑。
 - **Web 记账**。管理多账本、交易、预算和小票附件，查看图表，也可将 Web 界面作为 PWA 安装。
-- **[信用卡账单核对](./docs/STATEMENT_RECONCILIATION.md)**。上传银行电子账单，修改导入备注，核对后再关联、更正或补记。
+- **[信用卡账单核对](./docs/STATEMENT_RECONCILIATION.md)**。手工上传或定时收取银行电子账单，修改导入备注，核对后再关联、更正或补记。
 - **自动备份**。定时生成加密归档，可推送到 S3、R2、WebDAV 等多个远端。
 - **MCP 集成**。从 Claude Desktop、Cursor 等客户端查询账本、记账和管理预算。[查看接入方式](./docs/MCP.md)
 

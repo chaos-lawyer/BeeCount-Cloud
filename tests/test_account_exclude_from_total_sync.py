@@ -222,7 +222,8 @@ def test_alembic_0029_upgrade_downgrade(monkeypatch, tmp_path):
     cfg.set_main_option("sqlalchemy.url", db_url)
 
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["0033_statement_reconciliation"]
+    assert script.get_heads() == ["0034_statement_mailbox"]
+    assert script.get_revision("0034_statement_mailbox").down_revision == "0033_statement_reconciliation"
     assert script.get_revision("0033_statement_reconciliation").down_revision == "0032_mcp_oauth"
     rev_0029 = script.get_revision("0029_account_exclude_from_total")
     assert rev_0029 is not None
@@ -337,12 +338,13 @@ def test_alembic_merges_released_finance_and_reminders(monkeypatch, tmp_path, st
         assert schema.has_table("bank_statements")
         assert schema.has_table("statement_lines")
         assert schema.has_table("statement_receipts")
+        assert schema.has_table("statement_mailboxes")
         assert schema.has_table("oauth_clients")
         assert schema.has_table("oauth_tokens")
         assert "financial_details" in {column["name"] for column in schema.get_columns("read_tx_projection")}
         with engine.connect() as conn:
             assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-                "0033_statement_reconciliation"
+                "0034_statement_mailbox"
             )
             if starting_schema != "finance":
                 assert conn.execute(text("SELECT shown_year FROM annual_reminders")).scalar_one() == 2026

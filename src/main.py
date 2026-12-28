@@ -108,6 +108,29 @@ async def stop_ws_relay() -> None:
     await app.state.ws_manager.stop()
 
 
+@app.on_event("startup")
+async def start_statement_mailbox() -> None:
+    import asyncio
+
+    from .services.reconciliation.mailbox import load_config, run
+
+    config = load_config(settings.statement_imap_config)
+    app.state.statement_mailbox = config
+    if config:
+        app.state.statement_mailbox_task = asyncio.create_task(run(config))
+
+
+@app.on_event("shutdown")
+async def stop_statement_mailbox() -> None:
+    import asyncio
+    from contextlib import suppress
+
+    task = getattr(app.state, "statement_mailbox_task", None)
+    if task:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+
 
 @app.on_event("startup")
 async def start_mcp_recurring_scheduler() -> None:

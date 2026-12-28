@@ -1,11 +1,11 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { ChevronRight, LoaderCircle, RefreshCw, ShieldCheck, Upload } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
-import { reconciliation, type StatementDetail, type StatementSummary } from '@beecount/api-client'
+import { ApiError, reconciliation, type StatementDetail, type StatementMailbox, type StatementSummary } from '@beecount/api-client'
 import { useT, useToast } from '@beecount/ui'
 
 import { useAuth } from '../../context/AuthContext'
-import { Bank, Hint } from '../../components/reconciliation/Shared'
+import { Bank, Hint, MailboxLine } from '../../components/reconciliation/Shared'
 import { Review } from '../../components/reconciliation/Review'
 import { errorKey } from '../../components/reconciliation/reviewModel'
 import '../../components/reconciliation/reconciliation.css'
@@ -57,11 +57,51 @@ function Inbox({ open }: { open: (id: string) => void }) {
   const [error, setError] = useState('')
   const [dragging, drag] = useState(false)
   const [reload, refresh] = useState(0)
+  const [mailbox, setMailbox] = useState<StatementMailbox>()
+  const [checking, setChecking] = useState(false)
   const active = useRef(true)
   useEffect(() => {
     active.current = true
     return () => { active.current = false }
   }, [])
+
+  // Old servers and non-owners keep the manual upload flow. Poll only while
+  // the server reports a running check, never initiate a check on page load.
+  useEffect(() => {
+    if (checking) return
+    let current = true
+    let timer: number | undefined
+    async function read(poll = false) {
+      try {
+        const next = await reconciliation.mailbox(token)
+        if (!current) return
+        setMailbox(next)
+        if (!next.enabled) return
+        if (next.state === 'checking') timer = window.setTimeout(() => { void read(true) }, 3000)
+        else if (poll && next.state === 'ok') refresh(n => n + 1)
+      } catch {
+        if (current) setMailbox(undefined)
+      }
+    }
+    void read()
+    return () => { current = false; window.clearTimeout(timer) }
+  }, [token, reload, checking])
+
+  async function checkMailbox() {
+    if (!mailbox?.enabled || checking || mailbox.state === 'checking') return
+    setChecking(true)
+    try {
+      const next = await reconciliation.checkMailbox(token)
+      if (!active.current) return
+      setMailbox(next)
+      if (next.enabled && next.state === 'ok') refresh(n => n + 1)
+    } catch (err) {
+      if (active.current) toast.error(t(err instanceof ApiError && err.status === 429
+        ? 'recon.mail.cooldown' : 'recon.mail.error'))
+    } finally {
+      if (active.current) setChecking(false)
+    }
+  }
 
   async function upload(file?: File) {
     if (busy || !file) return
@@ -107,13 +147,15 @@ function Inbox({ open }: { open: (id: string) => void }) {
     <section className="card p-4 md:p-6">
       <div className="mb-3 flex items-center justify-between gap-3">
         <h2 className="text-base font-semibold">{t('recon.inbox')}</h2>
-        <button className="rc-link" onClick={() => refresh(reload + 1)}><RefreshCw size={14}/>{t('recon.reload')}</button>
+        <button className="rc-link" onClick={() => refresh(n => n + 1)}><RefreshCw size={14}/>{t('recon.reload')}</button>
       </div>
+      <MailboxLine mailbox={mailbox} busy={checking} check={checkMailbox}/>
       <LoadState<StatementSummary[]> key={reload} load={() => reconciliation.list(token)}>
         {items => items.length ? items.map(item => <button key={item.id} onClick={() => open(item.id)}
           className="flex w-full flex-wrap items-center justify-between gap-4 border-t py-4 hover:bg-muted/30">
           <Bank data={item}/>
           <div className="flex items-center gap-3">
+            {mailbox?.enabled && item.source === 'imap' && <span className="rc-tag rc-blue">{t('recon.mail.title')}</span>}
             <span>{item.processed} / {item.total}</span>
             <span className={'rc-tag ' + (!item.verified || item.status === 'conflict' ? 'rc-red' :
               item.status === 'complete' ? 'rc-green' : 'rc-amber')}>{t('recon.status.' + item.status)}</span>
