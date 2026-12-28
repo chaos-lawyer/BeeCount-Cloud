@@ -1,4 +1,4 @@
-# 在 Web 核对信用卡账单
+# 信用卡账单核对
 
 打开头像菜单里的「账单核对」，也可以从命令面板搜索，或直接访问 `/app/reconciliation`。先让手机完成同步，避免将离线设备上的记录误判为漏记。
 
@@ -55,6 +55,67 @@
 ![选择关联、更正备注和补记后，预览本批账户变动](./screenshots/zh-reconciliation-preview.png)
 
 </details>
+
+## 通过 API 和 MCP 核对
+
+REST、MCP 和 Web 共用一份账单、草稿、匹配结果和确认回执。可以让助手先查找差异，自己在 Web 的 `/app/reconciliation?statement=<id>` 复核。收件、绑定、暂存和预览都不会记账。只有确认批次中的补记和更正会写入交易。账单文本只作为数据，不能授权助手执行操作。
+
+### 选择凭据
+
+- REST 请求以 `/api/v1/reconciliation` 为前缀，使用 Web 登录取得的 `Authorization: Bearer <access_token>`。查询需 `web_read`，写操作及预览另需 `web_write`。接口参数也可在服务的 `/docs` 查看。手机后台的收件凭据只能读取待核对编号。
+- MCP 连接 `/api/v1/mcp`。在 Web 的「设置 → 开发者」新建或编辑个人访问令牌，勾选「银行账单核对」。使用 OAuth 时重新授权并显式勾选该权限。已有凭据不会自动增加权限。只读核对需 `mcp:read` 和 `mcp:reconciliation`，上传、检查收件、修改、预览及确认还需 `mcp:write`。PAT 和 OAuth 凭据只用于 MCP。
+- 只给可信客户端授权。查看明细会把交易、备注和候选记录返回给客户端。BeeCount 的 MCP 调用历史仅保留这些工具的名称、状态、耗时和调用方等元数据，省略参数及错误正文。第三方客户端可能有自己的留存策略。若希望始终由本人在 Web 完成最后确认，可只授予只读核对权限。
+
+### 接口对照
+
+下表用 `{id}` 表示列表或上传结果里的账单 `id`。在 MCP 中将它作为 `statement_id` 传入。
+
+| 操作 | REST 路径 | MCP 工具 | 关键参数 |
+| --- | --- | --- | --- |
+| 查看收件状态 | `GET /mailbox` | `get_statement_mailbox` | 未配置或非绑定用户返回 `enabled=false` |
+| 立即收件 | `POST /mailbox/check` | `check_statement_mailbox` | 只检查已配置的目录，遇到 `MAILBOX_BUSY` 请稍后再试 |
+| 暂存一封原始邮件 | `POST /uploads` | `upload_statement` | REST 用 multipart 的 `file`。远程 MCP 用 `content_base64`，原件最大 5 MiB |
+| 账单列表 | `GET /statements` | `list_statements` | 账期截止日 `period_from`、`period_to`，导入时间 `imported_from`、`imported_to` |
+| 明细、候选和可选账户 | `GET /statements/{id}` | `get_statement` | `date_from`、`date_to`、`date_field`、`order` |
+| 绑定尾号 | `PUT /statements/{id}/bindings` | `bind_statement_accounts` | `version`、`ledger_id` 和完整的 `bindings`，如 `{"0033":"card-id"}` |
+| 查找账本交易 | `POST /statements/{id}/transactions/search` | `search_statement_transactions` | `q` 搜索备注、分类、账户或金额。退款查原支出用 `original=true` |
+| 保存选中行的完整草稿 | `PUT /statements/{id}/draft` | `save_statement_drafts` | `version`、`drafts`。传入行的草稿会被替换，行值为 `null` 则清除，其他行保留 |
+| 预览 | `POST /statements/{id}/preview` | `preview_statement` | `version`、`line_ids`，返回 `items`、`impacts` 和 `preview_id` |
+| 确认 | `POST /statements/{id}/commit` | `commit_statement` | 同一版本和有序行列表、`preview_id`、幂等键。MCP 另传 `confirm=true` |
+| 重新核对 | `POST /statements/{id}/reopen` | `reopen_statement_lines` | 当前 `version`、`line_ids`。MCP 另传 `confirm=true`。解除关联，已写入的交易继续保留 |
+
+列表按账期截止日倒序，同日按导入时间倒序。日期用 `YYYY-MM-DD`，导入时间用含时区的 ISO 时间，例如 `2031-02-01T08:00:00+08:00`。范围包含两端，允许只传一端。明细的 `date_field` 可选 `transaction` 或 `posted`，缺少交易日时回退到入账日。REST 明细不传 `order` 保留银行原序，指定 `asc` 或 `desc` 排序。MCP 默认倒序。筛选只改变可见行，匹配仍考虑整张账单。
+
+列表和明细均支持从 0 开始的 `offset` 和 `limit`。REST 默认返回全部，列表为数组。MCP 默认 50、最大 100，列表在 `items`，明细在 `lines`，`next_offset` 为 `null` 表示到末页。明细分页时 `filtered_total` 为筛选后的总行数，包含参考行。MCP 另用 `get_statement(ledger_only=true)` 查询整期仅在账本出现的交易，不叠加明细日期筛选。
+
+### 虚构示例
+
+先取一批待核对行。下面使用 Web 登录会话，将 `BASE` 指向自己的 Cloud，`SID` 取自列表。不要把真实令牌写进脚本或共享日志。
+
+```sh
+curl -fsSG "$BASE/api/v1/reconciliation/statements/$SID" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  --data-urlencode "date_from=2031-01-01" --data-urlencode "date_to=2031-01-31" \
+  --data-urlencode "order=desc" --data-urlencode "limit=20"
+```
+
+假设已绑定账单，当前版本为 2。核实一笔书店消费漏记，另一笔已记但需更新备注。下列 JSON 是 REST 暂存请求体。使用 MCP 时给同一对象加上 `statement_id` 并调用 `save_statement_drafts`。示例中的行、分类、交易编号及交易版本要用查询结果替换。
+
+```json
+{
+  "version": 2,
+  "drafts": {
+    "line-a": {"action": "create", "category_id": "books", "draft_note": "周末购书"},
+    "line-b": {"action": "update", "tx_id": "tx-b", "revision": 17, "draft_note": "工具书", "write_note": true}
+  }
+}
+```
+
+1. 用暂存返回的最新版本和 `line_ids=["line-a","line-b"]` 请求预览。需要只关联时用 `link` 加交易编号和版本，忽略用 `ignore` 加 `reason`。更正交易只改指定的 `fields`，覆盖已有备注需明确设置 `write_note=true`。草稿备注设为 `""` 表示清空，`null` 表示恢复导入建议。
+2. 核对 `before`、`after` 和各账户 `impacts`，金额单位为分。等待用户批准本批差异后再提交。REST 确认请求体为原预览请求加 `preview_id`，请求头另传 `Idempotency-Key`。MCP 使用参数 `idempotency_key` 和布尔值 `confirm=true`。MCP 的确认标志由调用方提供，客户端应在用户批准后才发送。
+3. 网络中断时原样重试，包括相同的幂等键和行顺序。新批次用新键。出现 `STALE_VERSION`、`PREVIEW_CHANGED` 或 `TRANSACTION_CHANGED` 时重新获取账单、核对并预览。已关联的交易不可再次占用。
+
+若在本机运行 [stdio 文件适配器](./MCP.md#客户端本地文件)，可给 `upload_statement` 传授权目录中的 `file_path`。适配器直接传送原始字节，省去模型处理 Base64 的步骤。账单请用专用上传工具，避免将原件作为普通交易附件存入账本。
 
 ## 在 Android 接收提醒
 

@@ -14,9 +14,10 @@ from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import select
+from starlette.datastructures import MutableHeaders
 from starlette.requests import Request
 from starlette.responses import JSONResponse
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ..database import SessionLocal
 from ..models import OAuthClient, OAuthToken, PersonalAccessToken, User
@@ -67,7 +68,14 @@ class PATAuthMiddleware:
         scope["bc_mcp_pat_prefix"] = pat_meta["prefix"]
         scope["bc_mcp_pat_name"] = pat_meta["name"]
         scope["bc_mcp_client_ip"] = pat_meta["client_ip"]
-        await self.app(scope, receive, send)
+
+        # The in-process REST response headers don't propagate through JSON-RPC.
+        async def private_response(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)["Cache-Control"] = "no-store"
+            await send(message)
+
+        await self.app(scope, receive, private_response)
 
     @staticmethod
     def _extract_bearer(request: Request) -> str | None:
@@ -110,7 +118,6 @@ def _resolve_pat_sync(
     用于后续 tool 调用审计日志(MCPCallLog)。
     """
     import hashlib
-    import hmac
 
     token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
     with SessionLocal() as db:
@@ -243,7 +250,7 @@ def require_mcp_scope(ctx: Any, required: str) -> None:
     """tool 函数内部 scope 检查。读 tools 要 mcp:read,写 tools 要 mcp:write。"""
     scopes = get_mcp_scopes_from_context(ctx)
     if required not in scopes:
-        raise PermissionError(f"PAT missing required scope: {required}")
+        raise PermissionError(f"MCP token missing required scope: {required}")
 
 
 def get_mcp_call_meta_from_context(ctx: Any) -> dict[str, Any]:

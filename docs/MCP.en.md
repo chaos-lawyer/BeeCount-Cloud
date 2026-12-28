@@ -6,7 +6,7 @@ Let LLM clients (Claude Desktop / Cursor / Cline / etc.) read and write your Bee
 
 ## What it is
 
-MCP is Anthropic's open standard for LLM tool integration. BeeCount Cloud ships a built-in MCP server exposing 55 tools. The original core tools below are extended by the workflow tools documented later:
+BeeCount Cloud includes an MCP server. Use `tools/list` for the current tool catalog. The following core tools complement the workflows described below.
 
 - **11 core read tools** — `list_ledgers` / `list_transactions` / `list_categories` / `list_accounts` / `list_tags` / `list_budgets` / `get_ledger_stats` / `get_analytics_summary` / `search` / `get_transaction` / `get_active_ledger`
 - **8 core write tools** — `upload_attachment` / `create_transaction` / `create_transactions` (batch) / `update_transaction` / `delete_transaction` (two-step confirm) / `create_category` / `update_budget` / `parse_and_create_from_text` (let BeeCount's own AI parse free-form text)
@@ -19,7 +19,7 @@ Inside your favourite LLM client you can just say:
 >
 > "Log this for me: I just bought a bottle of water at the convenience store for 3.50."
 
-The LLM picks the right tool, no need to open BeeCount. Transactions created via MCP are automatically tagged `MCP` to distinguish them from the mobile "AI bookkeeping" flow.
+The LLM picks the right tool, no need to open BeeCount. Transactions created by the general transaction tools are automatically tagged `MCP` to distinguish them from the mobile "AI bookkeeping" flow.
 
 ---
 
@@ -242,7 +242,7 @@ The helper uploads via real Streamable HTTP MCP and returns an `attachments` lis
 
 ## Complete bookkeeping and Agent workflows
 
-The server exposes **55 tools: 26 requiring read scope and 29 requiring write scope**. Existing tools remain available. Additional capabilities:
+The following tools cover common workflows.
 
 | Workflow | Tools |
 |---|---|
@@ -255,6 +255,17 @@ The server exposes **55 tools: 26 requiring read scope and 29 requiring write sc
 | Provenance and reconciliation | `link_transaction_source`, `unlink_transaction_source`, `list_transaction_sources`, `reconcile_account`, `save_reconciliation_checkpoint` |
 | Agent handoff | `list_workflow_records`, `get_workflow_record`, `save_review_item`, `save_classification_rule`, `apply_classification_rule`, `execute_classification_preview` |
 | Cloud schedules | `manage_recurring_rule`, `run_due_recurring_rules` |
+
+### Credit card statement review
+
+Enable **bank statement reconciliation** in the Web developer settings for a PAT or grant it on the OAuth consent page. Existing credentials do not gain access automatically. Only give trusted clients access to private statement data. For review in a client with final decisions in Web, choose read access and the statement permission.
+
+- `mcp:read` plus `mcp:reconciliation` enables `get_statement_mailbox`, `list_statements`, `get_statement` and `search_statement_transactions`.
+- Also grant `mcp:write` for `check_statement_mailbox`, `upload_statement`, `bind_statement_accounts`, `save_statement_drafts`, `preview_statement`, `commit_statement` and `reopen_statement_lines`.
+
+The `review_bank_statement` prompt guides the workflow. Check the configured mailbox or upload one original `.eml` up to 5 MiB using standard Base64 in `content_base64`. The local stdio adapter accepts `file_path` in an allowed directory instead. Do not save statement mail as a receipt attachment.
+
+List statements by closing date, newest first. Use `date_from` and `date_to` on details for inclusive date ranges. Follow `next_offset` to page through results. Bind each card suffix, save complete drafts by line ID and preview the selected lines. Show the user amounts in minor units, edited notes and account impacts. Only after explicit approval, pass `confirm=true`, the same version, ordered line IDs and preview ID. Reuse the same idempotency key if retrying. Reopening a line preserves booked transactions. [REST and MCP reference in Chinese](./STATEMENT_RECONCILIATION.md#通过-api-和-mcp-核对)
 
 ### Ledger context and complete transactions
 
@@ -305,7 +316,7 @@ Upgrade Alembic to `0021_mcp_workflows` before starting this version. New tables
   ```
 - Check server logs for 401 — "Token expired" → PAT past its expiration; "Invalid token" → check the token spelling
 
-**Q: LLM tool call returns "PAT missing required scope: mcp:write"**
+**Q: LLM tool call returns "MCP token missing required scope: mcp:write"**
 
 - The token doesn't have write scope. Open the web settings page, edit the token, check "Read + write" — no need to recreate.
 - After the edit you must **reconnect the LLM client** for the new scope to take effect — clients cache the scope / tool list from the first connection.

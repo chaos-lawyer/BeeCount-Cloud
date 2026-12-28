@@ -1260,6 +1260,8 @@ const zhCN = {
   'settings.pats.scope.readWrite': '读写 (mcp:read + mcp:write)',
   'settings.pats.scope.readOnlyShort': '只读',
   'settings.pats.scope.readWriteShort': '读写',
+  'settings.pats.scope.reconciliation': '银行账单核对',
+  'settings.pats.scope.reconciliationHint': '允许查看个人银行账单明细。选择读写时，还可检查已配置的邮箱、上传单封账单、预览并确认入账。',
   'settings.pats.fields.expiresAt': '过期',
   'settings.pats.fields.noExpiry': '永久有效',
   'settings.pats.fields.lastUsed': '最近',

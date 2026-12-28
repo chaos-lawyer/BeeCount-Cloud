@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
 
 import pyotp
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -95,6 +96,7 @@ def test_discovery_metadata_and_401_challenge(monkeypatch) -> None:
         assert body["authorization_servers"] == ["https://cloud.beecount.app"]
         assert "mcp:read" in body["scopes_supported"]
         assert "mcp:write" in body["scopes_supported"]
+        assert "mcp:reconciliation" in body["scopes_supported"]
 
         # RFC 8414 Authorization Server Metadata
         as_res = client.get(
@@ -109,6 +111,7 @@ def test_discovery_metadata_and_401_challenge(monkeypatch) -> None:
         assert as_body["registration_endpoint"] == "https://cloud.beecount.app/oauth/register"
         assert as_body["revocation_endpoint"] == "https://cloud.beecount.app/oauth/revoke"
         assert as_body["code_challenge_methods_supported"] == ["S256"]
+        assert "mcp:reconciliation" in as_body["scopes_supported"]
 
         # Unauthenticated MCP call returns 401 with WWW-Authenticate resource_metadata
         mcp_res = client.post(
@@ -172,7 +175,16 @@ def test_dynamic_client_registration_validation(monkeypatch) -> None:
         app.dependency_overrides.clear()
 
 
-def test_full_oauth_pkce_flow_mcp_access_refresh_and_revoke(monkeypatch) -> None:
+@pytest.mark.parametrize(
+    ("requested", "granted"),
+    [
+        ("mcp:read mcp:write", "mcp:read mcp:write"),
+        ("", "mcp:read mcp:reconciliation"),
+        ("mcp:read mcp:write mcp:reconciliation", "mcp:read mcp:write"),
+        ("mcp:read mcp:write mcp:reconciliation", "mcp:read mcp:write mcp:reconciliation"),
+    ],
+)
+def test_full_oauth_pkce_flow_mcp_access_refresh_and_revoke(monkeypatch, requested, granted) -> None:
     Session = _bootstrap(monkeypatch)
     _seed_user(Session, email="alice@example.com", password="Password123!")
 
@@ -197,6 +209,7 @@ def test_full_oauth_pkce_flow_mcp_access_refresh_and_revoke(monkeypatch) -> None
             json={"client_name": "ChatGPT", "redirect_uris": [redirect_uri]},
         )
         assert reg.status_code == 201
+        assert reg.json()["scope"] == "mcp:read mcp:write"
         client_id = reg.json()["client_id"]
 
         # 2. GET /oauth/authorize
@@ -205,7 +218,7 @@ def test_full_oauth_pkce_flow_mcp_access_refresh_and_revoke(monkeypatch) -> None
             "client_id": client_id,
             "redirect_uri": redirect_uri,
             "response_type": "code",
-            "scope": "mcp:read mcp:write",
+            "scope": requested,
             "state": "st-123",
             "code_challenge": challenge,
             "code_challenge_method": "S256",
@@ -214,6 +227,8 @@ def test_full_oauth_pkce_flow_mcp_access_refresh_and_revoke(monkeypatch) -> None
         get_page = client.get("/oauth/authorize", params=auth_params)
         assert get_page.status_code == 200
         assert "ChatGPT" in get_page.text
+        checkbox = re.search(r'<input [^>]*value="mcp:reconciliation"[^>]*>', get_page.text)
+        assert checkbox and "checked" not in checkbox.group()
         csrf = _extract_csrf(get_page.text)
 
         # 2a. Deny redirects with access_denied
@@ -227,6 +242,20 @@ def test_full_oauth_pkce_flow_mcp_access_refresh_and_revoke(monkeypatch) -> None
         assert deny_q["error"] == ["access_denied"]
         assert deny_q["state"] == ["st-123"]
 
+        missing_read = client.post(
+            "/oauth/authorize",
+            data={
+                **auth_params,
+                "csrf_token": csrf,
+                "email": "alice@example.com",
+                "password": "Password123!",
+                "granted_scope": ["mcp:write", "mcp:reconciliation"],
+            },
+            follow_redirects=False,
+        )
+        assert missing_read.status_code == 200
+        assert "需同时勾选 mcp:read" in missing_read.text
+
         # 2b. Approve with valid credentials
         approve = client.post(
             "/oauth/authorize",
@@ -236,7 +265,7 @@ def test_full_oauth_pkce_flow_mcp_access_refresh_and_revoke(monkeypatch) -> None
                 "action": "approve",
                 "email": "alice@example.com",
                 "password": "Password123!",
-                "granted_scope": ["mcp:read", "mcp:write"],
+                "granted_scope": granted.split(),
             },
             follow_redirects=False,
         )
@@ -278,7 +307,7 @@ def test_full_oauth_pkce_flow_mcp_access_refresh_and_revoke(monkeypatch) -> None
         assert access_token.startswith("bcoauth_")
         assert refresh_token.startswith("bcoauthr_")
         assert tok_body["token_type"] == "Bearer"
-        assert tok_body["scope"] == "mcp:read mcp:write"
+        assert tok_body["scope"] == granted
 
         # 3c. Authorization code is single-use
         replay = client.post(
@@ -302,7 +331,7 @@ def test_full_oauth_pkce_flow_mcp_access_refresh_and_revoke(monkeypatch) -> None
         )
         assert mcp_ok.status_code == 200
         assert captured_scope["user"].email == "alice@example.com"
-        assert captured_scope["scopes"] == {"mcp:read", "mcp:write"}
+        assert captured_scope["scopes"] == set(granted.split())
         assert captured_scope["pat_name"] == "OAuth: ChatGPT"
 
         # 5. OAuth MCP token is rejected on non-MCP APIs
@@ -319,9 +348,11 @@ def test_full_oauth_pkce_flow_mcp_access_refresh_and_revoke(monkeypatch) -> None
                 "grant_type": "refresh_token",
                 "client_id": client_id,
                 "refresh_token": refresh_token,
+                "scope": "mcp:read mcp:write mcp:reconciliation",
             },
         )
         assert ref.status_code == 200, ref.text
+        assert ref.json()["scope"] == granted
         new_access = ref.json()["access_token"]
         assert new_access != access_token
 
@@ -388,12 +419,13 @@ def test_oauth_authorize_enforces_totp_for_2fa_user(monkeypatch) -> None:
                 "action": "approve",
                 "email": "twofa@example.com",
                 "password": "Password123!",
-                "granted_scope": ["mcp:read"],
+                "granted_scope": ["mcp:read", "mcp:reconciliation"],
             },
             follow_redirects=False,
         )
         assert no_totp.status_code == 200
         assert "两步验证" in no_totp.text
+        assert re.search(r'<input [^>]*value="mcp:reconciliation"[^>]*checked', no_totp.text)
 
         # Valid TOTP -> succeeds with 302 redirect + code
         code_6 = pyotp.TOTP(totp_secret).now()
@@ -407,7 +439,7 @@ def test_oauth_authorize_enforces_totp_for_2fa_user(monkeypatch) -> None:
                 "email": "twofa@example.com",
                 "password": "Password123!",
                 "totp_code": code_6,
-                "granted_scope": ["mcp:read"],
+                "granted_scope": ["mcp:read", "mcp:reconciliation"],
             },
             follow_redirects=False,
         )

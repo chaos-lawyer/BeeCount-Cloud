@@ -46,10 +46,58 @@ type ExpirationOption = '30' | '90' | '180' | '365' | 'never'
 
 const EXPIRATION_OPTIONS: ExpirationOption[] = ['30', '90', '180', '365', 'never']
 
-const SCOPE_OPTIONS: Array<{ value: 'read' | 'write'; scopes: PatScope[] }> = [
-  { value: 'read', scopes: ['mcp:read'] },
-  { value: 'write', scopes: ['mcp:read', 'mcp:write'] },
-]
+function PatScopeFields({ scopes, onChange }: {
+  scopes: PatScope[]
+  onChange: (scopes: PatScope[]) => void
+}) {
+  const t = useT()
+  const write = scopes.includes('mcp:write')
+  const reconciliation = scopes.includes('mcp:reconciliation')
+
+  function select(allowWrite: boolean, allowReconciliation: boolean) {
+    const next: PatScope[] = ['mcp:read']
+    if (allowWrite) next.push('mcp:write')
+    if (allowReconciliation) next.push('mcp:reconciliation')
+    onChange(next)
+  }
+
+  return (
+    <div className="space-y-1.5">
+      <Label>{t('settings.pats.create.fields.scope')}</Label>
+      <Select
+        value={write ? 'write' : 'read'}
+        onValueChange={(v) => select(v === 'write', reconciliation)}
+      >
+        <SelectTrigger>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="read">{t('settings.pats.scope.readOnly')}</SelectItem>
+          <SelectItem value="write">{t('settings.pats.scope.readWrite')}</SelectItem>
+        </SelectContent>
+      </Select>
+      <p className="text-xs text-muted-foreground">
+        {write
+          ? t('settings.pats.create.fields.scopeHintWrite')
+          : t('settings.pats.create.fields.scopeHintRead')}
+      </p>
+      <label className="flex cursor-pointer items-start gap-2 pt-2 text-sm">
+        <input
+          type="checkbox"
+          className="mt-0.5 h-4 w-4 shrink-0"
+          checked={reconciliation}
+          onChange={(event) => select(write, event.target.checked)}
+        />
+        <span>
+          {t('settings.pats.scope.reconciliation')} <code className="text-xs">mcp:reconciliation</code>
+          <span className="mt-1 block text-xs text-muted-foreground">
+            {t('settings.pats.scope.reconciliationHint')}
+          </span>
+        </span>
+      </label>
+    </div>
+  )
+}
 
 /**
  * Settings → 开发者 → PAT 管理。
@@ -69,13 +117,13 @@ export function SettingsPatsPage() {
   const [createOpen, setCreateOpen] = useState(false)
   const [creating, setCreating] = useState(false)
   const [newName, setNewName] = useState('')
-  const [newScope, setNewScope] = useState<'read' | 'write'>('read')
+  const [newScopes, setNewScopes] = useState<PatScope[]>(['mcp:read'])
   const [newExpiration, setNewExpiration] = useState<ExpirationOption>('90')
   const [createdToken, setCreatedToken] = useState<PatCreateResponse | null>(null)
   const [copied, setCopied] = useState(false)
   const [editing, setEditing] = useState<PatListItem | null>(null)
   const [editName, setEditName] = useState('')
-  const [editScope, setEditScope] = useState<'read' | 'write'>('read')
+  const [editScopes, setEditScopes] = useState<PatScope[]>([])
   const [savingEdit, setSavingEdit] = useState(false)
   const [pendingRevoke, setPendingRevoke] = useState<PatListItem | null>(null)
   const [revoking, setRevoking] = useState(false)
@@ -109,13 +157,11 @@ export function SettingsPatsPage() {
     }
     setCreating(true)
     try {
-      const scopes = SCOPE_OPTIONS.find((opt) => opt.value === newScope)?.scopes ?? ['mcp:read']
       const expires_in_days = newExpiration === 'never' ? null : Number(newExpiration)
-      const result = await createPat(token, { name: trimmed, scopes, expires_in_days })
+      const result = await createPat(token, { name: trimmed, scopes: newScopes, expires_in_days })
       setCreatedToken(result)
       setCreateOpen(false)
       setNewName('')
-      setNewScope('read')
       setNewExpiration('90')
       void refresh()
     } catch (err) {
@@ -123,7 +169,7 @@ export function SettingsPatsPage() {
     } finally {
       setCreating(false)
     }
-  }, [token, newName, newScope, newExpiration, refresh, notifyError, toast, t])
+  }, [token, newName, newScopes, newExpiration, refresh, notifyError, toast, t])
 
   const handleRevokeConfirmed = useCallback(async () => {
     if (!pendingRevoke) return
@@ -143,7 +189,7 @@ export function SettingsPatsPage() {
   const openEdit = useCallback((row: PatListItem) => {
     setEditing(row)
     setEditName(row.name)
-    setEditScope(row.scopes.includes('mcp:write') ? 'write' : 'read')
+    setEditScopes(row.scopes)
   }, [])
 
   const handleSaveEdit = useCallback(async () => {
@@ -153,9 +199,10 @@ export function SettingsPatsPage() {
       toast.error(t('settings.pats.create.errors.nameRequired'))
       return
     }
-    const scopes = SCOPE_OPTIONS.find((opt) => opt.value === editScope)?.scopes ?? ['mcp:read']
     setSavingEdit(true)
     try {
+      // A rename should not restore permissions revoked in another tab.
+      const scopes = editing.scopes === editScopes ? undefined : editScopes
       await updatePat(token, editing.id, { name: trimmed, scopes })
       toast.success(t('settings.pats.edit.success'))
       setEditing(null)
@@ -165,7 +212,7 @@ export function SettingsPatsPage() {
     } finally {
       setSavingEdit(false)
     }
-  }, [editing, editName, editScope, token, refresh, notifyError, toast, t])
+  }, [editing, editName, editScopes, token, refresh, notifyError, toast, t])
 
   const handleCopy = useCallback(async () => {
     if (!createdToken) return
@@ -200,7 +247,13 @@ export function SettingsPatsPage() {
                 {t('settings.pats.subtitleShort')}
               </span>
             </div>
-            <Button onClick={() => setCreateOpen(true)} size="sm">
+            <Button
+              onClick={() => {
+                setNewScopes(['mcp:read'])
+                setCreateOpen(true)
+              }}
+              size="sm"
+            >
               <Plus className="mr-1 h-4 w-4" />
               {t('settings.pats.actions.create')}
             </Button>
@@ -233,7 +286,7 @@ export function SettingsPatsPage() {
       <CallHistoryCard />
 
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{t('settings.pats.create.title')}</DialogTitle>
             <DialogDescription>{t('settings.pats.create.description')}</DialogDescription>
@@ -253,23 +306,7 @@ export function SettingsPatsPage() {
                 {t('settings.pats.create.fields.nameHint')}
               </p>
             </div>
-            <div className="space-y-1.5">
-              <Label>{t('settings.pats.create.fields.scope')}</Label>
-              <Select value={newScope} onValueChange={(v) => setNewScope(v as 'read' | 'write')}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="read">{t('settings.pats.scope.readOnly')}</SelectItem>
-                  <SelectItem value="write">{t('settings.pats.scope.readWrite')}</SelectItem>
-                </SelectContent>
-              </Select>
-              <p className="text-xs text-muted-foreground">
-                {newScope === 'read'
-                  ? t('settings.pats.create.fields.scopeHintRead')
-                  : t('settings.pats.create.fields.scopeHintWrite')}
-              </p>
-            </div>
+            <PatScopeFields scopes={newScopes} onChange={setNewScopes} />
             <div className="space-y-1.5">
               <Label>{t('settings.pats.create.fields.expiration')}</Label>
               <Select
@@ -329,7 +366,7 @@ export function SettingsPatsPage() {
       </Dialog>
 
       <Dialog open={!!editing} onOpenChange={(open) => !open && setEditing(null)}>
-        <DialogContent>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{t('settings.pats.edit.title')}</DialogTitle>
             <DialogDescription>{t('settings.pats.edit.description')}</DialogDescription>
@@ -345,23 +382,7 @@ export function SettingsPatsPage() {
                 autoFocus
               />
             </div>
-            <div className="space-y-1.5">
-              <Label>{t('settings.pats.create.fields.scope')}</Label>
-              <Select value={editScope} onValueChange={(v) => setEditScope(v as 'read' | 'write')}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="read">{t('settings.pats.scope.readOnly')}</SelectItem>
-                  <SelectItem value="write">{t('settings.pats.scope.readWrite')}</SelectItem>
-                </SelectContent>
-              </Select>
-              <p className="text-xs text-muted-foreground">
-                {editScope === 'read'
-                  ? t('settings.pats.create.fields.scopeHintRead')
-                  : t('settings.pats.create.fields.scopeHintWrite')}
-              </p>
-            </div>
+            <PatScopeFields scopes={editScopes} onChange={setEditScopes} />
             <p className="rounded-md border border-muted bg-muted/30 p-2 text-xs text-muted-foreground">
               {t('settings.pats.edit.expirationLocked')}
             </p>
@@ -425,6 +446,11 @@ function PatRow({ row, onRevoke, onEdit }: PatRowProps) {
           <Badge variant="outline" className="font-normal">
             {scopeLabel}
           </Badge>
+          {row.scopes.includes('mcp:reconciliation') && (
+            <Badge variant="outline" className="font-normal">
+              {t('settings.pats.scope.reconciliation')}
+            </Badge>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
           <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">

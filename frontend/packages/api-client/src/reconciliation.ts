@@ -86,6 +86,7 @@ export type StatementLine = {
 
 export type StatementDetail = StatementSummary & {
   last_change_id?: number
+  filtered_total?: number
   lines: StatementLine[]
   accounts: {
     id: string
@@ -115,12 +116,37 @@ const base = '/reconciliation/statements'
 const path = (id: string) => `${base}/${encodeURIComponent(id)}`
 const timeout = () => AbortSignal.timeout(30_000)
 
+type Page = { offset?: number; limit?: number }
+export type StatementListQuery = Page & {
+  period_from?: string
+  period_to?: string
+  /** ISO timestamps including the UTC offset. */
+  imported_from?: string
+  imported_to?: string
+}
+export type StatementLineQuery = Page & {
+  date_from?: string
+  date_to?: string
+  date_field?: 'transaction' | 'posted'
+  order?: 'asc' | 'desc'
+}
+
+function query(options?: StatementListQuery | StatementLineQuery) {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(options ?? {})) {
+    if (value !== undefined) params.set(key, String(value))
+  }
+  return params.size ? `?${params}` : ''
+}
+
 export const reconciliation = {
   mailbox: (token: string) => authedGet<StatementMailbox>('/reconciliation/mailbox', token, timeout()),
   checkMailbox: (token: string) =>
     authedPost<StatementMailbox>('/reconciliation/mailbox/check', token, {}, undefined, AbortSignal.timeout(120_000)),
-  list: (token: string) => authedGet<StatementSummary[]>(base, token, timeout()),
-  detail: (token: string, id: string) => authedGet<StatementDetail>(path(id), token, timeout()),
+  list: (token: string, options?: StatementListQuery) =>
+    authedGet<StatementSummary[]>(base + query(options), token, timeout()),
+  detail: (token: string, id: string, options?: StatementLineQuery) =>
+    authedGet<StatementDetail>(path(id) + query(options), token, timeout()),
   upload(token: string, file: File) {
     const body = new FormData()
     body.append('file', file)

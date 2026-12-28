@@ -28,7 +28,7 @@ from ..models import PersonalAccessToken, User
 from ..security import (
     SCOPE_APP_WRITE,
     SCOPE_MCP_READ,
-    SCOPE_MCP_WRITE,
+    SCOPE_MCP_RECONCILIATION,
     SCOPE_WEB_READ,
     SCOPE_WEB_WRITE,
     generate_pat,
@@ -55,14 +55,21 @@ def _require_jwt_only(current_user: User = Depends(get_current_user)) -> User:
     return current_user
 
 
-_ScopeName = Literal["mcp:read", "mcp:write"]
+_ScopeName = Literal["mcp:read", "mcp:write", "mcp:reconciliation"]
+
+
+def _validate_scopes(scopes: list[_ScopeName]) -> None:
+    if not scopes:
+        raise HTTPException(status_code=422, detail="At least one scope required")
+    if SCOPE_MCP_RECONCILIATION in scopes and SCOPE_MCP_READ not in scopes:
+        raise HTTPException(status_code=422, detail="mcp:reconciliation requires mcp:read")
 
 
 class PatCreateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=128, description="给这个 token 起的标识名,如 'Claude Desktop'")
     scopes: list[_ScopeName] = Field(
         default_factory=lambda: ["mcp:read"],
-        description="授权范围。mcp:read 让 LLM 查数据,mcp:write 让 LLM 改数据。",
+        description="mcp:read 允许读取，mcp:write 允许写入。核对银行账单还需单独授予 mcp:reconciliation。",
     )
     expires_in_days: int | None = Field(
         default=90,
@@ -129,19 +136,7 @@ def create_pat(
     current_user: User = Depends(_require_jwt_only),
     db: Session = Depends(get_db),
 ) -> PatCreateResponse:
-    if not req.scopes:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="At least one scope required",
-        )
-    # 校验 scope 合法性 — Pydantic Literal 已经管了,这里 belt-and-suspenders
-    allowed = {SCOPE_MCP_READ, SCOPE_MCP_WRITE}
-    bad = [s for s in req.scopes if s not in allowed]
-    if bad:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"Unknown scopes: {bad}",
-        )
+    _validate_scopes(req.scopes)
 
     plaintext, token_hash, prefix = generate_pat()
     expires_at: datetime | None = None
@@ -244,18 +239,7 @@ def update_pat(
             row.name = new_name
             changed.append("name")
     if req.scopes is not None:
-        if not req.scopes:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="At least one scope required",
-            )
-        allowed = {SCOPE_MCP_READ, SCOPE_MCP_WRITE}
-        bad = [s for s in req.scopes if s not in allowed]
-        if bad:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=f"Unknown scopes: {bad}",
-            )
+        _validate_scopes(req.scopes)
         new_scopes_json = json.dumps(list(req.scopes))
         if new_scopes_json != row.scopes_json:
             row.scopes_json = new_scopes_json

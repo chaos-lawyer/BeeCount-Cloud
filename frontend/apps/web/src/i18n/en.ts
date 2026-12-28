@@ -690,6 +690,8 @@ const en = {
   'settings.pats.scope.readWrite': 'Read + write (mcp:read + mcp:write)',
   'settings.pats.scope.readOnlyShort': 'Read',
   'settings.pats.scope.readWriteShort': 'Read+Write',
+  'settings.pats.scope.reconciliation': 'Bank statement reconciliation',
+  'settings.pats.scope.reconciliationHint': 'Allows access to your personal bank statement details. With write access, the client can also check your configured mailbox for statements, upload one statement email at a time, preview changes and confirm entries.',
   'settings.pats.fields.expiresAt': 'Expires',
   'settings.pats.fields.noExpiry': 'No expiration',
   'settings.pats.fields.lastUsed': 'Last',

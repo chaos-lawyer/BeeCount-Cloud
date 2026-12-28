@@ -31,6 +31,7 @@ from ..security import (
     OAUTH_ACCESS_PREFIX,
     OAUTH_REFRESH_PREFIX,
     SCOPE_MCP_READ,
+    SCOPE_MCP_RECONCILIATION,
     SCOPE_MCP_WRITE,
     generate_oauth_token,
     hash_token,
@@ -42,7 +43,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-VALID_MCP_SCOPES = (SCOPE_MCP_READ, SCOPE_MCP_WRITE)
+VALID_MCP_SCOPES = (SCOPE_MCP_READ, SCOPE_MCP_WRITE, SCOPE_MCP_RECONCILIATION)
 VALID_AUTH_METHODS = frozenset({"none", "client_secret_post", "client_secret_basic"})
 AUTH_CODE_TTL_SECONDS = 300
 ACCESS_TOKEN_TTL_SECONDS = 3600
@@ -152,6 +153,7 @@ def _render_authorize_page(
     )
     read_checked = "checked" if SCOPE_MCP_READ in scopes else ""
     write_checked = "checked" if SCOPE_MCP_WRITE in scopes else ""
+    reconciliation_checked = "checked" if SCOPE_MCP_RECONCILIATION in scopes else ""
     error_html = (
         f'<div class="err" role="alert">{esc(error)}</div>' if error else ""
     )
@@ -253,6 +255,10 @@ def _render_authorize_page(
         <label class="scope-item">
           <input type="checkbox" name="granted_scope" value="{SCOPE_MCP_WRITE}" {write_checked}>
           <span><strong>mcp:write</strong> — 新增、修改或删除交易、分类与预算</span>
+        </label>
+        <label class="scope-item">
+          <input type="checkbox" name="granted_scope" value="{SCOPE_MCP_RECONCILIATION}" autocomplete="off" {reconciliation_checked}>
+          <span><strong>mcp:reconciliation</strong> — 勾选 mcp:read 后可查看个人银行账单明细。再勾选 mcp:write，还可检查已配置的邮箱、上传单封账单、预览并确认入账。</span>
         </label>
       </div>
       <div class="actions">
@@ -455,7 +461,9 @@ def oauth_authorize_get(
     if err is not None or client is None:
         return err
 
-    scopes = _parse_requested_scopes(scope)
+    # Clients may request every advertised scope. Only an explicit choice in
+    # the consent form can add statement access, including for default clients.
+    scopes = [s for s in _parse_requested_scopes(scope) if s != SCOPE_MCP_RECONCILIATION]
     hidden = {
         "client_id": client_id,
         "redirect_uri": redirect_uri,
@@ -528,15 +536,20 @@ async def oauth_authorize_post(request: Request, db: Session = Depends(get_db)):
 
     raw_scopes = [str(v) for v in form.getlist("granted_scope")]
     granted_scopes = [s for s in VALID_MCP_SCOPES if s in raw_scopes]
-    if not granted_scopes:
+    if not granted_scopes or (
+        SCOPE_MCP_RECONCILIATION in granted_scopes and SCOPE_MCP_READ not in granted_scopes
+    ):
         return _render_authorize_page(
             client_name=client.client_name,
             redirect_uri=redirect_uri,
-            scopes=[SCOPE_MCP_READ],
+            scopes=granted_scopes or [SCOPE_MCP_READ],
             csrf_token=_make_csrf_token(hidden),
             hidden_fields=hidden,
             email=email,
-            error="请至少勾选一项权限（例如 mcp:read）。",
+            error=(
+                "核对银行账单需同时勾选 mcp:read。"
+                if granted_scopes else "请至少勾选一项权限（例如 mcp:read）。"
+            ),
         )
 
     user = db.scalar(select(User).where(User.email == email))

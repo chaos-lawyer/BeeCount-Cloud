@@ -656,6 +656,8 @@ const zhTW = {
   'settings.pats.scope.readWrite': '讀寫 (mcp:read + mcp:write)',
   'settings.pats.scope.readOnlyShort': '唯讀',
   'settings.pats.scope.readWriteShort': '讀寫',
+  'settings.pats.scope.reconciliation': '銀行帳單核對',
+  'settings.pats.scope.reconciliationHint': '允許查看個人銀行帳單明細。選擇讀寫時，還可檢查已設定的信箱、上傳單封帳單、預覽並確認入帳。',
   'settings.pats.fields.expiresAt': '過期',
   'settings.pats.fields.noExpiry': '永久有效',
   'settings.pats.fields.lastUsed': '最近',

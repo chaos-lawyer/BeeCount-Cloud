@@ -452,6 +452,8 @@ const it = {
   "settings.pats.scope.readWrite": "Lettura + scrittura (mcp:read + mcp:write)",
   "settings.pats.scope.readOnlyShort": "Lettura",
   "settings.pats.scope.readWriteShort": "Lettura+Scrittura",
+  "settings.pats.scope.reconciliation": "Riconciliazione degli estratti conto",
+  "settings.pats.scope.reconciliationHint": "Consente di leggere i dettagli dei tuoi estratti conto personali. Con il permesso di scrittura, il client può anche cercare estratti conto nella casella di posta configurata, caricare una singola email, visualizzare le modifiche in anteprima e confermare le registrazioni.",
   "settings.pats.fields.expiresAt": "Scade",
   "settings.pats.fields.noExpiry": "Nessuna scadenza",
   "settings.pats.fields.lastUsed": "Ultimo uso",

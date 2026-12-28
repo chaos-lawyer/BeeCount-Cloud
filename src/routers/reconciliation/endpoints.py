@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import hmac
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import (
     APIRouter,
@@ -36,6 +36,7 @@ from ...services.reconciliation.matching import (
 from ...services.reconciliation.parser import MAX_STATEMENT_BYTES, ParseError, parse_statement
 from ...services.reconciliation.plan import digest, make_plan
 from ..write.reconciliation import apply_transaction
+from .queries import Day, ImportedAt, Limit, Offset, check_range
 from .requests import BindingRequest, CommitRequest, DraftRequest, SearchRequest, Selection
 
 
@@ -119,14 +120,35 @@ def check_mailbox(request: Request, db: Db, user: Owner, background: BackgroundT
 
 
 @router.get("/statements")
-def statements(db: Db, user: Owner) -> list[dict]:
+def statements(
+    db: Db,
+    user: Owner,
+    period_from: Day | None = None,
+    period_to: Day | None = None,
+    imported_from: ImportedAt | None = None,
+    imported_to: ImportedAt | None = None,
+    offset: Offset = None,
+    limit: Limit = None,
+) -> list[dict]:
+    check_range(period_from, period_to)
+    check_range(imported_from, imported_to)
+    period = BankStatement.summary["period_end"].as_string()
+    query = select(BankStatement).where(BankStatement.user_id == user.id)
+    if period_from is not None:
+        query = query.where(period >= period_from)
+    if period_to is not None:
+        query = query.where(period <= period_to)
+    if imported_from is not None:
+        query = query.where(BankStatement.created_at >= imported_from)
+    if imported_to is not None:
+        query = query.where(BankStatement.created_at <= imported_to)
+    query = (
+        query.order_by(period.desc(), BankStatement.created_at.desc(), BankStatement.id.desc())
+        .offset(offset)
+        .limit(limit)
+    )
     ledgers = personal_ledgers(db, user.id, "CNY")
     available = accounts(db, user.id, "CNY")
-    query = (
-        select(BankStatement)
-        .where(BankStatement.user_id == user.id)
-        .order_by(BankStatement.created_at.desc())
-    )
     return [statement_summary(s, ledgers, available) for s in db.scalars(query)]
 
 
@@ -152,9 +174,41 @@ def upload(
 
 
 @router.get("/statements/{sid}")
-def detail(sid: str, db: Db, user: Owner) -> dict:
+def detail(
+    sid: str,
+    db: Db,
+    user: Owner,
+    date_from: Day | None = None,
+    date_to: Day | None = None,
+    date_field: Literal["transaction", "posted"] = "transaction",
+    order: Literal["asc", "desc"] | None = None,
+    offset: Offset = None,
+    limit: Limit = None,
+) -> dict:
+    check_range(date_from, date_to)
     s = _get(db, user.id, sid)
-    return Review(db, s, _lines(db, s)).details()
+    # Candidate competition and ledger-only entries depend on every line, even
+    # when an overlapping charge falls on another page or outside the range.
+    result = Review(db, s, _lines(db, s)).details()
+    lines = result["lines"]
+
+    def day(line: dict) -> str:
+        return line["posted"] if date_field == "posted" else line["date"] or line["posted"]
+
+    if date_from is not None or date_to is not None:
+        lines = [
+            line
+            for line in lines
+            if (date_from is None or day(line) >= date_from)
+            and (date_to is None or day(line) <= date_to)
+        ]
+    if order is not None:
+        lines.sort(key=day, reverse=order == "desc")
+    if any(value is not None for value in (date_from, date_to, offset, limit)):
+        result["filtered_total"] = len(lines)
+        start = offset or 0
+        result["lines"] = lines[start : start + limit if limit is not None else None]
+    return result
 
 
 @router.put("/statements/{sid}/bindings", dependencies=_WRITE)

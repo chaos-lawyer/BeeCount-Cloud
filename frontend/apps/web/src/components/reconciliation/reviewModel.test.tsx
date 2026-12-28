@@ -168,6 +168,24 @@ describe('draft serialization', () => {
 })
 
 describe('statement client', () => {
+  it('preserves unfiltered URLs and encodes inclusive date filters with time zones', async () => {
+    const request = vi.fn().mockImplementation(async () => new Response('{}'))
+    vi.stubGlobal('fetch', request)
+    await reconciliation.list('token')
+    await reconciliation.detail('token', 'one')
+    await reconciliation.list('token', {
+      imported_from: '2031-01-04T18:00+08:00', period_to: undefined, offset: 0,
+    })
+    await reconciliation.detail('token', 'one', {
+      date_field: 'posted', date_to: '2031-01-28', order: 'desc', limit: 10,
+    })
+    const [[base], [detail], [listQuery], [lineQuery]] = request.mock.calls
+    expect(base).toMatch(/\/reconciliation\/statements$/)
+    expect(detail).toBe(base + '/one')
+    expect(listQuery).toBe(base + '?imported_from=2031-01-04T18%3A00%2B08%3A00&offset=0')
+    expect(lineQuery).toBe(detail + '?date_field=posted&date_to=2031-01-28&order=desc&limit=10')
+  })
+
   it('hides optional mailbox controls by default and disables checks in progress', () => {
     function render(mailbox?: Parameters<typeof MailboxLine>[0]['mailbox']) {
       return renderToStaticMarkup(<LocaleProvider dictionaries={dictionaries}>
