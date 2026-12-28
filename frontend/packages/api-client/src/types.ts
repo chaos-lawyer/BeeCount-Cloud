@@ -46,6 +46,9 @@ export type AccountGroups = {
   version: number
   groups: CustomAccountGroup[]
   default_icons: Partial<Record<SystemAccountGroup, string>>
+  group_order?: string[]
+  account_order?: string[]
+  removed_defaults?: SystemAccountGroup[]
 }
 
 export type ProfileAppearance = {

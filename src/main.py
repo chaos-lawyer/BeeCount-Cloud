@@ -88,7 +88,7 @@ def public_version() -> dict:
         "capabilities": [
             "transaction_move_v1", "recurring_rules_v1", "recording_financial_details_v1",
             "statement_reconciliation_v1", "statement_inbox_v1", "statement_files_v1",
-            "account_groups_v1", "custom_account_icons_v1",
+            "account_groups_v1", "custom_account_icons_v1", "asset_group_order_v1",
         ],
     }
 

@@ -11,6 +11,16 @@ export function newAccountGroup(): CustomAccountGroup {
   return { id, name: '', icon: null, account_ids: [] }
 }
 
+export function isDuplicateGroupName(
+  layout: AccountGroups, draft: CustomAccountGroup, reserved: string[]
+): boolean {
+  const name = draft.name.trim().toLowerCase()
+  // Legacy names can overlap a preset. Allow membership and icon edits until renamed.
+  if (layout.groups.some((group) => group.id === draft.id && group.name.toLowerCase() === name)) return false
+  return reserved.some((label) => label.toLowerCase() === name)
+    || layout.groups.some((group) => group.id !== draft.id && group.name.toLowerCase() === name)
+}
+
 export function saveAccountGroup(layout: AccountGroups, draft: CustomAccountGroup): AccountGroups {
   const entry = { ...draft, name: draft.name.trim() }
   const members = new Set(entry.account_ids)
@@ -23,7 +33,34 @@ export function saveAccountGroup(layout: AccountGroups, draft: CustomAccountGrou
 }
 
 export function removeAccountGroup(layout: AccountGroups, id: string): AccountGroups {
-  return { ...layout, groups: layout.groups.filter((group) => group.id !== id) }
+  return {
+    ...layout,
+    groups: layout.groups.filter((group) => group.id !== id),
+    group_order: layout.group_order?.filter((key) => key !== id)
+  }
+}
+
+export function setDefaultGroupRemoved(layout: AccountGroups, id: SystemAccountGroup, removed: boolean): AccountGroups {
+  const ids = new Set(layout.removed_defaults)
+  if (removed) ids.add(id)
+  else ids.delete(id)
+  return {
+    ...layout,
+    removed_defaults: [...ids],
+    group_order: removed ? layout.group_order?.filter((key) => key !== id) : layout.group_order
+  }
+}
+
+/** Only replace slots belonging to this view. Keep hidden, unsynced and other groups' IDs in place. */
+export function reorderVisible(order: string[] = [], ids: string[], from: number, to: number): string[] {
+  if (from === to || !ids[from] || !ids[to]) return order
+  const visible = new Set(ids)
+  const moved = ids.slice()
+  const [item] = moved.splice(from, 1)
+  moved.splice(to, 0, item)
+  let index = 0
+  const next = order.map((id) => visible.has(id) ? moved[index++] : id)
+  return next.concat(moved.slice(index))
 }
 
 export function setSystemGroupIcon(

@@ -8,7 +8,8 @@ import {
   AccountIcon, AccountGroupIcon, accountEmoji, buildAccountSections, isValidAccountIcon, thumbnailFromFile
 } from '@beecount/web-features'
 import {
-  emptyAccountGroups, removeAccountGroup, saveAccountGroup, setSystemGroupIcon
+  emptyAccountGroups, isDuplicateGroupName, removeAccountGroup, reorderVisible, saveAccountGroup,
+  setDefaultGroupRemoved, setSystemGroupIcon
 } from './lib/accountGroups'
 
 const layout: AccountGroups = {
@@ -36,17 +37,95 @@ const t = (key: string) => key
 afterEach(() => vi.unstubAllGlobals())
 
 describe('account display groups', () => {
+  it('can position empty custom and default groups before they gain accounts', () => {
+    const settings: AccountGroups = { ...layout, removed_defaults: ['daily'], group_order: ['empty', 'investment', 'out'] }
+    const list = buildAccountSections([], settings, t, { includeEmpty: true })
+    expect(list.map((g) => g.id)).toEqual(['empty', 'investment', 'out', 'liability', 'fixed_receivable'])
+    expect(buildAccountSections([], settings, t)).toEqual([])
+    const populated = buildAccountSections([...rows, account('not-yet-synced', 'CNY', 250)], settings, t)
+    expect(populated.map((g) => g.id)).toEqual(['empty', 'out', 'ungrouped'])
+  })
+
   it('uses stable IDs, keeps hidden rows separate and preserves type, currency and excluded subtotals', () => {
     const sections = buildAccountSections(rows, layout, t)
     expect(sections.map((s) => s.id)).toEqual(['out', 'daily'])
     expect(sections[0]).toMatchObject({ name: 'Trips', icon: 'emoji:🚆' })
     expect(sections[1].icon).toBe('vip')
-    const [cash, credit] = sections[0].groups
-    expect(cash.rows.map((row) => row.id)).toEqual(['a', 'b', 'd'])
-    expect(cash.subtotals).toEqual([{ currency: 'CNY', value: 500 }, { currency: 'USD', value: 50 }])
-    expect(credit.isLiability).toBe(true)
-    expect(credit.subtotals).toEqual([{ currency: 'USD', value: -30 }])
-    expect(sections[1].groups[0].rows.map((row) => row.id)).toEqual(['e'])
+    expect(sections[0].rows.map((row) => row.id)).toEqual(['a', 'b', 'd', 'c'])
+    expect(sections[0].rows[3]).toBe(rows[2])
+    expect(sections[0].subtotals).toEqual([{ currency: 'CNY', value: 500 }, { currency: 'USD', value: 20 }])
+    expect(sections[1].rows.map((row) => row.id)).toEqual(['e'])
+  })
+
+  it('retains the default type/name order for unranked rows and signed net amounts for each currency', () => {
+    const unranked = [
+      account('u', 'CNY', 5, { account_type: 'unknown' }),
+      account('x', 'usd', 5, { account_type: 'loan' }),
+      account('y', 'USD', -10, { account_type: 'credit_card' }),
+      account('z', 'CNY', 3, { name: 'Z' }),
+      { ...account('a', 'cny', 15, { name: 'A' }), balance: -48 }
+    ]
+    const [daily, credit] = buildAccountSections(unranked, undefined, t)
+    expect(daily.rows.map((row) => row.id)).toEqual(['a', 'z', 'u'])
+    expect(daily.subtotals).toEqual([{ currency: 'CNY', value: -40 }])
+    expect(credit.rows.map((row) => row.id)).toEqual(['y', 'x'])
+    expect(credit.subtotals).toEqual([{ currency: 'USD', value: -5 }])
+  })
+
+  it('orders sections and accounts across types by stable IDs, appending new rows and skipping empty groups', () => {
+    const ordered: AccountGroups = {
+      ...layout, group_order: ['empty', 'daily', 'out'], account_order: ['h', 'c', 'b', 'e', 'missing']
+    }
+    const groups = buildAccountSections(rows, ordered, t)
+    expect(groups.map((section) => section.id)).toEqual(['daily', 'out'])
+    expect(groups[1].rows.map((row) => row.id)).toEqual(['c', 'b', 'a', 'd'])
+    const edited = saveAccountGroup(ordered, { ...layout.groups[0], name: 'Renamed', account_ids: ['b', 'd'] })
+    expect(edited.account_order).toEqual(ordered.account_order)
+    expect(edited.group_order).toEqual(ordered.group_order)
+    expect(removeAccountGroup(edited, 'out').group_order).toEqual(['empty', 'daily'])
+  })
+
+  it('moves visible IDs only, retaining hidden, pending and unrelated positions in the global order', () => {
+    const order = ['future', 'a', 'h', 'e', 'b']
+    const next = reorderVisible(order, ['a', 'b', 'd', 'c'], 3, 0)
+    expect(next).toEqual(['future', 'c', 'h', 'e', 'a', 'b', 'd'])
+    expect(order).toEqual(['future', 'a', 'h', 'e', 'b'])
+    expect(reorderVisible(next, ['c', 'a', 'b', 'd'], 0, 2))
+      .toEqual(['future', 'a', 'h', 'e', 'b', 'c', 'd'])
+    expect(reorderVisible(undefined, ['daily', 'out'], 0, 1)).toEqual(['out', 'daily'])
+  })
+
+  it('retains accounts and custom assignments after deleting defaults, and restores the original group icon', () => {
+    const ordered: AccountGroups = { ...layout, group_order: ['daily', 'out'], account_order: ['c', 'e'] }
+    const removed = setDefaultGroupRemoved(ordered, 'daily', true)
+    expect(removed).toMatchObject({ version: 4, removed_defaults: ['daily'], group_order: ['out'] })
+    const sections = buildAccountSections(rows, removed, t)
+    expect(sections.map((section) => section.id)).toEqual(['out', 'ungrouped'])
+    expect(sections[1].rows.map((row) => row.id)).toEqual(['e'])
+    const custom = saveAccountGroup(removed, { ...layout.groups[1], account_ids: ['e'] })
+    expect(buildAccountSections(rows, custom, t).map((section) => section.id)).toEqual(['out', 'empty'])
+    const restored = setDefaultGroupRemoved(custom, 'daily', false)
+    expect(buildAccountSections(rows, restored, t).map((section) => section.id)).toEqual(['out', 'empty'])
+    expect(buildAccountSections(rows, removeAccountGroup(restored, 'empty'), t)[1]).toMatchObject({
+      id: 'daily', icon: 'vip', rows: [rows[5]]
+    })
+    const allRemoved = setDefaultGroupRemoved(removeAccountGroup(removed, 'out'), 'liability', true)
+    const ungrouped = buildAccountSections(rows, allRemoved, t)
+    expect(ungrouped).toHaveLength(1)
+    expect(ungrouped[0].rows.map((row) => row.id)).toEqual(['c', 'e', 'a', 'b', 'd'])
+    expect(buildAccountSections([rows[4]], allRemoved, t)).toEqual([])
+  })
+
+  it('prevents duplicate names without locking legacy groups that match a preset', () => {
+    const reserved = ['Daily', 'Ungrouped']
+    const legacy = { ...layout.groups[0], name: 'Daily' }
+    const base = { ...layout, groups: [legacy, layout.groups[1]] }
+    expect(isDuplicateGroupName(base, { ...legacy, id: 'new', name: ' daily ' }, reserved)).toBe(true)
+    expect(isDuplicateGroupName(base, { ...legacy, name: 'Ungrouped' }, reserved)).toBe(true)
+    expect(isDuplicateGroupName(base, { ...legacy, name: 'LATER' }, reserved)).toBe(true)
+    expect(isDuplicateGroupName(base, { ...legacy, account_ids: [] }, reserved)).toBe(false)
+    expect(isDuplicateGroupName(base, { ...legacy, name: 'Trip' }, reserved)).toBe(false)
+    expect(removeAccountGroup(base, legacy.id).groups).toEqual([layout.groups[1]])
   })
 
   it('moves only the selected accounts, preserves unknown IDs and releases deleted memberships', () => {
@@ -71,18 +150,21 @@ describe('account display groups', () => {
   })
 
   it('sends only a versioned top-level field and ignores profile responses with no updated revision', async () => {
-    const profile = { appearance: { account_groups: { ...layout, version: 5 } } }
+    const ordered: AccountGroups = {
+      ...layout, group_order: ['out', 'ungrouped'], account_order: ['c', 'b'], removed_defaults: ['daily']
+    }
+    const profile = { appearance: { account_groups: { ...ordered, version: 5 } } }
     const fetch = vi.fn()
       .mockResolvedValueOnce(Response.json(profile))
       .mockResolvedValueOnce(Response.json({ appearance: {} }))
       .mockResolvedValueOnce(Response.json({ appearance: { account_groups: layout } }))
       .mockResolvedValueOnce(Response.json({ detail: 'ACCOUNT_GROUPS_CHANGED' }, { status: 409 }))
     vi.stubGlobal('fetch', fetch)
-    expect(await patchAccountGroups('test', layout)).toMatchObject(profile)
+    expect(await patchAccountGroups('test', ordered)).toMatchObject(profile)
     const [url, init] = fetch.mock.calls[0]
     expect(url).toMatch(/profile\/me$/)
     expect(init.method).toBe('PATCH')
-    expect(JSON.parse(init.body)).toEqual({ account_groups: layout })
+    expect(JSON.parse(init.body)).toEqual({ account_groups: ordered })
     expect(await patchAccountGroups('test', emptyAccountGroups)).toBeNull()
     expect(await patchAccountGroups('test', layout)).toBeNull()
     await expect(patchAccountGroups('test', layout)).rejects.toMatchObject({ status: 409 })

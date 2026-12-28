@@ -28,7 +28,7 @@ Record an expense, find it in Transactions, then return to the dashboard to see 
 
 ### Assets and accounts
 
-Use **Manage groups** under Assets on the Web or **More → Account groups** on Android to organize accounts. Choose a built-in icon, an emoji or a local image for an account or group. Removing a group restores the default grouping and preserves balances and transactions. See [account artwork and group sync](./docs/account-brand-icons.md).
+Under Assets, choose **Sort assets** to reorder groups and the accounts within each group. Use **Manage groups** on the Web or **More → Account groups** on Android to change icons, move accounts or delete a group. Removing a default group moves its accounts to Ungrouped and keeps balances and transactions intact. You can restore it later. See [account artwork and group sync](./docs/account-brand-icons.md).
 
 ![Assets and accounts](./docs/screenshots/en-05-assets.png)
 
