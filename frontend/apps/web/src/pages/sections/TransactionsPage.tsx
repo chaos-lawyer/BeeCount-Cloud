@@ -95,6 +95,7 @@ import {
   canManageLedger,
   canWriteTransactions,
   txDefaults,
+  withDefaultTxCategory,
   type TxForm
 } from '@beecount/web-features'
 
@@ -339,7 +340,10 @@ export function TransactionsPage() {
   // logsOpen / changelogOpen 已搬到 AppShell。
   const [txDictionaryLoading, setTxDictionaryLoading] = useState(false)
   const [txDictionaryAccounts, setTxDictionaryAccounts] = useState<ReadAccount[]>([])
-  const [txDictionaryCategories, setTxDictionaryCategories] = useState<ReadCategory[]>([])
+  const [txDictionaryCategories, setTxDictionaryCategories] = useState<{
+    userId?: string
+    rows: ReadCategory[]
+  }>({ rows: [] })
   const [txDictionaryTags, setTxDictionaryTags] = useState<ReadTag[]>([])
   // 标签详情弹窗：点击标签卡片时打开，内部用 TransactionList 无限滚动加载
   // 该标签关联的交易。
@@ -448,7 +452,7 @@ export function TransactionsPage() {
   const [txFilterCategoryPickerOpen, setTxFilterCategoryPickerOpen] = useState(false)
   const [txFilterTagPickerOpen, setTxFilterTagPickerOpen] = useState(false)
 
-  const [txForm, setTxForm] = useState<TxForm>(txDefaults)
+  const [txDraft, setTxForm] = useState<TxForm>(txDefaults)
   // tx dialog 显隐 lift 到 page,这样"新建交易"按钮可以跟搜索/筛选放同一
   // 行(panel 自己不再渲染按钮 + dialog state)。编辑流程通过 onEdit 回调
   // 设 form 后 page 这里 setOpen(true)。
@@ -538,6 +542,17 @@ export function TransactionsPage() {
     () => bundleToReadResources(sharedBundle),
     [sharedBundle],
   )
+  // 编辑他人交易后新建，或切到共享账本时，不能沿用上一个用户的分类。
+  const txDictionaryUserId = isAdminUser
+    ? (txDraft.editingId && txDraft.editingOwnerUserId.trim()) || txUserId || sessionUserId || undefined
+    : undefined
+  const txWriteCategories = txIsSharedEditor
+    ? sharedAsRead.categories
+    : txDictionaryCategories.userId === txDictionaryUserId ? txDictionaryCategories.rows : []
+  const txForm = useMemo(
+    () => txDialogOpen ? withDefaultTxCategory(txDraft, txWriteCategories) : txDraft,
+    [txDialogOpen, txDraft, txWriteCategories],
+  )
 
   // v30 多币种(币种优先联动):账户下拉按表单所选币种过滤(默认=账本本位币,
   // 与旧行为一致;选了 JPY → 只显示 JPY 账户)。
@@ -570,8 +585,6 @@ export function TransactionsPage() {
     txForm.from_account_name,
     txForm.to_account_name,
   ])
-  const txWriteCategories =
-    txIsSharedEditor && sharedBundle ? sharedAsRead.categories : txDictionaryCategories
   const txWriteTags =
     txIsSharedEditor && sharedBundle ? sharedAsRead.tags : txDictionaryTags
   const txFilterAccountOptions = useMemo(
@@ -1011,7 +1024,7 @@ export function TransactionsPage() {
     let cancelled = false
     const run = async () => {
       try {
-        await loadTxDictionaries()
+        await loadTxDictionaries(() => cancelled)
       } catch (err) {
         if (!cancelled) {
           setErrorNotice(renderError(err))
@@ -1035,17 +1048,6 @@ export function TransactionsPage() {
     setTxWriteLedgerId(txWriteLedgerOptions[0]?.ledger_id || '')
   }, [txWriteLedgerId, txWriteLedgerOptions, activeLedgerId])
 
-  const resolveTxDictionaryUserId = (): string | undefined => {
-    if (!isAdminUser) return undefined
-    if (txForm.editingId && txForm.editingOwnerUserId.trim()) {
-      return txForm.editingOwnerUserId.trim()
-    }
-    if (listUserFilter !== '__all__') {
-      return listUserFilter
-    }
-    return sessionUserId || undefined
-  }
-
   const resolveWorkspaceTargetUserId = (editingOwnerUserId?: string): string | undefined => {
     if (isAdminUser) {
       if (editingOwnerUserId && editingOwnerUserId.trim()) return editingOwnerUserId.trim()
@@ -1054,8 +1056,8 @@ export function TransactionsPage() {
     return sessionUserId || undefined
   }
 
-  const loadTxDictionaries = async () => {
-    const targetUserId = resolveTxDictionaryUserId()
+  const loadTxDictionaries = async (cancelled: () => boolean) => {
+    const targetUserId = txDictionaryUserId
     // 账户 / 分类 / 标签在本产品里是"用户级"的 —— 一个用户的所有账本共享一套，
     // 所以这里拉全量，不按 ledger 过滤。具体哪些账户能在某个账本做交易的校验
     // 交给下面 useMemo（同币种 + 非估值账户）。
@@ -1075,11 +1077,12 @@ export function TransactionsPage() {
           limit: 2000
         })
       ])
+      if (cancelled()) return
       setTxDictionaryAccounts(accountRows)
-      setTxDictionaryCategories(categoryRows)
+      setTxDictionaryCategories({ userId: targetUserId, rows: categoryRows })
       setTxDictionaryTags(tagRows)
     } finally {
-      setTxDictionaryLoading(false)
+      if (!cancelled()) setTxDictionaryLoading(false)
     }
   }
 

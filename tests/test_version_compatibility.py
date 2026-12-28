@@ -223,6 +223,7 @@ def test_public_version_exposes_app_compatibility_policy(monkeypatch) -> None:
         assert body["min_app_version"] == "4.0.0"
         assert body["recommended_app_version"] == "4.3.0"
         assert "recurring_rules_v1" in body["capabilities"]
+        assert "statement_inbox_v1" in body["capabilities"]
     finally:
         app.dependency_overrides.clear()
 

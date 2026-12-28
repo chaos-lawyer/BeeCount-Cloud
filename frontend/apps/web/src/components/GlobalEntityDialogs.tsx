@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 
 import {
   fetchSharedResources,
+  fetchWorkspaceAccounts,
   fetchWorkspaceCategories,
   fetchWorkspaceTags,
   fetchWorkspaceTransactions,
@@ -17,6 +18,7 @@ import { useAttachmentPreview } from '../context/AttachmentPreviewContext'
 import { useAttachmentCache } from '../context/AttachmentCacheContext'
 import { useAuth } from '../context/AuthContext'
 import { useLedgers } from '../context/LedgersContext'
+import { useSyncRefresh } from '../context/SyncSocketContext'
 import { loadCreditCardStatement } from '../lib/creditStatementLoader'
 import { sharedCategoryToReadCategory } from '../lib/shared-ledger-mappers'
 import {
@@ -58,7 +60,7 @@ const CATEGORY_STATS_LIMIT = 1000
 export function GlobalEntityDialogs() {
   const navigate = useNavigate()
   const { token } = useAuth()
-  const { activeLedgerId, currentLedger, currency: activeCurrency } = useLedgers()
+  const { activeLedgerId, currentLedger, ledgers, currency: activeCurrency } = useLedgers()
   const { previewMap: iconPreviewByFileId, resolvePreview } = useAttachmentCache()
   const previewAttachment = useAttachmentPreview()
 
@@ -71,6 +73,8 @@ export function GlobalEntityDialogs() {
   const [accountTotal, setAccountTotal] = useState(0)
   const [accountOffset, setAccountOffset] = useState(0)
   const [accountLoading, setAccountLoading] = useState(false)
+  const accountTxSeq = useRef(0)
+  const accountRefreshSeq = useRef(0)
   const [creditStatement, setCreditStatement] = useState<CreditCardStatement | null>(null)
   const [creditStatementLoading, setCreditStatementLoading] = useState(false)
   const [creditStatementError, setCreditStatementError] = useState(false)
@@ -114,22 +118,32 @@ export function GlobalEntityDialogs() {
   }, [token])
 
   const loadAccountTxs = useCallback(
-    async (accountName: string, scope: DetailScope, offset: number) => {
+    async (accountSyncId: string, scope: DetailScope, offset: number, limit = DETAIL_PAGE_SIZE) => {
+      const seq = ++accountTxSeq.current
       setAccountLoading(true)
       try {
-        const page = await fetchWorkspaceTransactions(token, {
-          accountName,
-          ledgerId: scope === 'current' ? activeLedgerId || undefined : undefined,
-          limit: DETAIL_PAGE_SIZE,
-          offset,
-        })
-        setAccountTxs((prev) => (offset === 0 ? page.items : [...prev, ...page.items]))
-        setAccountTotal(page.total)
-        setAccountOffset(offset + page.items.length)
+        // 按账户 ID 查收支和转账两端，名称模糊搜索会混入名称相近的其他账户。
+        const items: WorkspaceTransaction[] = []
+        let total = 0
+        do {
+          const page = await fetchWorkspaceTransactions(token, {
+            accountSyncId,
+            ledgerId: scope === 'current' ? activeLedgerId || undefined : undefined,
+            limit: Math.min(2000, limit - items.length),
+            offset: offset + items.length,
+          })
+          if (seq !== accountTxSeq.current) return
+          total = page.total
+          if (!page.items.length) break
+          items.push(...page.items)
+        } while (items.length < limit && offset + items.length < total)
+        setAccountTxs((prev) => (offset === 0 ? items : [...prev, ...items]))
+        setAccountTotal(total)
+        setAccountOffset(offset + items.length)
       } catch {
         // 静默,弹窗里展示空 list 即可
       } finally {
-        setAccountLoading(false)
+        if (seq === accountTxSeq.current) setAccountLoading(false)
       }
     },
     [token, activeLedgerId],
@@ -167,12 +181,13 @@ export function GlobalEntityDialogs() {
   // 监听 account detail
   useEffect(() => {
     return onOpenDetailAccount((acc, defaultScope) => {
+      accountRefreshSeq.current += 1
       setAccount(acc)
       setAccountScope(defaultScope)
       setAccountTxs([])
       setAccountTotal(0)
       setAccountOffset(0)
-      void loadAccountTxs(acc.name, defaultScope, 0)
+      void loadAccountTxs(acc.id, defaultScope, 0)
       void loadAccountCreditStatement(acc)
       // 同时拉一份 tags 字典(如还没拉)
       if (tagsDict.length === 0) {
@@ -181,6 +196,24 @@ export function GlobalEntityDialogs() {
     })
   }, [loadAccountTxs, loadAccountCreditStatement, token, tagsDict.length])
 
+  // 从流水进入编辑、登记退款等操作后，账户弹窗仍在后台。原位刷新已加载的
+  // 范围和余额，避免关闭编辑器后看到旧账单，或被上一次切换范围的请求覆盖。
+  useSyncRefresh(() => {
+    if (!account) return
+    const limit = Math.max(DETAIL_PAGE_SIZE, accountOffset)
+    void loadAccountTxs(account.id, accountScope, 0, limit)
+    const seq = ++accountRefreshSeq.current
+    void fetchWorkspaceAccounts(token, { q: account.name })
+      .then((rows) => {
+        if (seq !== accountRefreshSeq.current) return
+        const latest = rows.find((row) => row.id === account.id)
+        if (!latest) return
+        setAccount(latest)
+        void loadAccountCreditStatement(latest)
+      })
+      .catch(() => undefined)
+  })
+
   const handleAccountScopeChange = useCallback(
     (next: DetailScope) => {
       if (!account || next === accountScope) return
@@ -188,7 +221,7 @@ export function GlobalEntityDialogs() {
       setAccountTxs([])
       setAccountTotal(0)
       setAccountOffset(0)
-      void loadAccountTxs(account.name, next, 0)
+      void loadAccountTxs(account.id, next, 0)
     },
     [account, accountScope, loadAccountTxs],
   )
@@ -386,17 +419,23 @@ export function GlobalEntityDialogs() {
     [],
   )
 
+  const closeAccount = useCallback(() => {
+    accountTxSeq.current += 1
+    accountRefreshSeq.current += 1
+    creditStatementSeq.current += 1
+    setAccount(null)
+    setCreditStatement(null)
+    setCreditStatementLoading(false)
+    setCreditStatementError(false)
+  }, [])
+
   const handleSetupCreditDates = useCallback(
     (target: WorkspaceAccount, focusField: AccountEditFocusField) => {
-      creditStatementSeq.current += 1
-      setAccount(null)
-      setCreditStatement(null)
-      setCreditStatementLoading(false)
-      setCreditStatementError(false)
+      closeAccount()
       dispatchOpenEditAccount(target, focusField)
       navigate('/app/accounts')
     },
-    [navigate],
+    [closeAccount, navigate],
   )
 
   const handleJumpToTransactions = useCallback(
@@ -423,6 +462,7 @@ export function GlobalEntityDialogs() {
     <>
       <TransactionDetailDialog
         tx={tx}
+        canManage={ledgers.find((ledger) => ledger.ledger_id === tx?.ledger_id)?.role !== 'viewer'}
         tags={tagsDict}
         onClose={() => setTx(null)}
         onEdit={handleEditTx}
@@ -447,14 +487,8 @@ export function GlobalEntityDialogs() {
         }
         onPreviewAttachment={previewAttachment}
         resolveAttachmentPreviewUrl={ref => resolvePreview(ref.cloudFileId || '')}
-        onClose={() => {
-          creditStatementSeq.current += 1
-          setAccount(null)
-          setCreditStatement(null)
-          setCreditStatementLoading(false)
-          setCreditStatementError(false)
-        }}
-        onLoadMore={(name, off) => void loadAccountTxs(name, accountScope, off)}
+        onClose={closeAccount}
+        onLoadMore={(id, off) => void loadAccountTxs(id, accountScope, off)}
       />
       <CategoryDetailDialog
         onPreviewAttachment={previewAttachment}

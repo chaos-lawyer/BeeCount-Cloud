@@ -245,7 +245,8 @@ def verify(
         device_model=req.device_model,
         last_ip=request.client.host if request.client else None,
     )
-    token_response = _issue_tokens(db, user, device, client_type=req.client_type)
+    # Keep the client identity that started this login through the challenge.
+    token_response = _issue_tokens(db, user, device, client_type=payload["client_type"])
     db.commit()
     logger.info(
         "2fa.verify.success user=%s method=%s device=%s",
@@ -256,6 +257,7 @@ def verify(
         user=token_response.user,
         access_token=token_response.access_token,
         refresh_token=token_response.refresh_token,
+        statement_inbox_token=token_response.statement_inbox_token,
         expires_in=token_response.expires_in,
         device_id=token_response.device_id,
         scopes=token_response.scopes,

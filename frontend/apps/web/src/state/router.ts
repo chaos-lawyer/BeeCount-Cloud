@@ -13,6 +13,7 @@ export type AppRoute =
 export const APP_SECTIONS: AppSection[] = [
   'transactions',
   'recurring',
+  'reconciliation',
   'calendar',
   'attachments',
   'accounts',
@@ -195,6 +196,9 @@ export function parseRoute(pathname: string): AppRoute {
   ) {
     return { kind: 'app', ledgerId: '', section: parseRootSection(parts.slice(1)) }
   }
+  if (parts[1] === 'reconciliation') {
+    return { kind: 'app', ledgerId: '', section: 'reconciliation' }
+  }
   if (parts[1] === 'import') {
     return { kind: 'app', ledgerId: '', section: 'import' }
   }
@@ -252,5 +256,7 @@ export function routePath(route: AppRoute): string {
       return '/app/admin/data-cleanup'
     case 'import':
       return '/app/import'
+    case 'reconciliation':
+      return '/app/reconciliation'
   }
 }

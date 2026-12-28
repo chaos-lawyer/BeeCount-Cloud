@@ -222,7 +222,14 @@ def test_alembic_0029_upgrade_downgrade(monkeypatch, tmp_path):
     cfg.set_main_option("sqlalchemy.url", db_url)
 
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["0033_account_brand_icon"]
+    assert script.get_heads() == ["0035_merge_accounts_statements"]
+    assert set(script.get_revision("0035_merge_accounts_statements").down_revision) == {
+        "0033_account_brand_icon", "0034_statement_mailbox"
+    }
+    assert script.get_revision("0033_account_brand_icon").down_revision == "0032_settlement_receipt_index"
+    assert script.get_revision("0032_settlement_receipt_index").down_revision == "0031_merge_finance_and_reminders"
+    assert script.get_revision("0034_statement_mailbox").down_revision == "0033_statement_reconciliation"
+    assert script.get_revision("0033_statement_reconciliation").down_revision == "0032_mcp_oauth"
     rev_0029 = script.get_revision("0029_account_exclude_from_total")
     assert rev_0029 is not None
     assert rev_0029.down_revision == "0028_account_billing_day_rule"
@@ -232,6 +239,9 @@ def test_alembic_0029_upgrade_downgrade(monkeypatch, tmp_path):
     rev_0030_fin = script.get_revision("0030_tx_financial_details")
     assert rev_0030_fin is not None
     assert rev_0030_fin.down_revision == "0029_account_exclude_from_total"
+    rev_0032 = script.get_revision("0032_mcp_oauth")
+    assert rev_0032 is not None
+    assert rev_0032.down_revision == "0031_merge_finance_and_reminders"
 
     # 1) 升到 0028，插入一条既有用户与账户行
     alembic_command.upgrade(cfg, "0028_account_billing_day_rule")
@@ -314,8 +324,8 @@ def test_alembic_0029_upgrade_downgrade(monkeypatch, tmp_path):
         engine.dispose()
 
 
-@pytest.mark.parametrize("starting_schema", ["finance", "reminders", "former_linear"])
-def test_alembic_merges_released_finance_and_reminders(monkeypatch, tmp_path, starting_schema):
+@pytest.mark.parametrize("starting_schema", ["finance", "reminders", "former_linear", "icons", "mailbox"])
+def test_alembic_merges_released_schemas(monkeypatch, tmp_path, starting_schema):
     repo_root = Path(__file__).resolve().parent.parent
     db_url = f"sqlite:///{tmp_path / 'released.db'}"
     monkeypatch.setattr(get_settings(), "database_url", db_url)
@@ -323,8 +333,13 @@ def test_alembic_merges_released_finance_and_reminders(monkeypatch, tmp_path, st
     cfg.set_main_option("script_location", str(repo_root / "alembic"))
 
     finance = "0030_tx_financial_details"
-    reminders = "0030_annual_reminders"
-    starting_revision = reminders if starting_schema == "reminders" else finance
+    starting_revision = {
+        "finance": finance,
+        "former_linear": finance,
+        "reminders": "0030_annual_reminders",
+        "icons": "0033_account_brand_icon",
+        "mailbox": "0034_statement_mailbox",
+    }[starting_schema]
     if starting_schema == "former_linear":
         alembic_command.upgrade(cfg, "0031_merge_finance_and_reminders")
         # The previous build installed both schemas and recorded only finance.
@@ -348,10 +363,20 @@ def test_alembic_merges_released_finance_and_reminders(monkeypatch, tmp_path, st
         schema = sa.inspect(engine)
         assert schema.has_table("annual_reminders")
         assert schema.has_table("qianji_migration_records")
+        assert schema.has_table("bank_statements")
+        assert schema.has_table("statement_lines")
+        assert schema.has_table("statement_receipts")
+        assert schema.has_table("statement_mailboxes")
+        assert schema.has_table("oauth_clients")
+        assert schema.has_table("oauth_tokens")
+        assert "brand_icon" in {column["name"] for column in schema.get_columns("user_account_projection")}
+        assert "ix_read_tx_settlement_origin_time" in {
+            index["name"] for index in schema.get_indexes("read_tx_projection")
+        }
         assert "financial_details" in {column["name"] for column in schema.get_columns("read_tx_projection")}
         with engine.connect() as conn:
             assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-                "0033_account_brand_icon"
+                "0035_merge_accounts_statements"
             )
             if starting_schema != "finance":
                 assert conn.execute(text("SELECT shown_year FROM annual_reminders")).scalar_one() == 2026

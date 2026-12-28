@@ -1,0 +1,144 @@
+import { authedGet, authedPost, authedPostForm, authedPut } from './http'
+
+export type StatementMailbox = { enabled: false } | {
+  enabled: true
+  state: 'waiting' | 'checking' | 'ok' | 'auth_error' | 'error'
+  last_checked_at: string | null
+  skipped: number
+  added: number
+}
+
+export type StatementSummary = {
+  id: string
+  source?: 'imap' | 'upload'
+  bank: string
+  bank_code: string
+  period_start: string
+  period_end: string
+  currency: string
+  opening_minor: number
+  closing_minor: number
+  computed_minor: number
+  verified: boolean
+  status: 'unbound' | 'pending' | 'complete' | 'conflict' | 'invalid'
+  total: number
+  processed: number
+  version: number
+  ledger_id: string | null
+  bindings: Record<string, string>
+  uploaded_at: string
+}
+
+export type StatementTx = {
+  id: string
+  revision: number
+  type: string
+  date: string
+  time?: string
+  amount_minor: number
+  note: string | null
+  account_id: string | null
+  account_name: string | null
+  from_account_name?: string | null
+  from_account_id?: string | null
+  category_name: string | null
+  category_id: string | null
+  editable: boolean
+  reason: string
+}
+
+export type ReconciliationField = 'amount' | 'date' | 'account' | 'category'
+export type StatementAction = 'link' | 'create' | 'update' | 'ignore'
+export type StatementDraft = {
+  action?: StatementAction | null
+  /** null uses the import suggestion. An empty string explicitly clears the note. */
+  draft_note?: string | null
+  write_note?: boolean
+  tx_id?: string | null
+  revision?: number | null
+  fields?: ReconciliationField[]
+  date?: string | null
+  category_id?: string | null
+  from_account_id?: string | null
+  original_id?: string | null
+  reason?: string | null
+}
+
+export type StatementDrafts = Record<string, StatementDraft | null>
+export type StatementLine = {
+  id: string
+  date: string | null
+  posted: string
+  last4: string
+  description: string
+  note: string
+  /** Positive is a charge, negative reduces the credit card debt. */
+  amount_minor: number
+  kind: 'expense' | 'refund' | 'repayment' | 'installment' | 'interest' | 'adjustment' | 'reference' | 'unknown'
+  included: boolean
+  match: 'unbound' | 'exact' | 'different' | 'multiple' | 'missing' | 'reference' | 'special'
+  candidates: StatementTx[]
+  draft: StatementDraft | null
+  result: StatementDraft | null
+  current_tx: StatementTx | null
+  stale: boolean
+}
+
+export type StatementDetail = StatementSummary & {
+  last_change_id?: number
+  lines: StatementLine[]
+  accounts: {
+    id: string
+    name: string
+    currency: string
+    account_type: string
+    bank_name: string | null
+    card_last_four: string | null
+  }[]
+  categories: { id: string; name: string; kind: string }[]
+  ledgers: { id: string; name: string }[]
+  ledger_only: StatementTx[]
+}
+
+export type StatementPreview = {
+  preview_id: string
+  items: {
+    line_id: string
+    action: StatementAction
+    before: StatementTx | null
+    after: StatementTx | null
+  }[]
+  impacts: Record<string, number>
+}
+
+const base = '/reconciliation/statements'
+const path = (id: string) => `${base}/${encodeURIComponent(id)}`
+const timeout = () => AbortSignal.timeout(30_000)
+
+export const reconciliation = {
+  mailbox: (token: string) => authedGet<StatementMailbox>('/reconciliation/mailbox', token, timeout()),
+  checkMailbox: (token: string) =>
+    authedPost<StatementMailbox>('/reconciliation/mailbox/check', token, {}, undefined, AbortSignal.timeout(120_000)),
+  list: (token: string) => authedGet<StatementSummary[]>(base, token, timeout()),
+  detail: (token: string, id: string) => authedGet<StatementDetail>(path(id), token, timeout()),
+  upload(token: string, file: File) {
+    const body = new FormData()
+    body.append('file', file)
+    return authedPostForm<StatementSummary & { duplicate: boolean }>('/reconciliation/uploads', token, body, timeout())
+  },
+  bind: (token: string, id: string, version: number, ledger_id: string, bindings: Record<string, string>) =>
+    authedPut<StatementDetail>(path(id) + '/bindings', token, { version, ledger_id, bindings }, timeout()),
+  drafts: (token: string, id: string, version: number, drafts: StatementDrafts) =>
+    authedPut<{ version: number }>(path(id) + '/draft', token, { version, drafts }, timeout()),
+  search(token: string, id: string, q: string, original = false) {
+    return authedPost<StatementTx[]>(path(id) + '/transactions/search', token, { q, original }, undefined, timeout())
+  },
+  preview: (token: string, id: string, version: number, line_ids: string[]) =>
+    authedPost<StatementPreview>(path(id) + '/preview', token, { version, line_ids }, undefined, timeout()),
+  commit: (token: string, id: string, version: number, line_ids: string[], preview_id: string, key: string) =>
+    authedPost<{ version: number; processed: number; change_id: number | null }>(
+      path(id) + '/commit', token, { version, line_ids, preview_id }, key, timeout(),
+    ),
+  reopen: (token: string, id: string, version: number, line_ids: string[]) =>
+    authedPost<StatementDetail>(path(id) + '/reopen', token, { version, line_ids }, undefined, timeout()),
+}

@@ -5,6 +5,7 @@ import {
   BookOpen,
   Bot,
   Brush,
+  ClipboardCheck,
   Info,
   Key,
   Languages,
@@ -139,6 +140,9 @@ export function AvatarDropdown({
           </MenuButton>
           <MenuButton icon={Repeat2} active={currentSection === 'recurring'} onClick={() => onNavigate('recurring')}>
             {t('nav.recurring')}
+          </MenuButton>
+          <MenuButton icon={ClipboardCheck} active={currentSection === 'reconciliation'} onClick={() => onNavigate('reconciliation')}>
+            {t('nav.reconciliation')}
           </MenuButton>
           <MenuButton
             icon={BookOpen}

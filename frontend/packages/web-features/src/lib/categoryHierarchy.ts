@@ -34,3 +34,17 @@ export function groupCategories<T extends CategoryLink>(rows: readonly T[]) {
   }
   return { topLevels, childrenByParent }
 }
+
+/** 记账默认分类与选择器共用同一套分组和排序。 */
+export function categoryPickerGroups<T extends ReadCategory>(
+  rows: readonly T[],
+  kind: 'expense' | 'income',
+) {
+  const groups = groupCategories(rows.filter((row) => row.kind === kind))
+  const compare = (a: T, b: T) =>
+    (a.sort_order ?? 0) - (b.sort_order ?? 0) ||
+    (a.name || '').localeCompare(b.name || '')
+  groups.topLevels.sort(compare)
+  for (const children of Object.values(groups.childrenByParent)) children.sort(compare)
+  return groups
+}
