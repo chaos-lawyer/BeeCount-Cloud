@@ -140,15 +140,23 @@ def transaction_page(db: Session, query: Select, *, grouped: bool, offset: int, 
     order = (Tx.happened_at.desc(), Tx.tx_index.desc(), Tx.ledger_id, Tx.sync_id.desc())
     members = _members(db, query) if grouped else None
     if members is not None:
-        # Apply pagination only after choosing group leaders. Never split a batch,
-        # even when its size is greater than the page limit.
-        # SQLite can index this join instead of scanning all hidden members
-        # for every ordinary transaction in a multi-ledger page.
+        # Subtract membership as a set before pagination. A left anti-join
+        # can make SQLite rescan every grouped receipt for each transaction.
         m = members.c
-        query = query.outerjoin(
-            members, and_(Tx.ledger_id == m.ledger_id, Tx.sync_id == m.sync_id)
-        ).where(m.sync_id.is_(None))
-    total = int(db.scalar(query.with_only_columns(func.count(), maintain_column_froms=True)) or 0)
+        visible_keys = (
+            query.with_only_columns(Tx.ledger_id, Tx.sync_id)
+            .except_(select(m.ledger_id, m.sync_id))
+            .cte("visible_transactions")
+        )
+        visible_columns = visible_keys.c
+        total_query = select(func.count()).select_from(visible_keys)
+        query = select(Tx).join(
+            visible_keys,
+            and_(Tx.ledger_id == visible_columns.ledger_id, Tx.sync_id == visible_columns.sync_id),
+        )
+    else:
+        total_query = query.with_only_columns(func.count(), maintain_column_froms=True)
+    total = int(db.scalar(total_query) or 0)
     rows = list(db.scalars(query.order_by(*order).offset(offset).limit(limit)))
     visible = len(rows)
     groups: dict[Key, list[int]] = {}
