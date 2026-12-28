@@ -152,7 +152,7 @@ jobs:
           # 都读不到上个 tag 存的缓存,等于每次发版全量冷构建。存到 Docker Hub
           # 的 buildcache tag 后跨 tag / 跨 dispatch 通用,换 tag 也能命中。
           cache-from: type=registry,ref=${{ env.IMAGE_NAME }}:buildcache
-          cache-to: type=registry,ref=${{ env.IMAGE_NAME }}:buildcache,mode=max
+          cache-to: type=registry,ref=${{ env.IMAGE_NAME }}:buildcache,mode=max,ignore-error=true
 
       - name: Generate release notes (tag push only)
         if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}
