@@ -680,36 +680,57 @@ def list_budgets_usage(
 
         cursor = reserve_cursor(db, ledger.id, end)
 
-    items: list[ReadBudgetUsageItemOut] = []
-    for b in dedup.values():
-        # 预算金额本身是账本本位币,用量必须同计量单位:
-        # 折本位币口径(0018)读 native_amount,NULL 回退 amount。
-        base_q = select(func.coalesce(func.sum(
-            settled_expense_column()
-        ), 0.0)).where(
+    usage_by_category: dict[str | None, float] = {}
+    total_used_raw = 0.0
+    if dedup:
+        from ...services.financial_details import allocated_amounts
+
+        # Aggregate ordinary expenses in SQL. Only split rows need a per-line
+        # distribution, still within this ledger and period, without N+1 reads.
+        criteria = (
             ReadTxProjection.ledger_id == ledger.id,
             ReadTxProjection.tx_type == "expense",
             ReadTxProjection.happened_at >= start,
             ReadTxProjection.happened_at < end,
-            # D2: 预算用量仅看 exclude_from_budget,与 exclude_from_stats 独立。
-            # 标记排除预算的交易不计入用量(total + category 共用此 base_q)。
             ReadTxProjection.exclude_from_budget == sa_false(),
+            (ReadTxProjection.native_amount.is_not(None)
+             | (func.upper(func.coalesce(ReadTxProjection.currency_code, "")).in_(("", (ledger.currency or "CNY").upper())))),
             ~pending_reimbursement_column(),
         )
-        if (b.budget_type or "total") == "category" and b.category_sync_id:
-            # parent + 所有 parent_sync_id 指向它的子分类
-            child_ids = list(db.scalars(
-                select(UserCategoryProjection.sync_id).where(
-                    UserCategoryProjection.user_id == ledger.user_id,
-                    UserCategoryProjection.parent_sync_id == b.category_sync_id,
-                )
-            ).all())
-            ids = [b.category_sync_id, *child_ids]
-            base_q = base_q.where(ReadTxProjection.category_sync_id.in_(ids))
+        split = ReadTxProjection.financial_details["splits"].as_string().is_not(None)
+        grouped_rows = db.execute(
+            select(
+                ReadTxProjection.category_sync_id,
+                func.coalesce(func.sum(settled_expense_column()), 0.0),
+            ).where(*criteria, ~split).group_by(ReadTxProjection.category_sync_id)
+        )
+        for cat_id, amount in grouped_rows:
+            val = float(amount or 0.0)
+            usage_by_category[cat_id] = val
+            total_used_raw += val
+        for detail, gross, net in db.execute(
+            select(ReadTxProjection.financial_details,
+                   func.coalesce(ReadTxProjection.native_amount, ReadTxProjection.amount),
+                   settled_expense_column()).where(*criteria, split)
+        ):
+            total_used_raw += net
+            parts = detail["splits"]
+            for part, value in zip(parts, allocated_amounts(parts, net, gross, detail.get("refund_category_id"))):
+                key = part["category_id"]
+                usage_by_category[key] = usage_by_category.get(key, 0.0) + value
 
-        # 尾差修整(issue #165):SQLite REAL SUM 直出会有分以下尾差,
-        # 预算用量按账本币种精度舍入后再返回。
-        used = round_currency_amount(float(db.scalar(base_q) or 0.0), ledger.currency)
+    children_by_parent: dict[str, set[str]] = {}
+    for key, parent_id in db.execute(select(UserCategoryProjection.sync_id, UserCategoryProjection.parent_sync_id).where(
+        UserCategoryProjection.user_id == ledger.user_id, UserCategoryProjection.parent_sync_id.is_not(None)
+    )):
+        children_by_parent.setdefault(parent_id, set()).add(key)
+    items: list[ReadBudgetUsageItemOut] = []
+    for b in dedup.values():
+        raw_used = total_used_raw
+        if (b.budget_type or "total") == "category" and b.category_sync_id:
+            ids = {b.category_sync_id, *children_by_parent.get(b.category_sync_id, set())}
+            raw_used = sum(usage_by_category.get(key, 0.0) for key in ids)
+        used = round_currency_amount(raw_used, ledger.currency)
         items.append(ReadBudgetUsageItemOut(budget_id=b.sync_id, used=abs(used)))
 
     if include_recurring:

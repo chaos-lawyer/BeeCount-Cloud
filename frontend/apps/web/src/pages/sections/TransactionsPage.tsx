@@ -1,3 +1,4 @@
+import { selectionLimit, selectionSnapshot, transactionQuery } from '../../lib/transactionSelection'
 import { financialAmounts, transactionEditDraft, transactionLinks } from '@beecount/web-features'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate as useNavigateRR, useSearchParams } from 'react-router-dom'
@@ -54,7 +55,7 @@ import {
 
 import {
   ApiError,
-  batchDeleteTransactions,
+  batchDeleteTransactions, batchEditTransactions, type BatchEdit,
   downloadAttachment,
   type AttachmentRef,
   type ReadAccount,
@@ -102,6 +103,8 @@ import {
 import { useAttachmentPreview } from '../../context/AttachmentPreviewContext'
 import { useAttachmentCache } from '../../context/AttachmentCacheContext'
 import { ReimbursementDialog } from '../../components/tx-batch/ReimbursementDialog'
+import { SavedFilters } from '../../components/tx-batch/SavedFilters'
+import { BatchEditDialog } from '../../components/tx-batch/BatchEditDialog'
 import { BatchDeleteDialog } from '../../components/tx-batch/BatchDeleteDialog'
 import { SelectionToolbar } from '../../components/tx-batch/SelectionToolbar'
 import { localizeError } from '../../i18n/errors'
@@ -129,10 +132,13 @@ type PendingDelete =
 // token / activeLedgerId / onLogout 全走 Auth/Ledgers context,route.section
 // 固定为 'transactions'(外层 react-router 已经按 path 分派好了)。
 
+const reviewFilters = ['unattached_card', 'unclassified', 'pending'] as const
+
 type TxFilter = {
+  review: string
   q: string
   txType: '' | 'expense' | 'income' | 'transfer'
-  accountName: string
+  accountSyncId: string
   /** 金额下限(含),空字符串 = 不限。string 形式存以便绑 input,提交时转 number。 */
   amountMin: string
   /** 金额上限(含)。 */
@@ -161,8 +167,9 @@ const TX_FILTER_STORAGE_PREFIX = 'beecount:web:txFilter:v2'
 function defaultTxFilter(): TxFilter {
   return {
     q: '',
+    review: '',
     txType: '',
-    accountName: '',
+    accountSyncId: '',
     amountMin: '',
     amountMax: '',
     dateFrom: '',
@@ -200,7 +207,8 @@ function parseStoredTxFilter(raw: string | null): TxFilter | null {
     return {
       q: typeof parsed.q === 'string' ? parsed.q : '',
       txType: normalizedTxType,
-      accountName: typeof parsed.accountName === 'string' ? parsed.accountName : '',
+      review: reviewFilters.find(key => key === parsed.review) || '',
+      accountSyncId: typeof parsed.accountSyncId === 'string' ? parsed.accountSyncId : '',
       amountMin: typeof parsed.amountMin === 'string' ? parsed.amountMin : '',
       amountMax: typeof parsed.amountMax === 'string' ? parsed.amountMax : '',
       dateFrom: typeof parsed.dateFrom === 'string' ? parsed.dateFrom : '',
@@ -402,9 +410,12 @@ export function TransactionsPage() {
   // CSS gating,小屏既不暴露入口也无法切换。Esc 退出 + 当前页 ledger 切换
   // 时自动清空。lastClickIndex 用于 ⇧ + Click 范围选(Gmail 风格)。
   const [selectionMode, setSelectionMode] = useState(false)
-  const [selectedTxIds, setSelectedTxIds] = useState<Set<string>>(new Set())
+  const [selectedRows, setSelectedRows] = useState<Map<string, ReadTransaction>>(new Map())
+  const selectedTxIds = useMemo(() => new Set(selectedRows.keys()), [selectedRows])
   const lastClickIndexRef = useRef<number | null>(null)
   const [reimburseOpen, setReimburseOpen] = useState(false)
+  const [compactTable, setCompactTable] = useState(false)
+  const [batchEditOpen, setBatchEditOpen] = useState(false)
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false)
   const [batchSaving, setBatchSaving] = useState(false)
 
@@ -428,7 +439,8 @@ export function TransactionsPage() {
     txUserId,
     listQuery,
     txFilterApplied.txType,
-    txFilterApplied.accountName,
+    txFilterApplied.review,
+    txFilterApplied.accountSyncId,
     txFilterApplied.categorySyncId,
     txFilterApplied.directOnly,
     txFilterApplied.tagSyncId,
@@ -590,13 +602,11 @@ export function TransactionsPage() {
   ])
   const txWriteTags =
     txIsSharedEditor && sharedBundle ? sharedAsRead.tags : txDictionaryTags
-  const txFilterAccountOptions = useMemo(
-    () =>
-      [...new Set(accounts.map((row) => (row.name || '').trim()).filter((value) => value.length > 0))].sort((a, b) =>
-        a.localeCompare(b)
-      ),
-    [accounts]
-  )
+  const txFilterAccountOptions = useMemo(() => {
+    const source = txIsSharedEditor && sharedBundle ? sharedAsRead.accounts : accounts
+    return [...new Map(source.filter(row => row.id && row.name).map(row => [row.id, row])).values()]
+      .sort((a, b) => a.name.localeCompare(b.name))
+  }, [txIsSharedEditor, sharedBundle, sharedAsRead.accounts, accounts])
   // visibleNavGroups 已搬到 AppHeader。
   // headerCoreItems / headerMoreGroups / avatarMenuItems / moreMenuActive
   // 已搬到 AppHeader。visibleNavGroups 目前还没人用到,保留 —— 后续如有
@@ -684,38 +694,10 @@ export function TransactionsPage() {
       // An earlier navigation or refresh callback can resume after the active filters change.
       if (txRequest.current.scope !== txReadScope) return
       const sequence = ++txRequest.current.sequence
-      // 把 filter draft / 应用值里 stringy 的字段转成 server 期望的形式:
-      //   - amountMin/Max: '' → undefined,'12.5' → 12.5
-      //   - dateFrom: 'YYYY-MM-DD' → ISO datetime 当天 00:00 (UTC)
-      //   - dateTo:   'YYYY-MM-DD' → ISO datetime **次日** 00:00 (UTC),
-      //     server 端用 happened_at < date_to,正好覆盖整个 dateTo 当天
-      const minNum = Number(txFilterApplied.amountMin || '')
-      const maxNum = Number(txFilterApplied.amountMax || '')
-      const dateFromIso = txFilterApplied.dateFrom
-        ? new Date(`${txFilterApplied.dateFrom}T00:00:00`).toISOString()
-        : undefined
-      const dateToIso = txFilterApplied.dateTo
-        ? (() => {
-            const d = new Date(`${txFilterApplied.dateTo}T00:00:00`)
-            d.setDate(d.getDate() + 1)
-            return d.toISOString()
-          })()
-        : undefined
-
       const [txPageResult, accountRows, categoryRows, tagRows] = await Promise.all([
         fetchWorkspaceTransactions(token, {
           ledgerId: ledgerId || undefined,
-          userId: txUserId,
-          q: listQuery || undefined,
-          txType: txFilterApplied.txType || undefined,
-          accountName: txFilterApplied.accountName || undefined,
-          categorySyncId: txFilterApplied.categorySyncId || undefined,
-          directOnly: txFilterApplied.directOnly || undefined,
-          tagSyncId: txFilterApplied.tagSyncId || undefined,
-          amountMin: Number.isFinite(minNum) && txFilterApplied.amountMin ? minNum : undefined,
-          amountMax: Number.isFinite(maxNum) && txFilterApplied.amountMax ? maxNum : undefined,
-          dateFrom: dateFromIso,
-          dateTo: dateToIso,
+          ...transactionQuery(txFilterApplied, listQuery, txUserId),
           // Batch actions must select real IDs, never a group representative.
           groupReimbursements: !selectionMode,
           limit: txPageSize,
@@ -1023,7 +1005,7 @@ export function TransactionsPage() {
       setTxPage(1)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeLedgerId, listUserFilter, listQuery, txFilterApplied.txType, txFilterApplied.accountName, route.section])
+  }, [activeLedgerId, listUserFilter, listQuery, txFilterApplied.txType, txFilterApplied.accountSyncId, route.section])
 
   useEffect(() => {
     if (route.section !== 'transactions' || !isAdminResolved) return
@@ -1168,13 +1150,14 @@ export function TransactionsPage() {
     }
   }
 
-  const activeTxQuery = listQuery || txFilterApplied.q
+  const activeTxQuery = listQuery
   // 任何 filter 字段非空 = 1 个激活点。按钮上小圆点徽章靠它显隐;计数本身
   // 不展示具体数字(够用即可,具体是哪几个看 dialog 里勾选状态)。
   const txFilterActiveCount =
     Number(Boolean(activeTxQuery)) +
+    Number(Boolean(txFilterApplied.review)) +
     Number(Boolean(txFilterApplied.txType)) +
-    Number(Boolean(txFilterApplied.accountName)) +
+    Number(Boolean(txFilterApplied.accountSyncId)) +
     Number(Boolean(txFilterApplied.amountMin)) +
     Number(Boolean(txFilterApplied.amountMax)) +
     Number(Boolean(txFilterApplied.dateFrom)) +
@@ -1183,12 +1166,12 @@ export function TransactionsPage() {
     Number(Boolean(txFilterApplied.tagSyncId))
 
   const onOpenTxFilter = () => {
-    // draft 必须 mirror 全部 applied 字段(原版只搬 q/txType/accountName,
+    // draft 必须 mirror 全部 applied 字段(原版只搬 q/txType/accountSyncId,
     // 现在加了 amount/date/category/tag,漏一个就会被默认空值覆盖,等于关闭
     // 弹窗就把已应用过滤丢了)。
     setTxFilterDraft({
       ...txFilterApplied,
-      q: listQuery || txFilterApplied.q,
+      q: listQuery,
     })
     setTxFilterOpen(true)
   }
@@ -1477,158 +1460,141 @@ export function TransactionsPage() {
   const showTxFilter = route.section === 'transactions'
 
   // ──────────────── 批量选择 ────────────────
-  // 切账本 / 离开交易页 / 修改 filter 时清空 selection,避免选中态横跨上下文
-  // 后用户操作错对象。dataset 变了再保留 selection 没意义。
-  useEffect(() => {
-    setSelectionMode(false)
-    setSelectedTxIds(new Set())
-    lastClickIndexRef.current = null
-  }, [route.section, activeLedgerId])
-
-  // 当前可见行(分页 / 当前 page),用于「全选当前页」+ 范围选 ⇧ + Click
-  const visibleTxIds = useMemo(() => transactions.map((t) => t.id), [transactions])
-  const allVisibleSelected =
-    selectionMode &&
-    visibleTxIds.length > 0 &&
-    visibleTxIds.every((id) => selectedTxIds.has(id))
-
-  const enterSelection = useCallback((seedId?: string) => {
-    setSelectionMode(true)
-    if (seedId) setSelectedTxIds(new Set([seedId]))
-    else setSelectedTxIds(new Set())
-    lastClickIndexRef.current = null
-  }, [])
+  // Pagination/search may hide rows, but never alter their identity, amount or revision.
+  const scopeReady = txResult?.scope === txReadScope
+  const selection = useMemo(() => selectionSnapshot(selectedRows, transactions), [selectedRows, transactions])
+  const allVisibleSelected = transactions.length > 0 && transactions.every(row => selectedRows.has(row.id))
+  const selectionCurrency = ledgers.find(ledger => ledger.ledger_id === activeLedgerId)?.currency || 'CNY'
 
   const exitSelection = useCallback(() => {
+    setBatchEditOpen(false)
+    setBatchDeleteOpen(false)
     setSelectionMode(false)
-    setSelectedTxIds(new Set())
+    setSelectedRows(new Map())
     lastClickIndexRef.current = null
   }, [])
 
-  const handleToggleSelect = useCallback(
-    (row: ReadTransaction, event: React.MouseEvent) => {
-      const id = row.id
-      const idx = visibleTxIds.indexOf(id)
-      const isShift = event.shiftKey && lastClickIndexRef.current !== null && idx >= 0
-      const isMeta = event.metaKey || event.ctrlKey
-
-      setSelectedTxIds((prev) => {
-        const next = new Set(prev)
-        if (isShift) {
-          // 范围选:从 lastClickIndex 到 idx,全部加入(GitHub / Gmail 风格)
-          const start = Math.min(lastClickIndexRef.current!, idx)
-          const end = Math.max(lastClickIndexRef.current!, idx)
-          for (let i = start; i <= end; i++) {
-            const vid = visibleTxIds[i]
-            if (vid) next.add(vid)
-          }
-        } else if (isMeta) {
-          // 增量切换 —— 仅当前行
-          if (next.has(id)) next.delete(id)
-          else next.add(id)
-        } else {
-          // 普通点击 → 切换当前行
-          if (next.has(id)) next.delete(id)
-          else next.add(id)
-        }
-        return next
-      })
-      if (idx >= 0 && !isShift) lastClickIndexRef.current = idx
-    },
-    [visibleTxIds],
-  )
-
-  const toggleSelectAllVisible = useCallback(() => {
-    if (allVisibleSelected) {
-      setSelectedTxIds((prev) => {
-        const next = new Set(prev)
-        for (const id of visibleTxIds) next.delete(id)
-        return next
-      })
-    } else {
-      setSelectedTxIds((prev) => {
-        const next = new Set(prev)
-        for (const id of visibleTxIds) next.add(id)
-        return next
-      })
-    }
-  }, [allVisibleSelected, visibleTxIds])
-
-  // Esc 退出选择模式
+  useEffect(exitSelection, [exitSelection, route.section, activeLedgerId, sessionUserId, txUserId])
   useEffect(() => {
-    if (!selectionMode) return
+    lastClickIndexRef.current = null
+  }, [txReadScope])
+
+  const enterSelection = () => {
+    if (activeLedgerId) setSelectionMode(true)
+  }
+
+  const selectRows = (rows: ReadTransaction[], remove: boolean) => {
+    if (!scopeReady || batchSaving || batchDeleteOpen) return
+    const next = new Map(selectedRows)
+    for (const row of rows) {
+      if (remove) next.delete(row.id)
+      else if (!next.has(row.id)) next.set(row.id, row)
+    }
+    if (next.size > selectionLimit) {
+      toast.error(t('txBatch.limit', { count: selectionLimit }))
+      return
+    }
+    setSelectedRows(next)
+  }
+
+  const handleToggleSelect = (row: ReadTransaction, event: React.MouseEvent) => {
+    const idx = transactions.findIndex(item => item.id === row.id)
+    if (!scopeReady || idx < 0) return
+    const start = lastClickIndexRef.current
+    if (event.shiftKey && start !== null) {
+      selectRows(transactions.slice(Math.min(start, idx), Math.max(start, idx) + 1), false)
+    } else {
+      selectRows([row], selectedRows.has(row.id))
+      lastClickIndexRef.current = idx
+    }
+  }
+
+  useEffect(() => {
+    if (!selectionMode || batchSaving || batchEditOpen || batchDeleteOpen || txFilterOpen) return
     const handler = (e: KeyboardEvent) => {
       if (e.key === 'Escape') exitSelection()
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [selectionMode, exitSelection])
+  }, [selectionMode, batchSaving, batchEditOpen, batchDeleteOpen, txFilterOpen, exitSelection])
 
-  const selectedTxList = useMemo(
-    () => transactions.filter((t) => selectedTxIds.has(t.id)),
-    [transactions, selectedTxIds],
-  )
-  // 已选合计金额:支出 - 收入(转账中性,不计入展示)。
-  // 跨账户合计属账本维度 → 折本位币口径:native_amount ?? amount(多币种账本
-  // 裸加原币会错;单币种 native===amount 结果不变)。
-  const selectedTotalAmount = useMemo(() => {
-    let sum = 0
-    for (const t of selectedTxList) {
-      const amt = Number(t.native_amount ?? t.amount) || 0
-      if (t.tx_type === 'expense') sum -= amt
-      else if (t.tx_type === 'income') sum += amt
-    }
-    return sum
-  }, [selectedTxList])
-
-  const handleBatchExport = useCallback(async () => {
-    if (!activeLedgerId) return
-    if (selectedTxIds.size === 0) return
+  const handleBatchExport = async () => {
+    if (!activeLedgerId || !selection.valid || !scopeReady || batchSaving) return
     setBatchSaving(true)
     try {
       await downloadWorkspaceTransactionsCsv(token, {
         ledgerId: activeLedgerId,
-        txIds: Array.from(selectedTxIds),
+        userId: txUserId,
+        txIds: selection.ids,
+        txRevisions: selection.revisions,
         lang: locale,
       })
       toast.success(t('export.csv.success'))
     } catch (err) {
-      toast.error(localizeError(err, t))
+      toast.error(err instanceof ApiError && err.code === 'REVISION_CONFLICT'
+        ? t('txBatch.changed') : localizeError(err, t))
     } finally {
       setBatchSaving(false)
     }
-  }, [activeLedgerId, selectedTxIds, token, locale, t, toast])
+  }
 
-  const handleBatchDeleteConfirm = useCallback(async () => {
-    if (!activeLedgerId) return
-    if (selectedTxIds.size === 0) return
+  const handleBatchEdit = async (patch: BatchEdit) => {
+    if (!activeLedgerId || !selection.valid || !scopeReady || batchSaving) return
+    setBatchSaving(true)
+    try {
+      await batchEditTransactions(token, activeLedgerId,
+        Object.fromEntries(selection.items.map(row => [row.id, row.revision!])), patch, selection.baseChangeId)
+      toast.success(t('txBatch.saved'))
+      exitSelection()
+      void onRefresh()
+    } catch (err) {
+      toast.error(err instanceof ApiError && (err.code === 'REVISION_CONFLICT' || err.code === 'WRITE_CONFLICT')
+        ? t('txBatch.changed') : localizeError(err, t))
+      void onRefresh()
+    } finally {
+      setBatchSaving(false)
+    }
+  }
+
+  const handleBatchDeleteConfirm = async () => {
+    if (!activeLedgerId || !selection.valid || !scopeReady || batchSaving) return
     setBatchSaving(true)
     try {
       const result = await batchDeleteTransactions(token, {
         ledgerId: activeLedgerId,
-        txIds: Array.from(selectedTxIds),
+        txIds: selection.ids,
+        baseChangeId: selection.baseChangeId,
+        expectedRevisions: Object.fromEntries(selection.items.map(row => [row.id, row.revision!])),
       })
       const deleted = result.deleted_tx_ids.length
       const failed = result.failed.length
       if (failed > 0) {
-        toast.error(
-          t('txBatch.deleteResult.partial', {
-            deleted,
-            failed,
-          }) as string,
-        )
+        if (deleted) {
+          toast.error(t('txBatch.deleteResult.partial', { deleted, failed }))
+        } else {
+          toast.error(t(result.failed.some(item => item.message === 'linked_receipts')
+            ? 'txBatch.linked' : 'txBatch.changed'))
+        }
+        setSelectedRows(new Map(selection.items.filter(row =>
+          result.failed.some(item => item.tx_id === row.id)).map(row => [row.id, row])))
+        setBatchDeleteOpen(false)
       } else {
         toast.success(t('txBatch.deleteResult.ok', { count: deleted }))
+        exitSelection()
       }
-      setBatchDeleteOpen(false)
-      exitSelection()
       void onRefresh()
     } catch (err) {
-      toast.error(localizeError(err, t))
+      if (err instanceof ApiError && (err.code === 'WRITE_CONFLICT' || err.code === 'REVISION_CONFLICT')) {
+        setBatchDeleteOpen(false)
+        toast.error(t('txBatch.changed'))
+        void onRefresh()
+      } else {
+        toast.error(localizeError(err, t))
+      }
     } finally {
       setBatchSaving(false)
     }
-  }, [activeLedgerId, selectedTxIds, token, t, toast, exitSelection])
+  }
   // ──────────────────────────────────────────
 
   return (
@@ -1701,39 +1667,14 @@ export function TransactionsPage() {
                     <Button
                       variant="outline"
                       className="h-9"
-                      disabled={exportingCsv}
+                      disabled={exportingCsv || !scopeReady}
                       onClick={async () => {
                         if (!activeLedgerId) return
                         setExportingCsv(true)
                         try {
-                          const filter = txFilterApplied
-                          // dateTo 是 YYYY-MM-DD 含整天 → 转成"次日 00:00 独占"
-                          let dateTo: string | undefined
-                          if (filter.dateTo) {
-                            const [y, m, d] = filter.dateTo.split('-').map(Number)
-                            const next = new Date(y, m - 1, d + 1)
-                            dateTo = next.toISOString()
-                          }
                           await downloadWorkspaceTransactionsCsv(token, {
                             ledgerId: activeLedgerId,
-                            dateFrom: filter.dateFrom
-                              ? new Date(filter.dateFrom + 'T00:00:00').toISOString()
-                              : undefined,
-                            dateTo,
-                            txType: filter.txType || undefined,
-                            // 头部 search bar (listQuery) 优先,跟列表一致;
-                            // filter.q 是 filter modal 里的备用关键词。
-                            q: listQuery || filter.q || undefined,
-                            accountName: filter.accountName || undefined,
-                            categorySyncId: filter.categorySyncId || undefined,
-                            directOnly: filter.directOnly || undefined,
-                            tagSyncId: filter.tagSyncId || undefined,
-                            amountMin: filter.amountMin
-                              ? Number(filter.amountMin)
-                              : undefined,
-                            amountMax: filter.amountMax
-                              ? Number(filter.amountMax)
-                              : undefined,
+                            ...transactionQuery(txFilterApplied, listQuery, txUserId),
                             lang: locale,
                           })
                           toast.success(t('export.csv.success'))
@@ -1745,7 +1686,7 @@ export function TransactionsPage() {
                       }}
                     >
                       <Download className="mr-1 h-3.5 w-3.5" />
-                      {exportingCsv ? t('export.csv.loading') : t('export.csv')}
+                      {exportingCsv ? t('export.csv.loading') : t('txBatch.exportFiltered')}
                     </Button>
                   </Tooltip>
                 ) : null}
@@ -1772,57 +1713,86 @@ export function TransactionsPage() {
                 ) : null}
                 </div>
               </div>
-              {txFilterApplied.categorySyncId ? (
-                <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-1 text-primary">
-                    <span>
-                      {(txFilterApplied.categoryName ||
-                        txWriteCategories.find((c) => c.id === txFilterApplied.categorySyncId)?.name ||
-                        categories.find((c) => c.id === txFilterApplied.categorySyncId)?.name ||
-                        txFilterApplied.categorySyncId) +
-                        (txFilterApplied.directOnly
-                          ? ` · ${t('analytics.category.unspecified')}`
-                          : '')}
-                    </span>
-                    <button
-                      type="button"
-                      aria-label={t('common.remove')}
-                      className="ml-0.5 rounded-full px-1 hover:bg-primary/20"
-                      onClick={() => {
-                        setTxFilterApplied((prev) => ({
-                          ...prev,
-                          categorySyncId: '',
-                          categoryName: '',
-                          directOnly: false,
-                        }))
-                        setTxFilterDraft((prev) => ({
-                          ...prev,
-                          categorySyncId: '',
-                          categoryName: '',
-                          directOnly: false,
-                        }))
-                        setTxPage(1)
-                        clearCategoryUrlParams()
-                      }}
-                    >
-                      ×
-                    </button>
-                  </span>
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
+                <div className="flex flex-wrap gap-1">
+                  {reviewFilters.map(key => <Button key={key} type="button" size="sm"
+                    variant={txFilterApplied.review === key ? 'default' : 'outline'} className="h-7 text-xs"
+                    aria-pressed={txFilterApplied.review === key} disabled={batchSaving}
+                    onClick={() => {
+                      const filter = { ...defaultTxFilter(), review: key === txFilterApplied.review ? '' : key }
+                      clearCategoryUrlParams()
+                      setTxFilterApplied(filter)
+                      setTxFilterDraft(filter)
+                      setListQuery('')
+                      setTxPage(1)
+                    }}>{t('txViews.' + key)}</Button>)}
                 </div>
-              ) : null}
+                <SavedFilters key={txFilterPersistKey} storageKey={txFilterPersistKey + ':saved'}
+                  ready={scopeReady && !batchSaving} query={JSON.stringify({ ...txFilterApplied, q: listQuery })}
+                  onApply={raw => {
+                    const filter = parseStoredTxFilter(raw)
+                    if (!filter) return
+                    clearCategoryUrlParams()
+                    setTxFilterApplied(filter)
+                    setTxFilterDraft(filter)
+                    setListQuery(filter.q)
+                    setTxPage(1)
+                  }} />
+                {selectedLedger && <Button type="button" variant="outline" size="sm" className="hidden h-7 text-xs md:inline-flex"
+                  aria-pressed={compactTable} onClick={() => setCompactTable(prev => !prev)}>
+                  {t(compactTable ? 'txViews.list' : 'txViews.compact')}
+                </Button>}
+              </div>
+              <div className="flex flex-wrap gap-2 text-xs empty:hidden">
+                {([
+                  ['accountSyncId', txFilterAccountOptions.find(row => row.id === txFilterApplied.accountSyncId)?.name || txFilterApplied.accountSyncId],
+                  ['txType', txFilterApplied.txType && t(`enum.txType.${txFilterApplied.txType}`)],
+                  ['categorySyncId', txFilterApplied.categorySyncId && (
+                    (txFilterApplied.categoryName || categories.find(row => row.id === txFilterApplied.categorySyncId)?.name || txFilterApplied.categorySyncId) +
+                    (txFilterApplied.directOnly ? ' · ' + t('analytics.category.unspecified') : ''))],
+                  ['tagSyncId', txFilterApplied.tagName || txFilterApplied.tagSyncId],
+                  ['dateFrom', txFilterApplied.dateFrom && '≥ ' + txFilterApplied.dateFrom],
+                  ['dateTo', txFilterApplied.dateTo && '≤ ' + txFilterApplied.dateTo],
+                  ['amountMin', txFilterApplied.amountMin && '≥ ' + txFilterApplied.amountMin],
+                  ['amountMax', txFilterApplied.amountMax && '≤ ' + txFilterApplied.amountMax],
+                ] as const).map(([field, label]) => label ? (
+                  <button key={field} type="button" aria-label={t('common.remove') + ' ' + label}
+                    className="mb-2 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-1"
+                    onClick={() => {
+                      const next = { ...txFilterApplied, [field]: '' }
+                      if (field === 'categorySyncId') {
+                        next.categoryName = ''
+                        next.directOnly = false
+                        clearCategoryUrlParams()
+                      }
+                      if (field === 'tagSyncId') next.tagName = ''
+                      setTxFilterApplied(next)
+                      setTxPage(1)
+                    }}>{label} ×</button>
+                ) : null)}
+              </div>
               {selectionMode ? (
                 <SelectionToolbar
                   selectedCount={selectedTxIds.size}
-                  totalCount={txTotal}
+                  hidden={selection.hidden}
+                  valid={selection.valid}
+                  onKeepVisible={() => setSelectedRows(new Map(selection.items
+                    .filter(row => transactions.some(item => item.id === row.id)).map(row => [row.id, row])))}
                   allVisibleSelected={allVisibleSelected}
-                  saving={batchSaving}
-                  onToggleAllVisible={toggleSelectAllVisible}
+                  saving={batchSaving || !scopeReady}
+                  onToggleAllVisible={() => selectRows(transactions, allVisibleSelected)}
+                  onEdit={() => setBatchEditOpen(true)}
                   onDelete={() => setBatchDeleteOpen(true)}
                   onExport={handleBatchExport}
                   onExit={exitSelection}
                 />
               ) : null}
+              {batchEditOpen && <BatchEditDialog
+                rows={selection.items} hidden={selection.hidden} categories={txWriteCategories} tags={txWriteTags}
+                disabled={batchSaving || !scopeReady || !selection.valid}
+                onClose={() => { if (!batchSaving) setBatchEditOpen(false) }} onApply={handleBatchEdit} />}
               <TransactionsPanel
+                tableCurrency={compactTable && selectedLedger ? selectedLedger.currency || 'CNY' : undefined}
                 baseCurrency={txWriteLedgerCurrency}
                 currencyRates={txCurrencyRates}
                 noteDisplayMode={profileMe?.appearance?.note_display_mode ?? 'category'}
@@ -1911,8 +1881,10 @@ export function TransactionsPage() {
               )}
               <BatchDeleteDialog
                 open={batchDeleteOpen}
-                count={selectedTxIds.size}
-                totalAmount={selectedTotalAmount}
+                items={selection.items}
+                hidden={selection.hidden}
+                currency={selectionCurrency}
+                valid={selection.valid && scopeReady}
                 saving={batchSaving}
                 onConfirm={handleBatchDeleteConfirm}
                 onClose={() => setBatchDeleteOpen(false)}
@@ -1985,11 +1957,11 @@ export function TransactionsPage() {
               <div className="space-y-1">
                 <Label>{t('shell.accountFilter')}</Label>
                 <Select
-                  value={txFilterDraft.accountName || '__all__'}
+                  value={txFilterDraft.accountSyncId || '__all__'}
                   onValueChange={(value) =>
                     setTxFilterDraft((prev) => ({
                       ...prev,
-                      accountName: value === '__all__' ? '' : value,
+                      accountSyncId: value === '__all__' ? '' : value,
                     }))
                   }
                 >
@@ -1998,8 +1970,8 @@ export function TransactionsPage() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="__all__">{t('shell.filter.all')}</SelectItem>
-                    {txFilterAccountOptions.map((name) => (
-                      <SelectItem key={name} value={name}>
+                    {txFilterAccountOptions.map(({ id, name }) => (
+                      <SelectItem key={id} value={id}>
                         {name}
                       </SelectItem>
                     ))}

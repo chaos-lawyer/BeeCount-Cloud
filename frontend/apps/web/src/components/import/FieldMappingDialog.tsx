@@ -43,6 +43,10 @@ const OPTIONAL_FIELDS: Array<keyof ImportFieldMapping> = [
   'from_account_name',
   'to_account_name',
   'currency',
+  'native_amount',
+  'source',
+  'order_id',
+  'merchant',
   'note',
 ]
 
@@ -89,7 +93,7 @@ export function FieldMappingDialog({
           <DialogTitle className="text-base">{t('import.mapping.title')}</DialogTitle>
         </DialogHeader>
 
-        <div className="space-y-3 px-6 py-5">
+        <div className="max-h-[60vh] space-y-3 overflow-y-auto px-6 py-5">
           <p className="text-[11px] text-muted-foreground">
             {t('import.mapping.hint')}
           </p>

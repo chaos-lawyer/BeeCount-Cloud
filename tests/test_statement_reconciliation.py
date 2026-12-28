@@ -150,14 +150,22 @@ def api():
     Base.metadata.create_all(engine)
     sessions = sessionmaker(engine, autoflush=False)
     with sessions.begin() as db:
+        # Flush parents first so the same fixture also works on databases
+        # that enforce immediate foreign keys (including PostgreSQL).
+        db.add_all([
+            User(id="owner", email="owner@example.test", password_hash="unused"),
+            User(id="other", email="other@example.test", password_hash="unused", is_admin=True),
+        ])
+        db.flush()
+        db.add_all([
+            Device(id="phone", user_id="owner"),
+            Ledger(id="L", external_id="mine", user_id="owner"),
+            Ledger(id="S", external_id="shared", user_id="owner"),
+            Ledger(id="T", external_id="theirs", user_id="other"),
+        ])
+        db.flush()
         db.add_all(
             [
-                User(id="owner", email="owner@example.test", password_hash="unused"),
-                User(id="other", email="other@example.test", password_hash="unused", is_admin=True),
-                Device(id="phone", user_id="owner"),
-                Ledger(id="L", external_id="mine", user_id="owner"),
-                Ledger(id="S", external_id="shared", user_id="owner"),
-                Ledger(id="T", external_id="theirs", user_id="other"),
                 LedgerMember(ledger_id="L", user_id="owner", role="owner"),
                 LedgerMember(ledger_id="S", user_id="owner", role="owner"),
                 LedgerMember(ledger_id="S", user_id="other", role="editor"),

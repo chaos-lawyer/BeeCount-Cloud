@@ -61,6 +61,9 @@ type CommonProps = {
   showTransactionTime?: boolean
   /** 账户详情中的转账金额按该账户显示正负方向；不传时显示交易金额。 */
   currentAccountId?: string
+  /** Single-ledger views can show explicit currency codes and missing conversions. */
+  ledgerCurrency?: string
+  extraMeta?: React.ReactNode
 }
 
 /**
@@ -93,11 +96,13 @@ export function TransactionRow({
   showLedger = false,
   noteDisplayMode = 'category',
   showTransactionTime = false,
-  currentAccountId
+  currentAccountId,
+  ledgerCurrency,
+  extraMeta,
 }: CommonProps) {
   const t = useT()
   if (row.reimbursement_group?.length) {
-    return <ReimbursementGroupRow members={row.reimbursement_group} compact={variant === 'compact'}
+    return <ReimbursementGroupRow ledgerCurrency={ledgerCurrency} members={row.reimbursement_group} compact={variant === 'compact'}
       showTime={showTransactionTime} showLedger={showLedger}
       onOpen={onSelect ? () => onSelect(row) : undefined} />
   }
@@ -113,13 +118,12 @@ export function TransactionRow({
   const transferIn = Boolean(currentAccountId && row.to_account_id === currentAccountId)
   const sign = row.tx_type === 'expense' ? '-' : row.tx_type === 'income' ? '+'
     : transferOut !== transferIn ? (transferOut ? '-' : '+') : ''
-  // 交易级多币种:折算快照存在且 ≠ 原币值 → 外币交易,金额旁标币种 + ≈ 折算行。
-  // 同币种交易 native === amount 恒成立,自然不显示;无需引入账本本位币 prop。
-  const isForeignCurrency =
-    !!row.currency_code &&
-    row.native_amount != null &&
-    row.native_amount !== row.amount
-  const categoryText = row.category_name || (row.tx_type === 'transfer' ? t('enum.txType.transfer') : '-')
+  const currency = row.currency_code?.toUpperCase() || ledgerCurrency
+  const isForeignCurrency = ledgerCurrency
+    ? currency !== ledgerCurrency.toUpperCase()
+    : !!currency && row.native_amount != null && row.native_amount !== row.amount
+  const fee = row.tx_type === 'transfer' ? row.financial_details?.fee_minor || 0 : 0
+  const categoryText = row.financial_details?.splits?.map(p => p.category_name).join(' + ') || row.category_name || (row.tx_type === 'transfer' ? t('enum.txType.transfer') : '-')
   const rowTitle = receiptTitle ? {
     primary: receiptTitle,
     parenNote: row.note || settlementOriginal(row)?.note,
@@ -289,7 +293,7 @@ export function TransactionRow({
           <span className={`font-mono tabular-nums font-bold ${amountClass} ${isCompact ? 'text-sm' : 'text-base'}`}>
             {sign}
             {/* 外币显示其币种符号(JP¥/US$…,与本位币一眼区分);本位币维持纯数字 */}
-            {isForeignCurrency ? currencySymbol(row.currency_code as string) : ''}
+            {ledgerCurrency ? `${currency} ` : isForeignCurrency ? currencySymbol(currency!) : ''}
             {row.amount.toLocaleString('zh-CN', {
               minimumFractionDigits: 2,
               maximumFractionDigits: 2
@@ -307,6 +311,15 @@ export function TransactionRow({
           {accountText && accountText !== '-' ? (
             <span className="truncate">· {accountText}</span>
           ) : null}
+          {ledgerCurrency && fee > 0 && (
+            <span className="tabular-nums">
+              {t('recording.fee')} {currency} {(fee / 100).toFixed(2)}
+              {isForeignCurrency && row.native_amount != null && row.amount > 0 && (
+                <> ≈ {ledgerCurrency} {(fee * row.native_amount / (100 * row.amount)).toFixed(2)}</>
+              )}
+            </span>
+          )}
+          {extraMeta}
           {receiptTitle && ledgerChip}
           {refund > 0 && (
             <span className="inline-flex items-center gap-1">
@@ -361,14 +374,16 @@ export function TransactionRow({
           {showCreator ? (
             <CreatorEditorChip row={row} currentUserId={currentUserId} t={t} />
           ) : null}
-          {isForeignCurrency ? (
+          {isForeignCurrency && row.native_amount == null ? (
+            <span className="text-xs text-amber-700 dark:text-amber-300">{t('transactions.unconverted')}</span>
+          ) : isForeignCurrency ? (
             <span
               className={`font-mono tabular-nums text-muted-foreground ${
                 isCompact ? 'text-[11px]' : 'text-xs'
               }`}
               title={t('transactions.convertedToBase')}
             >
-              ≈{(row.native_amount as number).toLocaleString('zh-CN', {
+              ≈{ledgerCurrency ? ` ${ledgerCurrency} ` : ''}{(row.native_amount as number).toLocaleString('zh-CN', {
                 minimumFractionDigits: 2,
                 maximumFractionDigits: 2
               })}

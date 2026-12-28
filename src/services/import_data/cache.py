@@ -9,8 +9,9 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
+from decimal import Decimal
 from uuid import uuid4
 
 from .schema import ImportData, ImportFieldMapping
@@ -29,6 +30,9 @@ class _Entry:
     dedup_strategy: str
     auto_tag_names: list[str]
     created_at: float
+    signature: str = ""
+    rates: dict[str, Decimal] = field(default_factory=dict)
+    decisions: dict[int, str] = field(default_factory=dict)
 
 
 # 防御并发:upload / preview / execute 都可能同时碰到这张表
@@ -102,35 +106,27 @@ def get_token_data(*, token: str, user_id: str) -> _Entry | None:
 
 
 def update_token(
-    *,
-    token: str,
-    user_id: str,
-    mapping: ImportFieldMapping | None = None,
-    target_ledger_id: str | None = None,
-    dedup_strategy: str | None = None,
-    auto_tag_names: list[str] | None = None,
-) -> _Entry | None:
-    """preview / execute 阶段会改 mapping / target_ledger_id 等,这里 update。
-    入参 None = 保持不变(注意:auto_tag_names 用空列表覆盖空值是合法的,所以
-    单独区分)。"""
+    *, token: str, user_id: str, mapping: ImportFieldMapping,
+    target_ledger_id: str | None, dedup_strategy: str, auto_tag_names: list[str],
+    signature: str, rates: dict[str, Decimal], decisions: dict[int, str],
+) -> None:
+    # Publish a complete preview atomically. An execute already reading the
+    # previous object cannot mix the new mapping with the old decisions.
     with _lock:
         entry = _TOKENS.get(token)
-        if entry is None or entry.user_id != user_id:
-            return None
-        if mapping is not None:
-            entry.mapping = mapping
-        if target_ledger_id is not None:
-            entry.target_ledger_id = target_ledger_id
-        if dedup_strategy is not None:
-            entry.dedup_strategy = dedup_strategy
-        if auto_tag_names is not None:
-            entry.auto_tag_names = list(auto_tag_names)
-        return entry
+        if entry is not None and entry.user_id == user_id:
+            _TOKENS[token] = replace(
+                entry, mapping=mapping, target_ledger_id=target_ledger_id,
+                dedup_strategy=dedup_strategy, auto_tag_names=list(auto_tag_names),
+                signature=signature, rates=rates, decisions=decisions,
+            )
 
 
-def consume_token(*, token: str, user_id: str) -> _Entry | None:
-    """execute 完成后调,从 cache 删掉 token —— 防止重复执行。"""
+def consume_token(*, token: str, user_id: str, expected: _Entry | None = None) -> _Entry | None:
+    """Claim one preview immediately before writing, once per token."""
     with _lock:
+        if expected is not None and expected is not _TOKENS.get(token):
+            return None
         entry = _TOKENS.pop(token, None)
         if entry is None or entry.user_id != user_id:
             # 不属于 user 还塞回去,避免误删别人的

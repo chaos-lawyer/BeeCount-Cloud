@@ -91,14 +91,14 @@ export function LineInfo({ line, table }: { line: StatementLine; table: boolean 
   </div>
 }
 
-export function TxInfo({ tx }: { tx: StatementTx }) {
+export function TxInfo({ tx, transferOut = false }: { tx: StatementTx; transferOut?: boolean }) {
   const t = useT()
   return <div className="rc-line">
     <div className="min-w-0">
       <strong>{tx.note || tx.category_name || t('recon.kind.' + tx.type)}</strong>
       <p>{[tx.date + ' ' + (tx.time || ''), [tx.from_account_name, tx.account_name].filter(Boolean).join(' → '), tx.category_name].filter(Boolean).join(' · ')}</p>
     </div>
-    <strong className="rc-money">{minor(tx.amount_minor * (tx.type === 'expense' ? -1 : 1), 'CNY', true)}</strong>
+    <strong className="rc-money">{minor(tx.amount_minor * (tx.type === 'expense' || transferOut ? -1 : 1), 'CNY', true)}</strong>
   </div>
 }
 

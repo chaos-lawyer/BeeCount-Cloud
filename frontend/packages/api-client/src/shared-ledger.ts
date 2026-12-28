@@ -80,6 +80,7 @@ export type MemberStatItem = {
 }
 
 export type MemberStatsResponse = {
+  transaction_count?: number
   ledger_id: string
   ledger_currency: string
   scope: MemberStatScope
@@ -92,9 +93,10 @@ export type MemberStatsResponse = {
 export async function fetchMemberStats(
   token: string,
   ledgerId: string,
-  options?: { scope?: MemberStatScope; period?: string; tzOffsetMinutes?: number },
+  options?: { basis?: 'author' | 'payer' | 'share'; scope?: MemberStatScope; period?: string; tzOffsetMinutes?: number },
 ): Promise<MemberStatsResponse> {
   const params = new URLSearchParams()
+  if (options?.basis) params.set('basis', options.basis)
   if (options?.scope) params.set('scope', options.scope)
   if (options?.period) params.set('period', options.period)
   if (typeof options?.tzOffsetMinutes === 'number') {

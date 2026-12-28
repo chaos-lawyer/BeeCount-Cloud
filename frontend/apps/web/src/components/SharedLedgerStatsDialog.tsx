@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import {
   Bar,
@@ -84,6 +84,8 @@ export function SharedLedgerStatsDialog({
   const { token } = useAuth()
 
   const [data, setData] = useState<MemberStatsResponse | null>(null)
+  const generation = useRef(0)
+  const [basis, setBasis] = useState<'author' | 'payer' | 'share'>('author')
   const [scope, setScope] = useState<MemberStatScope>('month')
   const [loading, setLoading] = useState(false)
 
@@ -95,21 +97,24 @@ export function SharedLedgerStatsDialog({
   const load = useCallback(
     async (nextScope: MemberStatScope) => {
       if (!token || !ledgerId) return
+      const request = ++generation.current
+      setData(null)
       setLoading(true)
       try {
         const result = await fetchMemberStats(token, ledgerId, {
-          scope: nextScope,
+          basis, scope: nextScope,
           tzOffsetMinutes: -new Date().getTimezoneOffset(),
         })
-        setData(result)
+        if (request === generation.current) setData(result)
       } catch (err) {
+        if (request !== generation.current) return
         notifyError(err)
         setData(null)
       } finally {
-        setLoading(false)
+        if (request === generation.current) setLoading(false)
       }
     },
-    [token, ledgerId, notifyError],
+    [token, ledgerId, basis, notifyError],
   )
 
   // 仅依赖原始值,避免 toast / t 不稳定引用引发的抖动(SharedLedgerManageDialog
@@ -117,7 +122,7 @@ export function SharedLedgerStatsDialog({
   useEffect(() => {
     if (open) void load(scope)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, token, ledgerId, scope])
+  }, [open, token, ledgerId, scope, basis])
 
   const items: MemberStatItem[] = data?.items ?? []
   const currency = data?.ledger_currency || 'CNY'
@@ -176,7 +181,14 @@ export function SharedLedgerStatsDialog({
         </DialogHeader>
 
         {/* Scope switcher */}
-        <div className="flex justify-end">
+        <div className="flex flex-wrap justify-between gap-2">
+          <div className="inline-flex overflow-hidden rounded-md border text-xs">
+            {(['author', 'payer', 'share'] as const).map(key => <button key={key} type="button"
+              aria-pressed={basis === key} onClick={() => setBasis(key)}
+              className={`px-3 py-1 ${basis === key ? 'bg-primary/20 font-medium' : 'text-muted-foreground'}`}>
+              {t(key === 'author' ? 'allocationAuthor' : key === 'payer' ? 'allocationPayer' : 'allocationShare')}
+            </button>)}
+          </div>
           <div className="inline-flex overflow-hidden rounded-md border border-border/60 text-xs">
             {(['month', 'year', 'all'] as MemberStatScope[]).map((s) => (
               <button
@@ -221,7 +233,7 @@ export function SharedLedgerStatsDialog({
               />
               <KpiCardSimple
                 label={t('sharedLedger.statsTotalTx')}
-                value={String(summary.tx)}
+                value={String(data?.transaction_count ?? summary.tx)}
               />
             </div>
 

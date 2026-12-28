@@ -9,6 +9,7 @@ import type { ImportTransactionSample } from '@beecount/api-client'
 
 interface Props {
   samples: ImportTransactionSample[]
+  baseCurrency?: string
   totalRows: number
 }
 
@@ -17,7 +18,7 @@ interface Props {
  *
  * 不满意 → 点顶部「编辑映射」改 mapping → 重 preview → 这里跟着变。
  */
-export function TransactionsPreviewCard({ samples, totalRows }: Props) {
+export function TransactionsPreviewCard({ samples, totalRows, baseCurrency }: Props) {
   const t = useT()
   return (
     <Card className="bc-panel">
@@ -41,6 +42,7 @@ export function TransactionsPreviewCard({ samples, totalRows }: Props) {
               <thead className="bg-muted/30 text-[10px] uppercase tracking-wider text-muted-foreground">
                 <tr>
                   <th className="px-3 py-2 text-left">#</th>
+                  <th className="px-3 py-2 text-left">{t('import.plan.outcome')}</th>
                   <th className="px-3 py-2 text-left">{t('import.preview.col.time')}</th>
                   <th className="px-3 py-2 text-left">{t('import.preview.col.type')}</th>
                   <th className="px-3 py-2 text-right">{t('import.preview.col.amount')}</th>
@@ -56,6 +58,12 @@ export function TransactionsPreviewCard({ samples, totalRows }: Props) {
                     <td className="px-3 py-1.5 text-muted-foreground">
                       L{tx.source_row_number}
                     </td>
+                    <td className="whitespace-nowrap px-3 py-1.5">
+                      {t(`import.plan.${tx.action}`)}
+                      {tx.action === 'skip' && <> · {t(`import.plan.reason.${tx.reason}`)}</>}
+                      {tx.matched_row && <> · L{tx.matched_row}</>}
+                      {tx.order_id && <div className="text-muted-foreground">{tx.source} {tx.order_id}</div>}
+                    </td>
                     <td className="px-3 py-1.5 font-mono">{formatDate(tx.happened_at)}</td>
                     <td className="px-3 py-1.5">
                       <TypeChip type={tx.tx_type} />
@@ -68,7 +76,14 @@ export function TransactionsPreviewCard({ samples, totalRows }: Props) {
                           : ''
                     }`}>
                       {tx.tx_type === 'expense' ? '−' : tx.tx_type === 'income' ? '+' : ''}
-                      {formatAmount(tx.amount)}
+                      {formatAmount(tx.amount)} {tx.currency_code}
+                      {baseCurrency && tx.currency_code !== baseCurrency && tx.action === 'create' && (
+                        <div className="whitespace-nowrap text-muted-foreground">
+                          {tx.native_amount == null
+                            ? t('import.plan.unconverted')
+                            : `≈ ${formatAmount(tx.native_amount)} ${baseCurrency}`}
+                        </div>
+                      )}
                     </td>
                     <td className="px-3 py-1.5">
                       {tx.parent_category_name ? (
@@ -136,7 +151,7 @@ function formatDate(iso: string): string {
     const dd = String(d.getDate()).padStart(2, '0')
     const hh = String(d.getHours()).padStart(2, '0')
     const mi = String(d.getMinutes()).padStart(2, '0')
-    return `${yyyy}-${mm}-${dd} ${hh}:${mi}`
+    return `${yyyy}-${mm}-${dd} ${hh}:${mi}:${String(d.getSeconds()).padStart(2, '0')}`
   } catch {
     return iso
   }

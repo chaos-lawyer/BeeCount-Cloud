@@ -1,4 +1,4 @@
-import type { CreditBillingDayRule, ReadTransaction } from '@beecount/api-client'
+import type { CreditAllocation, CreditBillingDayRule, ReadTransaction } from '@beecount/api-client'
 
 export type { CreditBillingDayRule }
 
@@ -18,9 +18,9 @@ export type CreditBillingCycle = {
   displayEndDate: Date
   /** 本期出账日（如 2026-12-05）。 */
   statementDate: Date
-  /** 下一次还款日（未设还款日时为 null）。 */
+  /** 本期账单对应的还款日（未设还款日时为 null）。 */
   dueDate: Date | null
-  /** 距下一次还款日天数（0 表示今天是还款日；未设还款日时为 null）。 */
+  /** 距本期还款日天数（负值表示已过还款日；未设还款日时为 null）。 */
   daysUntilDue: number | null
 }
 
@@ -53,6 +53,11 @@ export type CreditCardStatement = {
   statementDue: number
   /** 出账日之后截至今日末的新增未出账消费（含取现/转出），作辅助参考。 */
   unbilledExpense: number
+  /** 出账后的实际入账分配，不改动原始出账金额。 */
+  payments: StatementPayment[]
+  appliedPayment: number
+  remainingDue: number
+  excessPayment: number
   /** 本期已还清（或无应还金额）。 */
   isPaidOff: boolean
   /** 是否包含需要单独标注的取现/转出。 */
@@ -68,8 +73,54 @@ export type CreditCardStatement = {
 /** 供纯函数聚合的轻量交易输入，兼容 ReadTransaction / WorkspaceTransaction。 */
 export type CreditCardTxInput = Pick<
   ReadTransaction,
-  'tx_type' | 'amount' | 'happened_at' | 'account_id' | 'from_account_id' | 'to_account_id'
->
+  'tx_type' | 'amount' | 'happened_at' | 'account_id' | 'from_account_id' | 'to_account_id' | 'financial_details'
+> & Partial<Pick<ReadTransaction, 'id' | 'revision' | 'note' | 'from_account_name'>> & { ledger_id?: string }
+
+export type StatementPayment = {
+  tx: CreditCardTxInput
+  assignedMinor: number
+  version: number
+  manual: boolean
+  stale: boolean
+}
+
+export function creditStatementDate(date: Date) {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
+}
+
+function paymentBreakdown(due: number, payments: StatementPayment[]) {
+  const assigned = payments.reduce((sum, item) => sum + item.assignedMinor, 0)
+  const billed = Math.round(due * 100)
+  return {
+    payments,
+    appliedPayment: Math.min(billed, assigned) / 100,
+    remainingDue: Math.max(0, billed - assigned) / 100,
+    excessPayment: Math.max(0, assigned - billed) / 100,
+    isPaidOff: assigned >= billed,
+  }
+}
+
+function payment(tx: CreditCardTxInput, entry?: CreditAllocation): StatementPayment {
+  const stale = entry?.amount_minor != null && entry.revision !== tx.revision
+  const manual = entry?.amount_minor != null && !stale
+  // A transfer into the card is an estimated repayment. A refund or
+  // other income needs explicit assignment to this particular statement.
+  const automatic = tx.tx_type === 'transfer' ? Math.round(tx.amount * 100) : 0
+  return {
+    tx, assignedMinor: manual ? entry.amount_minor! : automatic,
+    version: entry?.version ?? 0, manual, stale,
+  }
+}
+
+export function applyCreditAllocations(statement: CreditCardStatement, entries: CreditAllocation[]) {
+  const date = creditStatementDate(statement.cycle.statementDate)
+  const key = (ledger?: string, tx?: string) => JSON.stringify([ledger, tx])
+  const map = new Map(entries.filter(entry =>
+    entry.account_id === statement.accountSyncId && entry.statement_date === date && entry.rule === statement.rule,
+  ).map(entry => [key(entry.ledger_id, entry.tx_id), entry]))
+  const payments = statement.payments.map(({ tx }) => payment(tx, map.get(key(tx.ledger_id, tx.id))))
+  return { ...statement, ...paymentBreakdown(statement.statementDue, payments) }
+}
 
 const EPSILON = 1e-9
 const PAID_OFF_THRESHOLD = 0.005
@@ -158,12 +209,13 @@ export function resolveLatestCreditBillingCycle(params: {
     paymentDueDay >= 1 &&
     paymentDueDay <= 31
   ) {
-    const thisMonthDue = clampCreditCalendarDay(today.getFullYear(), month1Based, paymentDueDay)
-    dueDate =
-      today.getTime() <= thisMonthDue.getTime()
-        ? thisMonthDue
-        : clampCreditCalendarDay(today.getFullYear(), month1Based + 1, paymentDueDay)
-    daysUntilDue = Math.max(0, diffCalendarDays(dueDate, today))
+    // Anchor to the billed period. A missed due date must not roll into
+    // the following month and display as a future deadline.
+    const month = statementDate.getMonth() + 1
+    const year = statementDate.getFullYear()
+    const candidate = clampCreditCalendarDay(year, month, paymentDueDay)
+    dueDate = candidate > statementDate ? candidate : clampCreditCalendarDay(year, month + 1, paymentDueDay)
+    daysUntilDue = diffCalendarDays(dueDate, today)
   }
 
   return {
@@ -194,11 +246,17 @@ function resolveTxEndpoints(
   return { isFrom, isTo, isSelfTransfer: isTransfer && isFrom && isTo }
 }
 
+function debit(tx: CreditCardTxInput) {
+  if (tx.tx_type !== 'transfer') return tx.amount
+  const details = tx.financial_details
+  return tx.amount + ((details?.fee_minor ?? 0) - (details?.discount_minor ?? 0)) / 100
+}
+
 function txSignedBalanceDelta(tx: CreditCardTxInput, isFrom: boolean, isTo: boolean): number {
   let delta = 0
   if (isFrom) {
     if (tx.tx_type === 'income') delta += tx.amount
-    else if (tx.tx_type === 'expense' || tx.tx_type === 'transfer') delta -= tx.amount
+    else if (tx.tx_type === 'expense' || tx.tx_type === 'transfer') delta -= debit(tx)
   }
   if (isTo && tx.tx_type === 'transfer') {
     delta += tx.amount
@@ -217,6 +275,7 @@ function buildStatementObject(params: {
   refund: number
   repayment: number
   unbilledExpense: number
+  payments: StatementPayment[]
   totalTransactionCount: number
   truncated?: boolean
 }): CreditCardStatement {
@@ -242,7 +301,7 @@ function buildStatementObject(params: {
     repayment: cleanZero(params.repayment),
     statementDue,
     unbilledExpense: cleanZero(params.unbilledExpense),
-    isPaidOff: statementDue <= PAID_OFF_THRESHOLD,
+    ...paymentBreakdown(statementDue, params.payments),
     hasCashOut: params.cashOutExpense > PAID_OFF_THRESHOLD,
     totalTransactionCount: params.totalTransactionCount,
     hasHistory: params.totalTransactionCount > 0,
@@ -288,6 +347,7 @@ export function computeCreditCardStatementFromRows(params: {
   let refund = 0
   let repayment = 0
   let unbilledExpense = 0
+  const payments: StatementPayment[] = []
 
   for (const tx of transactions) {
     const { isFrom, isTo, isSelfTransfer } = resolveTxEndpoints(tx, accountSyncId)
@@ -301,14 +361,16 @@ export function computeCreditCardStatementFromRows(params: {
     } else if (atMs < cycleEndMs) {
       if (isFrom) {
         if (tx.tx_type === 'expense') normalExpense += tx.amount
-        else if (tx.tx_type === 'transfer') cashOutExpense += tx.amount
+        else if (tx.tx_type === 'transfer') cashOutExpense += debit(tx)
         else if (tx.tx_type === 'income') refund += tx.amount
       } else if (isTo && tx.tx_type === 'transfer') {
         repayment += tx.amount
       }
     } else if (atMs < todayEndMs) {
       if (isFrom && (tx.tx_type === 'expense' || tx.tx_type === 'transfer')) {
-        unbilledExpense += tx.amount
+        unbilledExpense += debit(tx)
+      } else if (atMs <= now.getTime() && (isTo || tx.tx_type === 'income')) {
+        payments.push(payment(tx))
       }
     }
   }
@@ -326,6 +388,7 @@ export function computeCreditCardStatementFromRows(params: {
     refund,
     repayment,
     unbilledExpense,
+    payments,
     totalTransactionCount: totalCount,
   })
 }
@@ -382,6 +445,7 @@ export function computeCreditCardStatementFromBalanceAndRecentRows(params: {
   let refund = 0
   let repayment = 0
   let unbilledExpense = 0
+  const payments: StatementPayment[] = []
 
   for (const tx of transactionsSinceCycleStart) {
     const { isFrom, isTo, isSelfTransfer } = resolveTxEndpoints(tx, accountSyncId)
@@ -400,14 +464,16 @@ export function computeCreditCardStatementFromBalanceAndRecentRows(params: {
     if (atMs < cycleEndMs) {
       if (isFrom) {
         if (tx.tx_type === 'expense') normalExpense += tx.amount
-        else if (tx.tx_type === 'transfer') cashOutExpense += tx.amount
+        else if (tx.tx_type === 'transfer') cashOutExpense += debit(tx)
         else if (tx.tx_type === 'income') refund += tx.amount
       } else if (isTo && tx.tx_type === 'transfer') {
         repayment += tx.amount
       }
     } else if (atMs < todayEndMs) {
       if (isFrom && (tx.tx_type === 'expense' || tx.tx_type === 'transfer')) {
-        unbilledExpense += tx.amount
+        unbilledExpense += debit(tx)
+      } else if (atMs <= now.getTime() && (isTo || tx.tx_type === 'income')) {
+        payments.push(payment(tx))
       }
     }
   }
@@ -435,6 +501,7 @@ export function computeCreditCardStatementFromBalanceAndRecentRows(params: {
     refund,
     repayment,
     unbilledExpense,
+    payments,
     totalTransactionCount: Math.max(totalCount, hasBalanceMovement ? 1 : 0),
     truncated,
   })

@@ -751,7 +751,7 @@ def test_csv_export_includes_currency_column():
 
 def test_import_recognizes_currency_column():
     """导入:表头「币种」被自动识别进 mapping;transformer 落
-    ImportTransaction.currency_code(脏值回退 None)。"""
+    ImportTransaction.currency_code。空值可推断，非空非法币种必须提示修正。"""
     from src.services.import_data.parser import parse_csv_text
     from src.services.import_data.transformer import apply_mapping
 
@@ -765,10 +765,12 @@ def test_import_recognizes_currency_column():
     assert data.suggested_mapping.currency == "币种"
     txs, errors, _warnings = apply_mapping(
         rows=data.rows, mapping=data.suggested_mapping)
-    assert not errors, errors
+    assert len(txs) == 2
     assert txs[0].currency_code == "JPY"
-    assert txs[1].currency_code is None   # 空值 → 本位币语义
-    assert txs[2].currency_code is None   # 脏值回退
+    assert txs[1].currency_code is None
+    assert [(e.row_number, e.field_name, e.code) for e in errors] == [
+        (4, "currency", "PARSE_INVALID_FIELD"),
+    ]
 
 
 # --------------------------------------------------------------------------- #

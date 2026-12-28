@@ -1278,6 +1278,13 @@ def _validate_shared_ledger_tx_references(
     / to_account_id / category_id 必须归属账本 Owner 的字典,防止 Editor 将个人
     账户或分类 ID 写入 Owner 的共享账本。
     """
+    from ...services.financial_details import validate_split_categories
+
+    try:
+        validate_split_categories(db, ledger.user_id, payload.get("financial_details"))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     if current_user.id == ledger.user_id:
         return
 

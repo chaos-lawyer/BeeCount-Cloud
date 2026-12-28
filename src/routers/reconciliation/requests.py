@@ -49,3 +49,11 @@ class Selection(Versioned):
 
 class CommitRequest(Selection):
     preview_id: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class ClosingRequest(Versioned):
+    action: Literal["mark", "balance", "close", "reopen"]
+    stamp: str = Field(pattern="^[a-f0-9]{64}$")
+    tx_id: Identifier | None = None
+    state: Literal["pending", "cross_period", "wrong_card", "resolved"] | None = None
+    bank_minor: int | None = Field(default=None, strict=True, ge=-9007199254740991, le=9007199254740991)

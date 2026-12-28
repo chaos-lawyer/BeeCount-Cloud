@@ -1,11 +1,9 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
 import {
   fetchWorkspaceAnalytics,
-  fetchWorkspaceTransactions,
   type WorkspaceAnalytics,
-  type WorkspaceAnalyticsSeriesItem,
   type WorkspaceTransaction,
 } from '@beecount/api-client'
 import { TransactionRow } from '@beecount/web-features'
@@ -16,6 +14,10 @@ import { useAuth } from '../../context/AuthContext'
 import { useLedgers } from '../../context/LedgersContext'
 import { usePageCache } from '../../context/PageDataCacheContext'
 import { useSyncRefresh } from '../../context/SyncSocketContext'
+import { useShowTransactionTime } from '../../hooks/useShowTransactionTime'
+import {
+  aggregateByDay, calendarDayStatus, loadCalendarDay, selectedInMonth, signedAmount, type DayBucket,
+} from '../../lib/calendar'
 import { dispatchOpenDetailTx, dispatchOpenNewTx } from '../../lib/txDialogEvents'
 
 // ============================================================================
@@ -23,19 +25,13 @@ import { dispatchOpenDetailTx, dispatchOpenNewTx } from '../../lib/txDialogEvent
 // ============================================================================
 // 关键决策:
 // - 路径独立 /app/calendar(不挤进 TransactionsPage 1966 行 god component)
-// - 数据复用 server `scope=month` 的日级 series,无需后端改动
+// - 数据复用 server `scope=month` 的日级 series,包含原始笔数和待折算笔数
 // - 单元格颜色:净值色块,深度 ∝ |当日净值| / 月最大净值,跟随用户红/绿偏好
 // - 跨月填充行(prev/next month spillover)— dim 30% 透明
 // - URL state ?m=YYYY-MM&d=YYYY-MM-DD,刷新 / 分享链接行为自然
 
-type DayBucket = {
-  /** YYYY-MM-DD */
-  dateKey: string
-  income: number
-  expense: number
-  net: number
-  txCount: number
-}
+type LoadStatus = 'loading' | 'ready' | 'error'
+const EMPTY_ROWS: WorkspaceTransaction[] = []
 
 const ZH_WEEK = ['日', '一', '二', '三', '四', '五', '六']
 const EN_WEEK = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -114,43 +110,22 @@ function isSameMonth(dateKey: string, monthKey: string): boolean {
   return dateKey.startsWith(monthKey)
 }
 
-/**
- * 把 server 返回的 series(bucket=YYYY-MM-DD)折叠成 Map<dateKey, DayBucket>。
- * server 返回 income / expense 但没有 tx_count;我们用 max(income,expense)>0 标记
- * "有交易",txCount 留 undefined,真要数得拉 tx 列表(选中日时再拉)。
- */
-function aggregateByDay(series: WorkspaceAnalyticsSeriesItem[]): Map<string, DayBucket> {
-  const map = new Map<string, DayBucket>()
-  for (const item of series) {
-    const income = item.income || 0
-    const expense = item.expense || 0
-    if (income === 0 && expense === 0) continue
-    map.set(item.bucket, {
-      dateKey: item.bucket,
-      income,
-      expense,
-      net: income - expense,
-      txCount: 0,  // 不知道,UI 显示时降级为不显示
-    })
-  }
-  return map
-}
-
 export function CalendarPage() {
   const t = useT()
-  const { token } = useAuth()
+  const { token, profileMe } = useAuth()
+  const showTransactionTime = useShowTransactionTime()
   const { activeLedgerId, currency } = useLedgers()
   const [searchParams, setSearchParams] = useSearchParams()
 
   // ====== 状态:focusedMonth / selectedDate(URL state 同步)======
-  const monthFromUrl = searchParams.get('m')
-  const dateFromUrl = searchParams.get('d')
-  const [focusedMonth, setFocusedMonth] = useState<string>(
-    monthFromUrl && /^\d{4}-\d{2}$/.test(monthFromUrl) ? monthFromUrl : thisMonthKey(),
+  const monthFromUrl = searchParams.get('m') || ''
+  const dateFromUrl = searchParams.get('d') || ''
+  const initialDay = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(dateFromUrl)
+    ? dateFromUrl : todayKey()
+  const [focusedMonth, setFocusedMonth] = useState(
+    /^\d{4}-(0[1-9]|1[0-2])$/.test(monthFromUrl) ? monthFromUrl : initialDay.slice(0, 7),
   )
-  const [selectedDate, setSelectedDate] = useState<string>(
-    dateFromUrl && /^\d{4}-\d{2}-\d{2}$/.test(dateFromUrl) ? dateFromUrl : todayKey(),
-  )
+  const [selectedDate, setSelectedDate] = useState(() => selectedInMonth(focusedMonth, initialDay))
 
   // 周起始:locale 推断,中文一,其他日。可以未来通过设置切换。
   const weekStartsOn: 0 | 1 = useMemo(() => {
@@ -175,82 +150,65 @@ export function CalendarPage() {
   }, [focusedMonth, selectedDate])
 
   // ====== 数据:当月 analytics(日级 series)======
-  const cacheBucket = `calendar:${activeLedgerId || '__none__'}:${focusedMonth}`
-  const [monthData, setMonthData] = usePageCache<WorkspaceAnalytics | null>(cacheBucket, null)
-  const [loadingMonth, setLoadingMonth] = useState(false)
-
+  // 缓存切换在 effect 内完成。渲染也核对账本和月份，避免上一页的数字闪到新日期。
+  const cacheBucket = `calendar:v2:${activeLedgerId}:${focusedMonth}`
+  const [cached, setCached] = usePageCache<{ scope: string; data: WorkspaceAnalytics } | null>(cacheBucket, null)
+  const monthData = cached?.scope === cacheBucket ? cached.data : null
+  const [month, setMonth] = useState<{ scope: string; status: LoadStatus }>()
+  const monthRequest = useRef(0)
+  const monthStatus = month?.scope === cacheBucket ? month.status : 'loading'
   const loadMonth = useCallback(async () => {
     if (!activeLedgerId) return
-    setLoadingMonth(true)
+    const request = ++monthRequest.current
+    setMonth({ scope: cacheBucket, status: 'loading' })
     try {
-      const tzOffsetMinutes = -new Date().getTimezoneOffset()
       const data = await fetchWorkspaceAnalytics(token, {
-        scope: 'month',
-        period: focusedMonth,
-        ledgerId: activeLedgerId,
-        tzOffsetMinutes,
-        naturalMonth: true,
+        scope: 'month', period: focusedMonth, ledgerId: activeLedgerId,
+        tzOffsetMinutes: -new Date().getTimezoneOffset(), naturalMonth: true,
       })
-      setMonthData(data)
+      if (request !== monthRequest.current) return
+      setCached({ scope: cacheBucket, data })
+      setMonth({ scope: cacheBucket, status: 'ready' })
     } catch {
-      // 静默,UI 显示空月历不阻塞
-    } finally {
-      setLoadingMonth(false)
+      if (request === monthRequest.current) setMonth({ scope: cacheBucket, status: 'error' })
     }
-  }, [token, activeLedgerId, focusedMonth, setMonthData])
+  }, [token, activeLedgerId, focusedMonth, cacheBucket, setCached])
 
   useEffect(() => {
     void loadMonth()
+    return () => { monthRequest.current++ }
   }, [loadMonth])
 
-  // 同步 ws 推送时刷新当月
-  useSyncRefresh(() => {
-    void loadMonth()
-  })
-
-  // ====== 数据:选中日 tx 列表 ======
-  const [dayTxs, setDayTxs] = useState<WorkspaceTransaction[]>([])
-  const [loadingDay, setLoadingDay] = useState(false)
-
+  const dayScope = `${activeLedgerId}:${selectedDate}`
+  const [day, setDay] = useState<{ scope: string; status: LoadStatus; rows: WorkspaceTransaction[] }>()
+  const dayRequest = useRef<AbortController | null>(null)
+  const dayStatus = day?.scope === dayScope ? day.status : 'loading'
+  const dayTxs = day?.scope === dayScope ? day.rows : EMPTY_ROWS
   const loadDay = useCallback(async () => {
-    if (!activeLedgerId || !selectedDate) {
-      setDayTxs([])
-      return
-    }
-    setLoadingDay(true)
+    dayRequest.current?.abort()
+    if (!activeLedgerId) return
+    const request = new AbortController()
+    dayRequest.current = request
+    setDay({ scope: dayScope, status: 'loading', rows: EMPTY_ROWS })
     try {
-      // dateFrom = 选中日 00:00 本地;dateTo = 次日 00:00(独占)
-      const [y, m, d] = selectedDate.split('-').map(Number)
-      const start = new Date(y, m - 1, d, 0, 0, 0).toISOString()
-      const end = new Date(y, m - 1, d + 1, 0, 0, 0).toISOString()
-      const data = await fetchWorkspaceTransactions(token, {
-        ledgerId: activeLedgerId,
-        groupReimbursements: true,
-        dateFrom: start,
-        dateTo: end,
-        limit: 200,
-      })
-      setDayTxs(data.items || [])
+      const rows = await loadCalendarDay(token, activeLedgerId, selectedDate, request.signal)
+      if (!request.signal.aborted) setDay({ scope: dayScope, status: 'ready', rows })
     } catch {
-      setDayTxs([])
-    } finally {
-      setLoadingDay(false)
+      if (!request.signal.aborted) setDay({ scope: dayScope, status: 'error', rows: EMPTY_ROWS })
     }
-  }, [token, activeLedgerId, selectedDate])
+  }, [token, activeLedgerId, selectedDate, dayScope])
 
   useEffect(() => {
     void loadDay()
+    return () => dayRequest.current?.abort()
   }, [loadDay])
 
   useSyncRefresh(() => {
+    void loadMonth()
     void loadDay()
   })
 
-  // ====== 派生:每日 bucket map + 月最大净值绝对值(色块强度归一化)======
-  const dayBuckets = useMemo(
-    () => aggregateByDay(monthData?.series || []),
-    [monthData],
-  )
+  const dayBuckets = useMemo(() => aggregateByDay(monthData?.series || []), [monthData])
   const monthMaxAbsNet = useMemo(() => {
     let max = 0
     for (const bucket of dayBuckets.values()) {
@@ -270,12 +228,13 @@ export function CalendarPage() {
   const selectedDayBucket = selectedDate ? dayBuckets.get(selectedDate) : undefined
 
   // ====== 切月 / 跳今天 ======
-  const goPrevMonth = useCallback(() => {
-    setFocusedMonth((cur) => shiftMonth(cur, -1))
-  }, [])
-  const goNextMonth = useCallback(() => {
-    setFocusedMonth((cur) => shiftMonth(cur, 1))
-  }, [])
+  const changeMonth = useCallback((delta: number) => {
+    const next = shiftMonth(focusedMonth, delta)
+    setFocusedMonth(next)
+    setSelectedDate(selectedInMonth(next, selectedDate))
+  }, [focusedMonth, selectedDate])
+  const goPrevMonth = () => changeMonth(-1)
+  const goNextMonth = () => changeMonth(1)
   const goToday = useCallback(() => {
     const today = todayKey()
     setFocusedMonth(thisMonthKey())
@@ -358,7 +317,7 @@ export function CalendarPage() {
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedDate, focusedMonth])
+  }, [selectedDate, focusedMonth, activeLedgerId])
 
   function shiftSelectedDate(deltaDays: number) {
     if (!selectedDate) {
@@ -381,10 +340,8 @@ export function CalendarPage() {
   }, [focusedMonth, t])
 
   // 月度空态判断:加载完毕但当月零交易 → 引导用户记一笔
-  const monthIsEmpty =
-    !loadingMonth &&
-    monthData !== null &&
-    dayBuckets.size === 0
+  const ready = monthStatus === 'ready' && dayStatus === 'ready'
+  const monthIsEmpty = ready && dayBuckets.size === 0 && dayTxs.length === 0
 
   return (
     <div className="space-y-4">
@@ -392,7 +349,7 @@ export function CalendarPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-baseline gap-3">
           <h1 className="text-xl font-bold tracking-tight">{monthLabel}</h1>
-          {loadingMonth && (
+          {monthStatus === 'loading' && (
             <span className="inline-flex h-1.5 w-1.5 animate-pulse rounded-full bg-primary" />
           )}
         </div>
@@ -461,6 +418,9 @@ export function CalendarPage() {
         {/* 月历主体 */}
         <Card className="bc-panel overflow-hidden">
           <CardContent className="relative p-4">
+            {monthStatus === 'error' && (
+              <LoadError message={t(monthData ? 'calendar.monthStale' : 'calendar.monthFailed')} retry={loadMonth} />
+            )}
             {/* 周名行 */}
             <div className="mb-3 grid grid-cols-7 gap-1.5">
               {weekHeaders.map((label, idx) => (
@@ -524,12 +484,30 @@ export function CalendarPage() {
               dateKey={selectedDate}
               bucket={selectedDayBucket}
               currency={currency}
+              ready={ready}
+              rows={dayTxs}
               onAdd={handleAddTxOnSelectedDay}
             />
-            <DayTxList txs={dayTxs} loading={loadingDay} currency={currency} />
+            {dayStatus === 'error' ? (
+              <LoadError message={t('calendar.dayFailed')} retry={loadDay} />
+            ) : (
+              <DayTxList txs={dayTxs} loading={dayStatus === 'loading'} currency={currency}
+                showTransactionTime={showTransactionTime}
+                noteDisplayMode={profileMe?.appearance?.note_display_mode ?? 'category'} />
+            )}
           </CardContent>
         </Card>
       </div>
+    </div>
+  )
+}
+
+export function LoadError({ message, retry }: { message: string; retry: () => void }) {
+  const t = useT()
+  return (
+    <div role="alert" className="flex items-center justify-between gap-2 px-4 py-3 text-xs text-destructive">
+      {message}
+      <Button size="sm" variant="outline" onClick={retry}>{t('calendar.retry')}</Button>
     </div>
   )
 }
@@ -558,16 +536,25 @@ type DayCellProps = {
   onSelect: () => void
 }
 
-function DayCell({
+export function DayCell({
   dateKey,
   bucket,
   inFocusedMonth,
   isToday,
   isSelected,
   monthMaxAbsNet,
+  currency,
   onSelect,
 }: DayCellProps) {
+  const t = useT()
   const { locale } = useLocale()
+  const label = [
+    dateKey,
+    bucket?.txCount && t('calendar.count', { count: bucket.txCount }),
+    bucket && (!bucket.pending || bucket.income || bucket.expense) &&
+      `${t(bucket.pending ? 'calendar.partialNet' : 'calendar.net')} ${signedAmount(bucket.net, currency)}`,
+    bucket?.pending && t('calendar.pending', { count: bucket.pending }),
+  ].filter(Boolean).join(' · ')
   const chinese = locale.startsWith('zh')
   const dayNum = Number(dateKey.slice(8))
 
@@ -582,7 +569,7 @@ function DayCell({
   // 明显看出"这一天有交易",最高 0.45 让月度最大值的格子明显突出又不会太抢眼。
   // 之前 0.06-0.22 实际渲染太淡,跟没有 tint 看起来差不多。
   const intensity = useMemo(() => {
-    if (!bucket || monthMaxAbsNet === 0) return 0
+    if (!bucket?.net || monthMaxAbsNet === 0) return 0
     const ratio = Math.min(1, Math.abs(bucket.net) / monthMaxAbsNet)
     // 用平方根缩放强度,中等金额的差异更明显,避免一两笔超大金额把所有格子压成最浅色
     return 0.1 + Math.sqrt(ratio) * 0.35
@@ -595,7 +582,7 @@ function DayCell({
   // CSS 颜色用 `rgb(...) / alpha` 语法(空格 + 斜杠),不能用 `rgba(var(...), 0.15)`
   // —— 因为 var 展开后是空格分隔的"r g b",跟逗号 alpha 混用浏览器会拒收 → 整格透明,
   // 之前页面色块不可见就是这个 bug。
-  const cellStyle: CSSProperties = bucket
+  const cellStyle: CSSProperties = intensity
     ? { backgroundColor: `rgb(var(${colorVar}) / ${intensity})` }
     : {}
 
@@ -605,7 +592,7 @@ function DayCell({
       onClick={onSelect}
       style={cellStyle}
       className={[
-        'group relative flex min-h-[76px] flex-col items-stretch overflow-hidden rounded-lg border p-2 text-left transition-all duration-200',
+        'group relative flex min-h-[76px] flex-col items-stretch overflow-hidden rounded-lg border px-0.5 py-2 text-left sm:px-2 transition-all duration-200',
         isSelected
           ? 'scale-[1.03] border-primary shadow-md ring-2 ring-primary/30'
           : 'border-border/50 hover:scale-[1.01] hover:border-foreground/40 hover:shadow-sm',
@@ -614,8 +601,9 @@ function DayCell({
         // 周末柔和底色(仅对无交易日生效;有交易的格子优先 tint 色)
         !bucket && isWeekend && inFocusedMonth ? 'bg-muted/30' : '',
       ].join(' ')}
-      aria-label={dateKey}
-      aria-selected={isSelected}
+      aria-label={label}
+      aria-pressed={isSelected}
+      title={label}
     >
       {/* 日期数字 + 角标 */}
       <div className="flex items-center justify-between">
@@ -631,35 +619,23 @@ function DayCell({
         >
           {dayNum}
         </span>
-        {/* 角标:今日(无交易)用脉冲圆点 / 有交易用净值色圆点 */}
-        {bucket && !isToday && (
-          <span
-            className="h-1.5 w-1.5 rounded-full"
-            style={{ backgroundColor: `rgb(var(${colorVar}))` }}
-            aria-hidden
-          />
-        )}
-        {isToday && !bucket && (
-          <span
-            className="h-1.5 w-1.5 animate-pulse rounded-full bg-primary/60"
-            aria-hidden
-          />
-        )}
+        {bucket && (bucket.pending ? (
+          <span aria-hidden className="text-xs font-bold text-amber-700 dark:text-amber-300">?</span>
+        ) : (
+          <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground"
+            style={bucket.net ? { backgroundColor: `rgb(var(${colorVar}))` } : undefined} />
+        ))}
       </div>
-
-      {/* 净值数字 — 弱化样式,主视觉是整格 tint */}
       {bucket && (
-        <div className="mt-auto pt-1 text-[11px] font-semibold tabular-nums">
-          <span
-            className={
-              bucket.net >= 0
-                ? 'text-[rgb(var(--income-rgb))]'
-                : 'text-[rgb(var(--expense-rgb))]'
-            }
-          >
-            {bucket.net >= 0 ? '+' : ''}
-            {compactNum(bucket.net, chinese)}
-          </span>
+        <div className="mt-auto truncate pt-1 text-[10px] font-semibold tabular-nums sm:text-[11px]">
+          {bucket.pending && !bucket.income && !bucket.expense ? (
+            <span className="text-amber-700 dark:text-amber-300">{t('transactions.unconverted')}</span>
+          ) : (
+            <span className={bucket.net > 0 ? 'text-income' : bucket.net < 0 ? 'text-expense' : 'text-muted-foreground'}>
+              {bucket.net > 0 ? '+' : bucket.net < 0 ? '−' : ''}
+              {compactNum(Math.abs(bucket.net), chinese)}
+            </span>
+          )}
         </div>
       )}
     </button>
@@ -670,7 +646,7 @@ function DayCell({
 // (不出现「w/万」)。chinese 由调用方按 UI 语言传入。
 function compactNum(value: number, chinese: boolean): string {
   const abs = Math.abs(value)
-  if (abs < 1000) return value.toFixed(0)
+  if (abs < 1000) return String(value)
   if (chinese) {
     if (abs < 10000) return `${(value / 1000).toFixed(1)}k`
     return `${(value / 10000).toFixed(1)}w`
@@ -687,10 +663,14 @@ type DayDetailHeaderProps = {
   dateKey: string
   bucket: DayBucket | undefined
   currency: string
+  rows: WorkspaceTransaction[]
+  ready: boolean
   onAdd: () => void
 }
 
-function DayDetailHeader({ dateKey, bucket, currency, onAdd }: DayDetailHeaderProps) {
+export function DayDetailHeader({ dateKey, bucket, currency, rows, ready, onAdd }: DayDetailHeaderProps) {
+  const status = calendarDayStatus(rows, bucket)
+  const count = bucket?.txCount ?? rows.reduce((sum, tx) => sum + (tx.reimbursement_group?.length || 1), 0)
   const t = useT()
   const { dateBig, dateSub } = useMemo(() => {
     const [y, m, d] = dateKey.split('-').map(Number)
@@ -704,7 +684,7 @@ function DayDetailHeader({ dateKey, bucket, currency, onAdd }: DayDetailHeaderPr
 
   // Hero 段:有交易时按净值正负染上柔和的渐变背景,无交易则纯色
   const netColorVar =
-    bucket && bucket.net >= 0 ? '--income-rgb' : bucket ? '--expense-rgb' : null
+    !bucket?.net ? null : bucket.net > 0 ? '--income-rgb' : '--expense-rgb'
   const heroBgStyle: CSSProperties = netColorVar
     ? {
         // 空格 rgb + 斜杠 alpha,跟 DayCell 的 cellStyle 同一原因
@@ -729,20 +709,22 @@ function DayDetailHeader({ dateKey, bucket, currency, onAdd }: DayDetailHeaderPr
           </Button>
         </div>
 
-        {bucket ? (
-          <div className="mt-4">
-            <div
-              className={[
-                'text-2xl font-bold tabular-nums',
-                bucket.net >= 0
-                  ? 'text-[rgb(var(--income-rgb))]'
-                  : 'text-[rgb(var(--expense-rgb))]',
-              ].join(' ')}
-            >
-              {bucket.net >= 0 ? '+' : ''}
+        {count > 0 && (
+          <div className="mt-3 flex flex-wrap gap-x-2 gap-y-1 text-xs text-muted-foreground">
+            <span>{t('calendar.count', { count })}</span>
+            {ready && status !== 'active' && status !== 'pending' && status !== 'empty' &&
+              <span>{t(`calendar.${status}`)}</span>}
+          </div>
+        )}
+        {bucket && (!bucket.pending || bucket.income > 0 || bucket.expense > 0) && (
+          <div className="mt-2">
+            <div className="text-[11px] text-muted-foreground">
+              {t(bucket.pending ? 'calendar.partialNet' : 'calendar.net')}
+            </div>
+            <div className={`text-2xl font-bold tabular-nums ${bucket.net > 0 ? 'text-income' : bucket.net < 0 ? 'text-expense' : ''}`}>
               {signedAmount(bucket.net, currency)}
             </div>
-            <div className="mt-1 flex items-center gap-3 text-[11px] text-muted-foreground">
+            <div className="mt-1 flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
               <span className="inline-flex items-center gap-1">
                 <span
                   className="h-1.5 w-1.5 rounded-full bg-[rgb(var(--income-rgb))]"
@@ -759,7 +741,13 @@ function DayDetailHeader({ dateKey, bucket, currency, onAdd }: DayDetailHeaderPr
               </span>
             </div>
           </div>
-        ) : (
+        )}
+        {!!bucket?.pending && (
+          <div className="mt-3 text-xs text-amber-700 dark:text-amber-300">
+            {t('calendar.pending', { count: bucket.pending })}
+          </div>
+        )}
+        {ready && status === 'empty' && (
           <div className="mt-4 text-xs text-muted-foreground">
             {t('calendar.empty.day')}
           </div>
@@ -769,18 +757,15 @@ function DayDetailHeader({ dateKey, bucket, currency, onAdd }: DayDetailHeaderPr
   )
 }
 
-function signedAmount(value: number, currency: string): string {
-  return `${currency} ${Math.abs(value).toFixed(2)}`
-}
-
 type DayTxListProps = {
   txs: WorkspaceTransaction[]
   loading: boolean
   currency: string
+  noteDisplayMode?: 'category' | 'note'
+  showTransactionTime?: boolean
 }
 
-function DayTxList({ txs, loading, currency }: DayTxListProps) {
-  const t = useT()
+export function DayTxList({ txs, loading, currency, noteDisplayMode, showTransactionTime }: DayTxListProps) {
   if (loading) {
     return (
       <div className="space-y-2 px-5 py-4">
@@ -795,52 +780,11 @@ function DayTxList({ txs, loading, currency }: DayTxListProps) {
   if (txs.length === 0) return null
   return (
     <ul className="divide-y divide-border/40 px-2 py-1">
-      {txs.map((tx) => tx.reimbursement_group?.length || tx.financial_details?.settlement_kind || tx.settlement_totals ? (
+      {txs.map((tx) => (
         <li key={tx.id}>
-          <TransactionRow row={tx} variant="compact" onSelect={() => dispatchOpenDetailTx(tx)} />
-        </li>
-      ) : (
-        <li key={tx.id}>
-          <button
-            type="button"
-            onClick={() => dispatchOpenDetailTx(tx)}
-            className="group flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left transition-colors hover:bg-muted/40"
-          >
-            {/* 类型色条 */}
-            <span
-              className={[
-                'block h-8 w-1 shrink-0 rounded-full',
-                tx.tx_type === 'income'
-                  ? 'bg-[rgb(var(--income-rgb))]'
-                  : tx.tx_type === 'expense'
-                    ? 'bg-[rgb(var(--expense-rgb))]'
-                    : 'bg-muted-foreground/40',
-              ].join(' ')}
-              aria-hidden
-            />
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-sm font-medium">
-                {tx.category_name || (tx.tx_type === 'transfer' ? '↔︎' : '—')}
-              </div>
-              <div className="truncate text-[11px] text-muted-foreground">
-                {tx.account_name || tx.from_account_name || '—'}
-                {tx.note ? ` · ${tx.note}` : ''}
-              </div>
-            </div>
-            <div
-              className={[
-                'shrink-0 text-sm font-semibold tabular-nums',
-                tx.tx_type === 'income'
-                  ? 'text-[rgb(var(--income-rgb))]'
-                  : tx.tx_type === 'expense'
-                    ? 'text-[rgb(var(--expense-rgb))]'
-                    : 'text-foreground',
-              ].join(' ')}
-            >
-              {tx.tx_type === 'income' ? '+' : tx.tx_type === 'expense' ? '-' : ''}
-              {currency} {Number(tx.amount).toFixed(2)}
-            </div>
-          </button>
+          <TransactionRow row={tx} variant="compact" ledgerCurrency={currency}
+            noteDisplayMode={noteDisplayMode} showTransactionTime={showTransactionTime}
+            onSelect={() => dispatchOpenDetailTx(tx)} />
         </li>
       ))}
     </ul>

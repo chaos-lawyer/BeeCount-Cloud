@@ -10,11 +10,15 @@ import type {
 import { useT } from '@beecount/ui'
 import type { BudgetUsage } from '@beecount/web-features'
 
+import { useAuth } from '../../context/AuthContext'
 import { useLedgers } from '../../context/LedgersContext'
 import {
   dispatchOpenDetailAccount,
   dispatchOpenDetailTag,
 } from '../../lib/txDialogEvents'
+import { CategoryChanges } from '../dashboard/CategoryChanges'
+import { AnalysisArea } from '../dashboard/AnalysisArea'
+import { HomeTasks } from '../dashboard/HomeTasks'
 import { HomeHero } from '../dashboard/HomeHero'
 import { HomeHabitStats } from '../dashboard/HomeHabitStats'
 import { HomeYearHeatmap } from '../dashboard/HomeYearHeatmap'
@@ -83,8 +87,12 @@ export function OverviewSection({
   onCategoryClickFromTop,
 }: Props) {
   const t = useT()
-  const { ledgers, activeLedgerId, currency } = useLedgers()
+  const {sessionUserId} = useAuth()
+  const { ledgers, activeLedgerId, currentLedger, currency } = useLedgers()
 
+  const preference = 'analysis:' + sessionUserId + ':' + activeLedgerId
+  const category = (kind: 'expense' | 'income') => (name: string, id?: string | null, directOnly?: boolean) =>
+    onCategoryClickFromTop ? onCategoryClickFromTop(name, kind, id, directOnly) : onJumpToTransactionsWithQuery(name)
   // 预算 + 异常归因被合并进 HomeHero 顶部 chip(hover 出详情),不再独占
   // 卡片占首页空间。月份够算 baseline 的判定跟 server 算法一致(已发生月份 ≥ 3)。
   const yearOccurredMonths = (analyticsData?.series || []).filter(
@@ -109,72 +117,42 @@ export function OverviewSection({
         hasEnoughMonthsForAnomaly={yearOccurredMonths >= 3}
       />
 
+      {currentLedger && <HomeTasks key={currentLedger.ledger_id} ledger={currentLedger}
+        accounts={accounts} budgets={budgets} usage={budgetUsageById} />}
+
       <HomeHabitStats
+        monthStartDay={currentLedger?.month_start_day}
         monthSummary={currentMonthSummary || undefined}
         ledgerCounts={ledgerCounts || undefined}
         currency={currency}
       />
 
-      {/* 扩展分析:Web 端独有的加强仪表,不属于 mobile 首页对标范围 */}
-      <div className="flex items-center gap-2 pt-2">
-        <span className="h-px flex-1 bg-border/60" aria-hidden />
-        <span className="text-[11px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">
-          {t('analytics.ext.title')}
-        </span>
-        <span className="h-px flex-1 bg-border/60" aria-hidden />
-      </div>
-
-      <div className="grid gap-4 lg:grid-cols-[1fr_1fr]">
-        <HomeMonthCategoryDonut ranks={currentMonthCategoryRanks} currency={currency} />
-        <HomeYearHeatmap yearSeries={currentYearSeries} currency={currency} />
-      </div>
-
-      <div className="grid gap-4 lg:grid-cols-[1.1fr_1fr]">
-        <AssetCompositionDonut accounts={accounts} />
-        <MonthlyTrendBars data={analyticsData?.series || []} />
-      </div>
-
-      <div className="grid gap-4 md:grid-cols-2">
-        <TopCategoriesList
-          ranks={analyticsData?.category_ranks || []}
-          variant="expense"
-          title={t('analytics.expenseTop5')}
-          onClickCategory={
-            onCategoryClickFromTop
-              ? (name, categoryId, directOnly) =>
-                  onCategoryClickFromTop(name, 'expense', categoryId, directOnly)
-              : (name) => onJumpToTransactionsWithQuery(name)
-          }
-        />
-        <TopCategoriesList
-          ranks={analyticsIncomeRanks}
-          variant="income"
-          title={t('analytics.incomeTop5')}
-          onClickCategory={
-            onCategoryClickFromTop
-              ? (name, categoryId, directOnly) =>
-                  onCategoryClickFromTop(name, 'income', categoryId, directOnly)
-              : (name) => onJumpToTransactionsWithQuery(name)
-          }
-        />
-      </div>
-
-      <div className="grid gap-4 md:grid-cols-2">
-        <HomeTopTags
-          tags={tags}
-          currency={currency}
-          onSelectTag={(tag) =>
-            dispatchOpenDetailTag(tag, { defaultScope: 'current' })
-          }
-        />
-        <HomeTopAccounts
-          accounts={accounts}
-          currency={currency}
-          onSelectAccount={(acc) =>
-            dispatchOpenDetailAccount(acc, { defaultScope: 'current' })
-          }
-        />
-      </div>
+      <AnalysisArea key={preference} preference={preference} blocks={[
+        { id: 'categories', title: t('home.monthDonut.title'),
+          content: <HomeMonthCategoryDonut ranks={currentMonthCategoryRanks} currency={currency} /> },
+        { id: 'heatmap', title: t('home.heatmap.title', {year: new Date().getFullYear()}),
+          content: <HomeYearHeatmap yearSeries={currentYearSeries} currency={currency} /> },
+        { id: 'assets', title: t('home.assetComp.title'),
+          content: <AssetCompositionDonut accounts={accounts} /> },
+        { id: 'trend', title: t('home.trendBars.title'), content:
+          <MonthlyTrendBars data={analyticsData?.series || []}>
+            {activeLedgerId && currentMonthSummary &&
+              <CategoryChanges ledger={activeLedgerId} currency={currency} day={currentLedger?.month_start_day ?? 1}
+                rows={currentMonthCategoryRanks} onSelect={category('expense')} />}
+          </MonthlyTrendBars> },
+        { id: 'expenses', title: t('analytics.expenseTop5'), content:
+          <TopCategoriesList ranks={analyticsData?.category_ranks || []} variant="expense"
+            title={t('analytics.expenseTop5')} onClickCategory={category('expense')} /> },
+        { id: 'income', title: t('analytics.incomeTop5'), content:
+          <TopCategoriesList ranks={analyticsIncomeRanks} variant="income"
+            title={t('analytics.incomeTop5')} onClickCategory={category('income')} /> },
+        { id: 'tags', title: t('home.topTags.title'), content:
+          <HomeTopTags tags={tags} currency={currency}
+            onSelectTag={tag => dispatchOpenDetailTag(tag, {defaultScope: 'current'})} /> },
+        { id: 'accounts', title: t('home.topAccounts.title'), content:
+          <HomeTopAccounts accounts={accounts} currency={currency}
+            onSelectAccount={acc => dispatchOpenDetailAccount(acc, {defaultScope: 'current'})} /> },
+      ]} />
     </div>
   )
 }

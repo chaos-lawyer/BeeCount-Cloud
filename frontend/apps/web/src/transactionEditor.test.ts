@@ -101,3 +101,22 @@ describe('交易页和全局编辑器共享的草稿', () => {
     expect(switchTransactionMode(debt, 'income', {})).toBe(debt)
   })
 })
+
+it('拆分、分摊均须匹配实付，单次扣账，不丢退款优先项', () => {
+  const details = {
+    ...defaultFinancialDetails, discount_minor: 200, payer: '甲',
+    refund_category_id: 'meals',
+    splits: [
+      { category_id: 'home', category_name: '日用品', amount_minor: 9800 },
+      { category_id: 'meals', category_name: '餐饮', amount_minor: 3000 },
+    ],
+    shares: [{ name: '甲', amount_minor: 6400 }, { name: '乙', amount_minor: 6400 }],
+  }
+  const form = transactionEditDraft({ ...expense, amount: 128, financial_details: details })
+  expect(form.amount).toBe('130.00')
+  expect(financialAmounts(form)).toEqual({ amount: 128, debit: 128, details })
+  expect(financialAmounts({ ...form, amount: '129.99' })).toBeNull()
+  expect(financialAmounts({ ...form, financial_details: { ...details, shares: details.shares.slice(1) } })).toBeNull()
+  expect(financialAmounts({ ...form, financial_details: { ...details, refund_category_id: 'stale' } })).toBeNull()
+  expect(financialAmounts({ ...form, tx_type: 'transfer' })).toBeNull()
+})

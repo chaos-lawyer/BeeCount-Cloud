@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
 import {
@@ -104,6 +104,7 @@ export function AdminBackupPage() {
   const [liveProgress, setLiveProgress] = useState<LiveProgress | null>(null)
 
   // Restore 相关 state
+  const restoreRequest = useRef(0)
   const [restoreRun, setRestoreRun] = useState<BackupRun | null>(null)
   const [restoreStatus, setRestoreStatus] = useState<BackupRestore | null>(null)
   const [restoreLive, setRestoreLive] = useState<{
@@ -182,6 +183,26 @@ export function AdminBackupPage() {
     void refreshRuns()
   })
 
+  // WS 断开或任务在 HTTP 响应前已结束时，轮询隔离目录中的最终状态。
+  const restoreId = restoreRun?.id
+  const restorePhase = restoreLive?.phase || restoreStatus?.phase
+  useEffect(() => {
+    if (!restoreId || !restorePhase || restorePhase === 'done' || restorePhase === 'failed') return
+    let active = true
+    const timer = window.setInterval(() => {
+      const request = restoreRequest.current
+      void getBackupRestore(token, restoreId).then(result => {
+        if (!active || request !== restoreRequest.current || (result.phase !== 'done' && result.phase !== 'failed')) return
+        setRestoreStatus(result)
+        setRestoreLive(null)
+      }).catch(() => { /* WS 或下次轮询可补齐。 */ })
+    }, 4000)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [restoreId, restorePhase, token])
+
   // Restore 进度事件
   useSyncEvent('restore_progress', (event) => {
     const data = event as {
@@ -193,16 +214,21 @@ export function AdminBackupPage() {
     }
     if (!restoreRun || data.runId !== restoreRun.id) return
     if (data.phase === 'done' || data.phase === 'failed') {
-      setRestoreLive(null)
-      // 拉最新 status 刷新 dialog
+      const request = ++restoreRequest.current
       void getBackupRestore(token, restoreRun.id)
-        .then(setRestoreStatus)
-        .catch(notifyError)
-      if (data.phase === 'done') {
-        notifySuccess(t('backup.restore.notice.ready'))
-      } else {
-        notifyError(new Error(data.errorMessage || t('backup.restore.failed')))
-      }
+        .then(result => {
+          if (request !== restoreRequest.current) return
+          setRestoreLive(null)
+          setRestoreStatus(result)
+          if (result.phase === 'failed') {
+            notifyError(new Error(data.errorMessage || t('backup.restore.failed')))
+          } else if (result.verification?.status === 'failed') {
+            toast.error(t('backup.verify.failed'), t('notice.error'))
+          } else {
+            notifySuccess(t('backup.restore.notice.ready'))
+          }
+        })
+        .catch(error => { if (request === restoreRequest.current) notifyError(error) })
     } else {
       setRestoreLive({
         phase: data.phase || 'unknown',
@@ -319,23 +345,22 @@ export function AdminBackupPage() {
   // ============ Restore handlers ============
 
   const onRestoreRun = async (run: BackupRun) => {
+    const request = ++restoreRequest.current
     setRestoreRun(run)
     setRestoreLive(null)
-    try {
-      // 看一眼当前是否已经有 restore 结果(再次打开 dialog 时直接展示)
-      const existing = await getBackupRestore(token, run.id).catch(() => null)
-      setRestoreStatus(existing)
-    } catch {
-      setRestoreStatus(null)
-    }
+    setRestoreStatus(null)
+    const existing = await getBackupRestore(token, run.id).catch(() => null)
+    if (request === restoreRequest.current) setRestoreStatus(existing)
   }
 
   const onTriggerRestore = async () => {
     if (!restoreRun) return
     try {
+      const request = ++restoreRequest.current
       const result = await prepareRestore(token, restoreRun.id)
+      if (request !== restoreRequest.current) return
       setRestoreStatus(result)
-      setRestoreLive({ phase: 'downloading' })
+      setRestoreLive(current => current ?? {phase: result.phase})
     } catch (err) {
       notifyError(err)
     }
@@ -344,7 +369,9 @@ export function AdminBackupPage() {
   const onCleanupRestore = async () => {
     if (!restoreRun) return
     try {
+      const request = ++restoreRequest.current
       await deleteBackupRestore(token, restoreRun.id)
+      if (request !== restoreRequest.current) return
       setRestoreStatus(null)
       setRestoreLive(null)
       notifySuccess(t('backup.restore.notice.cleaned'))
@@ -463,6 +490,7 @@ export function AdminBackupPage() {
       <BackupRestoreGuideDialog
         open={restoreRun !== null}
         onClose={() => {
+          restoreRequest.current++
           setRestoreRun(null)
           setRestoreStatus(null)
           setRestoreLive(null)

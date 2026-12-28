@@ -1,5 +1,5 @@
 import { CalendarDays, MoreHorizontal, Plus, ScrollText, Search } from 'lucide-react'
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 
 import {
@@ -19,7 +19,7 @@ import {
 import { NAV_GROUPS, type AppSection } from '@beecount/web-features'
 
 import { AnnualHost } from '../annual-story/AnnualHost'
-import { AvatarDropdown } from '../components/AvatarDropdown'
+import { AvatarDropdown, TOOLS } from '../components/AvatarDropdown'
 import { NotificationCenter } from '../components/NotificationCenter'
 import { useAuth } from '../context/AuthContext'
 
@@ -98,7 +98,52 @@ export function AppHeader({ onOpenLogs, onOpenAbout }: Props) {
     [headerMoreGroups, currentSection]
   )
 
+  const pinKey = 'tools:pinned:' + sessionUserId
+  const [pinned, setPinned] = useState<AppSection[]>([])
+  useEffect(() => {
+    try {
+      const keys: unknown = JSON.parse(localStorage.getItem(pinKey) || '[]')
+      setPinned(TOOLS.filter(tool => Array.isArray(keys) && keys.includes(tool.key)).map(tool => tool.key))
+    } catch { setPinned([]) }
+  }, [pinKey])
+  const togglePin = (key: AppSection) => {
+    const next = pinned.includes(key) ? pinned.filter(k => k !== key) : [...pinned, key]
+    setPinned(next)
+    try { localStorage.setItem(pinKey, JSON.stringify(next)) } catch { /* Session only. */ }
+  }
+
+  // React Router 的延迟加载页面会先挂出占位符。等目标标题就位后再移交焦点。
+  const pendingHeading = useRef<AppSection | null>(null)
+  useEffect(() => {
+    if (pendingHeading.current !== currentSection) return
+    pendingHeading.current = null
+    const main = document.querySelector('main')
+    if (!main) return
+    let observer: MutationObserver | undefined
+    const focus = () => {
+      const heading = main.querySelector<HTMLElement>('h1, [data-page-heading], h2, h3')
+      if (!heading) return false
+      heading.tabIndex = -1
+      heading.focus({ preventScroll: true })
+      heading.scrollIntoView({ block: 'nearest' })
+      observer?.disconnect()
+      return true
+    }
+    const frame = requestAnimationFrame(() => {
+      if (focus()) return
+      observer = new MutationObserver(focus)
+      observer.observe(main, { childList: true, subtree: true })
+    })
+    const timer = window.setTimeout(() => observer?.disconnect(), 5000)
+    return () => {
+      window.clearTimeout(timer)
+      cancelAnimationFrame(frame)
+      observer?.disconnect()
+    }
+  }, [location.key, currentSection])
+
   const goToSection = (section: AppSection) => {
+    pendingHeading.current = section
     navigate(routePath({ kind: 'app', ledgerId: '', section }))
   }
 
@@ -279,6 +324,14 @@ export function AppHeader({ onOpenLogs, onOpenAbout }: Props) {
             >
               <CalendarDays className="h-4 w-4" />
             </Link>
+            {TOOLS.filter(tool => pinned.includes(tool.key)).map(({ key, label, icon: Icon }) => (
+              <button key={key} type="button" aria-label={t(label)} title={t(label)}
+                aria-current={currentSection === key ? 'page' : undefined}
+                onClick={() => goToSection(key)}
+                className="hidden size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-primary/15 aria-[current=page]:text-primary xl:flex">
+                <Icon className="size-4" />
+              </button>
+            ))}
             <NotificationCenter />
             {isAdmin ? (
               <button
@@ -302,6 +355,8 @@ export function AppHeader({ onOpenLogs, onOpenAbout }: Props) {
                 currentSection={currentSection}
                 isAdminUser={isAdmin}
                 avatarMenuItems={avatarMenuItems}
+                pinned={pinned}
+                onPin={togglePin}
                 onNavigate={goToSection}
                 onLogout={logout}
                 onOpenAbout={onOpenAbout}

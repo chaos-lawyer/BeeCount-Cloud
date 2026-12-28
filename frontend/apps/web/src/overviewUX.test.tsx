@@ -1,0 +1,90 @@
+import type { ReactNode } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it, vi } from 'vitest'
+import type {
+  ReadBudget, ReadLedger, WorkspaceAccount, WorkspaceAnalyticsCategoryRank as Rank, WorkspaceCategory,
+} from '@beecount/api-client'
+import { LocaleProvider, ThemeProvider } from '@beecount/ui'
+import { BudgetsPanel, budgetDefaults, currentMonthRange } from '@beecount/web-features'
+import { dictionaries } from './i18n'
+import { AvatarDropdown } from './components/AvatarDropdown'
+import { HomeHero } from './components/dashboard/HomeHero'
+import { restoreAnalysis } from './components/dashboard/AnalysisArea'
+import { categoryChanges } from './components/dashboard/CategoryChanges'
+import { budgetPeriodText, priorPeriods, suggestBudgets } from './lib/budgetPeriods'
+import { dueCandidates, elapsedPeriodDays, nearingBudgets, rangeMetrics } from './lib/homeMetrics'
+
+function render(content: ReactNode) {
+  return renderToStaticMarkup(<LocaleProvider dictionaries={dictionaries}>{content}</LocaleProvider>)
+}
+const counts = {tx_count: 200, days_since_first_tx: 28, distinct_days: 17}
+const monthly = {recorded_count: 22, recorded_days: 8, transaction_count: 18, distinct_days: 6,
+  income_total: 120, expense_total: 80, balance: 40}
+const rank = (id: string, total: number): Rank => ({category_id: id, category_name: 'Before', total, tx_count: 1})
+
+describe('总览统计口径', () => {
+  it('区分实际记录、纳入收支的笔数和累计使用天数', () => {
+    expect(rangeMetrics('month', monthly, counts)).toEqual({count: 22, days: 8, duration: 28})
+    expect(rangeMetrics('year', {...monthly, recorded_count: 150}, counts).count).toBe(150)
+    expect(rangeMetrics('all', undefined, counts)).toEqual({count: 200, days: 17, duration: 28})
+    expect(rangeMetrics('year', undefined, counts).days).toBeUndefined()
+    const html = render(<HomeHero ledgers={[{ledger_name: 'Family', ledger_id: 'x'} as ReadLedger]}
+      monthSummary={monthly} ledgerCounts={counts} />)
+    expect(html).toContain('In use for 28 days')
+    expect(html).toContain('Active days')
+    expect(html).toContain('>8<span')
+    expect(html).toContain('>22<span')
+  })
+  it('自定义账期跨年、闰年和夏令时按自然日计算，含当日', () => {
+    expect(elapsedPeriodDays(25, new Date(2026, 0, 3))).toBe(10)
+    expect(elapsedPeriodDays(25, new Date(2024, 2, 1))).toBe(6)
+    expect(elapsedPeriodDays(8, new Date(2026, 2, 10))).toBe(3)
+    expect(elapsedPeriodDays(8, new Date(2026, 2, 8))).toBe(1)
+  })
+  it('只提示已启用、用量明确且达 90% 的预算', () => {
+    const rows = ['a','b','c','d'].map(id => ({id, amount: 100, enabled: id !== 'd'} as ReadBudget))
+    expect(nearingBudgets(rows, {a:{used: 90}, b:{used: 110}, d:{used: 120}}).map(r => r.id)).toEqual(['b','a'])
+  })
+  it('只派生7天内到期或已过期的信用卡账单，排除隐藏卡', () => {
+    const cards = [8, 17, 18, 14].map(payment_due_day => ({account_type:'credit_card', tx_count:3,
+      payment_due_day, billing_day: 4, hidden: payment_due_day === 14} as WorkspaceAccount))
+    expect(dueCandidates(cards, new Date(2026, 11, 10)).map(c => c.payment_due_day)).toEqual([8,17])
+  })
+  it('保留分析区排序并忽略被移除或重复的组件', () => {
+    expect(restoreAnalysis(['a', 'b'], [{id:'b', hidden:true}, {id:'b'}, {id:'deleted'}]))
+      .toEqual([{id:'b', hidden:true}, {id:'a', hidden:false}])
+  })
+  it('变化可正可负，包括本期不再支出的分类', () => {
+    const changes = categoryChanges([rank('a', 3.02), rank('b', 9), rank('c', 2)], [rank('a', 3), rank('d', 7)])
+    expect(changes.map(x => x.change)).toEqual([900,-700,200])
+  })
+})
+
+describe('预算入口和工具', () => {
+  it('展示账本、币种和末日，空状态仅一个创建入口', () => {
+    const {start, end} = currentMonthRange(25, new Date(2026, 0, 3))
+    const period = budgetPeriodText(start, end)
+    expect(period).toBe('2025/12/25 – 2026/01/24')
+    expect(priorPeriods(start)).toEqual(['2025-11','2025-10','2025-09'])
+    const html = render(<BudgetsPanel ledgerName="My ledger" currency="USD" period={period}
+      budgets={[]} categories={[]} usageById={{}} form={budgetDefaults()} onSubmit={vi.fn()}
+      onFormChange={vi.fn()} onDelete={vi.fn()} canManage />)
+    expect(html).toContain('My ledger · USD · ' + period)
+    expect(html.split(dictionaries.en['budgets.button.create'])).toHaveLength(2)
+  })
+  it('按稳定分类ID取三个完整周期的中位数，缺失计零且不重复纳入子分类', () => {
+    const categories = ['a', 'b', 'c'].map(id => ({id, name: 'Renamed', level:id === 'c' ? 2 : 1,
+      kind:'expense'} as WorkspaceCategory))
+    expect(suggestBudgets([[rank('a',15),rank('b',50),rank('c',19)],[rank('a',20),rank('c',12)],[]], categories))
+      .toEqual([{id:'a', name:'Renamed', amount:15}])
+  })
+  it('菜单未展开时不遮挡页面、置顶工具排在前面', () => {
+    const html = render(<ThemeProvider><AvatarDropdown profileMe={{email:'test@demo.local', display_name:null,
+      avatar_url:null, avatar_version:null}} isAdminUser={false} pinned={['reconciliation']} onPin={vi.fn()}
+      currentSection="overview" avatarMenuItems={[]} onNavigate={vi.fn()} onOpenAbout={vi.fn()}
+      onLogout={vi.fn()} onOpenAnnualReport={vi.fn()}/></ThemeProvider>)
+    expect(html).toContain('aria-expanded="false"')
+    expect(html).toContain(' hidden=""')
+    expect(html.indexOf(dictionaries.en['nav.reconciliation'])).toBeLessThan(html.indexOf(dictionaries.en['nav.budgets']))
+  })
+})

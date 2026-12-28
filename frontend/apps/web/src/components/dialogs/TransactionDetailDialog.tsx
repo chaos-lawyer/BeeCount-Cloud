@@ -17,6 +17,7 @@ import { useAttachmentCache } from '../../context/AttachmentCacheContext'
 import { useToken } from '../../context/AuthContext'
 import { followSettlement, loadSettlementTarget, type SettlementTarget } from '../../lib/settlementNavigation'
 import { OriginalTransactionLink, ReimbursementList, SettlementRecords, type OpenSettlement } from './SettlementLinks'
+import { splitNet } from '../../lib/categoryPosting'
 import { dispatchOpenNewTx } from '../../lib/txDialogEvents'
 
 interface Props {
@@ -130,6 +131,7 @@ function TransactionContent({
   const [settlement, setSettlement] = useState<SettlementSummary | null>(null)
   const [settlementError, setSettlementError] = useState(false)
   const [savingSettlement, setSavingSettlement] = useState(false)
+  const [revision, setRevision] = useState(tx.revision)
   useEffect(() => {
     let current = true
     setSettlement(null)
@@ -186,9 +188,11 @@ function TransactionContent({
     if (!tx.financial_details || !ledgerId || !originalId || !settlement) return
     setSavingSettlement(true)
     try {
-      await updateTransaction(token, ledgerId, originalId, tx.last_change_id ?? 0, {
+      const saved = await updateTransaction(token, ledgerId, originalId, tx.last_change_id ?? 0, {
+        expected_revision: revision,
         financial_details: { ...tx.financial_details, reimbursement_closed: !settlement.reimbursement_closed },
       })
+      setRevision(saved.new_change_id)
       setSettlement(await readSettlement(token, ledgerId, originalId))
       setSettlementError(false)
     } catch {
@@ -274,11 +278,12 @@ function TransactionContent({
             <DetailRow icon={<Hash className="h-4 w-4" />} label={t('recording.fee')}
               value={((tx.financial_details?.fee_minor ?? 0) / 100).toFixed(2)} />
           )}
-          <DetailRow
+          {!tx.financial_details?.splits?.length && <DetailRow
             icon={<Hash className="h-4 w-4" />}
             label={t('detail.transaction.category')}
             value={tx.category_name || (receiptKind ? typeLabel : '—')}
-          />
+          />}
+          <AllocationRows tx={tx} settlement={settlement} />
           <DetailRow
             icon={<Wallet className="h-4 w-4" />}
             label={
@@ -442,6 +447,41 @@ function UserBadge({
       <span className="text-sm">{name}</span>
     </span>
   )
+}
+
+export function AllocationRows({ tx, settlement }: { tx: WorkspaceTransaction; settlement?: SettlementSummary | null }) {
+  const t = useT()
+  const detail = tx.financial_details
+  if (!detail || (!detail.splits && !detail.shares && !detail.payer)) return null
+  const totals = tx.settlement_totals
+  const received = (totals?.refund_minor ?? 0) + (totals?.reimbursement_minor ?? 0)
+  const net = (settlement?.remaining_minor ?? Math.max(0, Math.round(tx.amount * 100) - received)) / 100
+  const money = (value: number) => (tx.currency_code ? tx.currency_code + ' ' : '') + value.toFixed(2)
+  const amounts = (parts: NonNullable<typeof detail.splits>, priority?: string) => {
+    const remaining = splitNet(parts, net, tx.amount, priority)
+    return <ul className="space-y-2">
+      {parts.map((part, index) => <li key={part.category_id}>
+        <span className="break-words">{part.category_name}</span>{' '}
+        <span className="whitespace-nowrap font-medium tabular-nums">{money(part.amount_minor / 100)}</span>
+        {net < tx.amount && <p className="text-xs tabular-nums text-muted-foreground">
+          {t('allocationAfterReceipts')} {money(remaining[index].amount)}
+        </p>}
+      </li>)}
+    </ul>
+  }
+  return <>
+    {detail.splits && <DetailRow icon={<Hash size={16} />} label={t('allocationSplit')}
+      value={amounts(detail.splits, detail.refund_category_id)} />}
+    {detail.splits && <DetailRow icon={<Hash size={16} />} label={t('settlementView.refund')}
+      value={detail.refund_category_id
+        ? t('allocationPriority') + ' · ' + detail.splits.find(part => part.category_id === detail.refund_category_id)?.category_name
+        : t('allocationProportional')} />}
+    {detail.payer && <DetailRow icon={<User size={16} />} label={t('allocationPayer')} value={detail.payer} />}
+    {detail.shares && <DetailRow icon={<User size={16} />} label={t('allocationShare')}
+      value={amounts(detail.shares.map(item => ({
+        category_id: item.name, category_name: item.name, amount_minor: item.amount_minor,
+      })))} />}
+  </>
 }
 
 function DetailRow({

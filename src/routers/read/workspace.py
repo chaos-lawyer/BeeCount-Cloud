@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import statistics as _stats
 
+from typing import Literal
+
 from pydantic import BaseModel
 from sqlalchemy import false as sa_false
 
@@ -19,8 +21,7 @@ from ._category_hierarchy import (
 )
 from ...models import ExchangeRateCache, UserExchangeRateProjection
 from ...money import round_currency_amount
-from ...services.financial_details import transfer_debit, transfer_debit_column, transfer_fee_column
-from ...services.settlements import pending_reimbursement_column, settled_expense_column, settlement_excess_column
+from ...services.financial_details import allocated_amounts, transfer_debit, transfer_debit_column
 
 # ---------------------------------------------------------------------------
 # 净值历史 — 响应 schema
@@ -37,53 +38,45 @@ class NetWorthHistoryOut(BaseModel):
     series: list[NetWorthHistorySeriesItemOut]
     multi_currency: bool
 
-@router.get("/workspace/transactions", response_model=WorkspaceTransactionPageOut)
-def list_workspace_transactions(
-    ledger_id: str | None = Query(default=None),
-    user_id: str | None = Query(default=None),
-    tx_type: str | None = Query(default=None),
-    account_name: str | None = Query(default=None),
-    q: str | None = Query(default=None),
-    group_reimbursements: bool = False,
-    tx_sync_id: str | None = Query(default=None, description="按 tx 自身 syncId 精确过滤(用于 admin/integrity 跳到具体交易)"),
-    tag_sync_id: str | None = Query(default=None, description="按 tag syncId 精确过滤,不走模糊搜索"),
-    category_sync_id: str | None = Query(default=None, description="按 category syncId 过滤"),
-    include_children: bool = Query(default=True, description="按一级分类过滤时是否展开二级子分类（默认 true）"),
-    direct_only: bool = Query(default=False, description="仅看直接记在该分类上的交易，不展开子分类"),
-    account_sync_id: str | None = Query(default=None, description="按 account syncId 精确过滤(含 from/to)"),
-    amount_min: float | None = Query(default=None, description="金额下限(含)。按 abs(amount) 比较以兼容 expense 负值"),
-    amount_max: float | None = Query(default=None, description="金额上限(含)"),
-    date_from: datetime | None = Query(default=None, description="happened_at >= date_from"),
-    date_to: datetime | None = Query(default=None, description="happened_at < date_to(独占,前端传当天 23:59:59 即可包含整天)"),
-    limit: int = Query(default=20, ge=1, le=2000),
-    offset: int = Query(default=0, ge=0),
-    _scopes: set[str] = Depends(_READ_SCOPE_DEP),
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-) -> WorkspaceTransactionPageOut:
-    is_admin = _is_admin(current_user)
+ReviewFilter = Literal["unclassified", "unattached_card", "pending"]
 
-    # 账本筛选 → 内部 id 列表(已排除软删账本,issue #31)
-    ledgers = _visible_workspace_ledgers(
-        db, current_user=current_user, is_admin=is_admin,
-        ledger_id=ledger_id, user_id=user_id,
-    )
-    if not ledgers:
-        return WorkspaceTransactionPageOut(items=[], total=0, limit=limit, offset=offset)
 
-    ledger_internal_ids = [l.id for l in ledgers]
-    ledger_meta: dict[str, tuple[str, str]] = {
-        l.id: (l.external_id, _resolve_ledger_name(db, ledger=l)) for l in ledgers
-    }
-    # 各账本的最新 change_id —— 客户端比对用
-    change_id_by_ledger: dict[str, int] = {}
-    for l in ledgers:
-        change_id_by_ledger[l.id] = _get_latest_change_id(db, ledger_id=l.id)
+def _review_clause(ledgers: list[Ledger], review: ReviewFilter, offset: int):
+    from sqlalchemy import and_
+    from ...models import UserAccountProjection
+    from ...services.settlements import reimbursement_filter
 
-    owner_map = _owner_map_for_ledgers(db, ledgers)
+    tx = ReadTxProjection
+    if review == "pending":
+        return reimbursement_filter("pending")
+    clauses = []
+    for ledger in ledgers:
+        start, end, _ = _analytics_range(scope="month", period=None, tz_offset_minutes=offset,
+            month_start_day=(ledger.month_start_day or 1) if review == "unattached_card" else 1)
+        if review == "unclassified":
+            condition = and_(tx.tx_type != "transfer", func.coalesce(tx.category_sync_id, "") == "",
+                             func.coalesce(tx.category_name, "") == "", tx.settlement_origin_id.is_(None),
+                             tx.financial_details["splits"].as_string().is_(None))
+        else:
+            cards = select(UserAccountProjection.sync_id).where(
+                UserAccountProjection.user_id == ledger.user_id, UserAccountProjection.account_type == "credit_card",
+            )
+            condition = and_(tx.tx_type == "expense", tx.account_sync_id.in_(cards),
+                             func.coalesce(tx.attachments_json, "").in_(("", "[]", "null")))
+        clauses.append(and_(tx.ledger_id == ledger.id, tx.happened_at >= start, tx.happened_at < end, condition))
+    return or_(*clauses) if clauses else sa_false()
 
-    # 组装 projection query:filter + sort + paginate 全交给 SQL + index
-    query = select(ReadTxProjection).where(ReadTxProjection.ledger_id.in_(ledger_internal_ids))
+
+def _filter_transactions(
+    db: Session, query: Any, ledgers: list[Ledger], *, tx_type: str | None,
+    account_name: str | None, account_sync_id: str | None, tx_sync_id: str | None,
+    tag_sync_id: str | None, category_sync_id: str | None, include_children: bool,
+    direct_only: bool, q: str | None, amount_min: float | None, amount_max: float | None,
+    date_from: datetime | None, date_to: datetime | None, review: ReviewFilter | None, offset: int,
+) -> Any:
+    """Keep list, count and CSV on the same identity, text and time predicates."""
+    if review:
+        query = query.where(_review_clause(ledgers, review, offset))
     if tx_type:
         query = query.where(ReadTxProjection.tx_type == tx_type)
     if account_name:
@@ -136,6 +129,65 @@ def list_workspace_transactions(
         query = query.where(ReadTxProjection.happened_at >= _to_utc(date_from))
     if date_to is not None:
         query = query.where(ReadTxProjection.happened_at < _to_utc(date_to))
+    return query
+
+
+@router.get("/workspace/transactions", response_model=WorkspaceTransactionPageOut)
+def list_workspace_transactions(
+    ledger_id: str | None = Query(default=None),
+    user_id: str | None = Query(default=None),
+    tx_type: str | None = Query(default=None),
+    review: ReviewFilter | None = Query(default=None),
+    review_offset: int = Query(default=0, ge=-720, le=840),
+    account_name: str | None = Query(default=None),
+    q: str | None = Query(default=None),
+    group_reimbursements: bool = False,
+    tx_sync_id: str | None = Query(default=None, description="按 tx 自身 syncId 精确过滤(用于 admin/integrity 跳到具体交易)"),
+    tag_sync_id: str | None = Query(default=None, description="按 tag syncId 精确过滤,不走模糊搜索"),
+    category_sync_id: str | None = Query(default=None, description="按 category syncId 过滤"),
+    include_children: bool = Query(default=True, description="按一级分类过滤时是否展开二级子分类（默认 true）"),
+    direct_only: bool = Query(default=False, description="仅看直接记在该分类上的交易，不展开子分类"),
+    account_sync_id: str | None = Query(default=None, description="按 account syncId 精确过滤(含 from/to)"),
+    amount_min: float | None = Query(default=None, description="金额下限(含)。按 abs(amount) 比较以兼容 expense 负值"),
+    amount_max: float | None = Query(default=None, description="金额上限(含)"),
+    date_from: datetime | None = Query(default=None, description="happened_at >= date_from"),
+    date_to: datetime | None = Query(default=None, description="happened_at < date_to(独占,前端传当天 23:59:59 即可包含整天)"),
+    limit: int = Query(default=20, ge=1, le=2000),
+    offset: int = Query(default=0, ge=0),
+    _scopes: set[str] = Depends(_READ_SCOPE_DEP),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> WorkspaceTransactionPageOut:
+    is_admin = _is_admin(current_user)
+
+    # 账本筛选 → 内部 id 列表(已排除软删账本,issue #31)
+    ledgers = _visible_workspace_ledgers(
+        db, current_user=current_user, is_admin=is_admin,
+        ledger_id=ledger_id, user_id=user_id,
+    )
+    if not ledgers:
+        return WorkspaceTransactionPageOut(items=[], total=0, limit=limit, offset=offset)
+
+    ledger_internal_ids = [l.id for l in ledgers]
+    ledger_meta: dict[str, tuple[str, str]] = {
+        l.id: (l.external_id, _resolve_ledger_name(db, ledger=l)) for l in ledgers
+    }
+    # 各账本的最新 change_id —— 客户端比对用
+    change_id_by_ledger: dict[str, int] = {}
+    for l in ledgers:
+        change_id_by_ledger[l.id] = _get_latest_change_id(db, ledger_id=l.id)
+
+    owner_map = _owner_map_for_ledgers(db, ledgers)
+
+    # 组装 projection query:filter + sort + paginate 全交给 SQL + index
+    query = select(ReadTxProjection).where(ReadTxProjection.ledger_id.in_(ledger_internal_ids))
+    query = _filter_transactions(
+        db, query, ledgers, tx_type=tx_type, account_name=account_name,
+        account_sync_id=account_sync_id, tx_sync_id=tx_sync_id, tag_sync_id=tag_sync_id,
+        category_sync_id=category_sync_id, include_children=include_children,
+        direct_only=direct_only, q=q, amount_min=amount_min, amount_max=amount_max,
+        date_from=date_from, date_to=date_to, review=review, offset=review_offset,
+    )
 
     rows, total, visible_count, groups = transaction_page(
         db, query, grouped=group_reimbursements, offset=offset, limit=limit
@@ -169,6 +221,20 @@ def list_workspace_transactions(
     category_hierarchies = load_owner_hierarchies(db, missing_category_owners)
 
     origins, settlement_totals = settlement_links(db, rows)
+    receipt_ids = {row.sync_id for row in rows if row.settlement_origin_id}
+    excess_by_id = {}
+    if receipt_ids:
+        from ...services.settlements import settlement_excess_column
+
+        tx = ReadTxProjection
+        excess_by_id = {
+            (lid, sid): amount for lid, sid, amount in db.execute(
+                select(tx.ledger_id, tx.sync_id, settlement_excess_column()).where(
+                    tx.ledger_id.in_(ledger_internal_ids), tx.sync_id.in_(receipt_ids),
+                    tx.settlement_origin_id.is_not(None),
+                )
+            )
+        }
     out_items: list[WorkspaceTransactionOut] = []
     for row in rows:
         led_ext_id, led_name = ledger_meta.get(row.ledger_id, ("", ""))
@@ -207,6 +273,7 @@ def list_workspace_transactions(
                 revision=row.source_change_id,
                 settlement_original=origins.get((row.ledger_id, row.settlement_origin_id)),
                 settlement_totals=settlement_totals.get((row.ledger_id, row.sync_id)),
+                settlement_excess_native=excess_by_id.get((row.ledger_id, row.sync_id)),
                 tx_index=row.tx_index,
                 tx_type=row.tx_type,
                 amount=row.amount,
@@ -304,9 +371,13 @@ def _normalize_lang(lang: str | None) -> str:
 
 @router.get("/workspace/transactions.csv")
 def export_workspace_transactions_csv(
+    tx_revisions: list[int] | None = Query(default=None),
+    include_native: bool = Query(default=False),
     ledger_id: str | None = Query(default=None),
     user_id: str | None = Query(default=None),
     tx_type: str | None = Query(default=None),
+    review: ReviewFilter | None = Query(default=None),
+    review_offset: int = Query(default=0, ge=-720, le=840),
     account_name: str | None = Query(default=None),
     q: str | None = Query(default=None),
     tx_sync_id: str | None = Query(default=None),
@@ -356,6 +427,11 @@ def export_workspace_transactions_csv(
     is_admin = _is_admin(current_user)
     lang_key = _normalize_lang(lang)
     headers = _CSV_HEADERS_BY_LANG[lang_key]
+    if include_native:
+        headers = headers + {
+            "zh-CN": ["本位币金额", "本位币"], "zh-TW": ["本位幣金額", "本位幣"],
+            "en": ["Native Amount", "Base Currency"],
+        }[lang_key]
     type_labels = _TX_TYPE_LABELS_BY_LANG[lang_key]
 
     # 账本筛选 — 跟 list_workspace_transactions 完全一致(含软删过滤,issue #31)
@@ -392,50 +468,26 @@ def export_workspace_transactions_csv(
         else:
             query = query.where(false_literal())
     else:
-        if tx_type:
-            query = query.where(ReadTxProjection.tx_type == tx_type)
-        if account_name:
-            pattern = f"%{account_name}%"
-            query = query.where(or_(
-                ReadTxProjection.account_name.ilike(pattern),
-                ReadTxProjection.from_account_name.ilike(pattern),
-                ReadTxProjection.to_account_name.ilike(pattern),
-            ))
-        if tx_sync_id:
-            query = query.where(ReadTxProjection.sync_id == tx_sync_id)
-        if tag_sync_id:
-            query = query.where(
-                ReadTxProjection.tag_sync_ids_json.like(f'%"{tag_sync_id}"%')
-            )
-        if category_sync_id:
-            query = query.where(workspace_category_filter_clause(
-                db, ledgers, category_sync_id,
-                include_children=include_children, direct_only=direct_only,
-            ))
-        if account_sync_id:
-            query = query.where(or_(
-                ReadTxProjection.account_sync_id == account_sync_id,
-                ReadTxProjection.from_account_sync_id == account_sync_id,
-                ReadTxProjection.to_account_sync_id == account_sync_id,
-            ))
-        if q:
-            pattern = f"%{q}%"
-            query = query.where(or_(
-                ReadTxProjection.note.ilike(pattern),
-                ReadTxProjection.category_name.ilike(pattern),
-                ReadTxProjection.account_name.ilike(pattern),
-                ReadTxProjection.from_account_name.ilike(pattern),
-                ReadTxProjection.to_account_name.ilike(pattern),
-                ReadTxProjection.tags_csv.ilike(pattern),
-            ))
-        if amount_min is not None:
-            query = query.where(ReadTxProjection.amount >= amount_min)
-        if amount_max is not None:
-            query = query.where(ReadTxProjection.amount <= amount_max)
-        if date_from is not None:
-            query = query.where(ReadTxProjection.happened_at >= date_from)
-        if date_to is not None:
-            query = query.where(ReadTxProjection.happened_at < date_to)
+        query = _filter_transactions(
+            db, query, ledgers, tx_type=tx_type, account_name=account_name,
+            account_sync_id=account_sync_id, tx_sync_id=tx_sync_id, tag_sync_id=tag_sync_id,
+            category_sync_id=category_sync_id, include_children=include_children,
+            direct_only=direct_only, q=q, amount_min=amount_min, amount_max=amount_max,
+            date_from=date_from, date_to=date_to, review=review, offset=review_offset,
+        )
+
+    # Only a bounded explicit selection is materialized. Validate the exact same
+    # objects that will be serialized, before sending a 200 or any CSV bytes.
+    selected = None
+    if tx_revisions is not None:
+        if not tx_ids or len(tx_ids) > 200 or len(tx_ids) != len(tx_revisions) or not ledger_id:
+            raise HTTPException(status_code=422, detail="Invalid transaction selection")
+        selected = list(db.scalars(query))
+        expected = dict(zip(tx_ids, tx_revisions))
+        if len(selected) != len(tx_ids) or any(
+            expected.get(row.sync_id) != row.source_change_id for row in selected
+        ):
+            raise HTTPException(status_code=409, detail="REVISION_CONFLICT: selection changed")
 
     query = query.order_by(
         ReadTxProjection.happened_at.desc(),
@@ -448,7 +500,8 @@ def export_workspace_transactions_csv(
         # BOM 让 Excel 双击中文不乱码
         yield "\ufeff"
         yield ",".join(_csv_field(h) for h in headers) + "\n"
-        for tx in db.scalars(query).yield_per(500):
+        rows = selected if selected is not None else db.scalars(query).yield_per(500)
+        for tx in rows:
             is_transfer = tx.tx_type == "transfer"
 
             local_dt = _to_utc(tx.happened_at) + tz_delta
@@ -492,6 +545,13 @@ def export_workspace_transactions_csv(
                 or "CNY"
             ).upper()
 
+            extra = []
+            if include_native:
+                base = ledger_currency_by_id[tx.ledger_id].upper()
+                native = tx.native_amount
+                if native is None and currency_col == base:
+                    native = tx.amount
+                extra = [f"{native:.2f}" if native is not None else "", _csv_field(base)]
             yield ",".join([
                 _csv_field(type_label),
                 _csv_field(category_col),
@@ -505,6 +565,7 @@ def export_workspace_transactions_csv(
                 _csv_field(time_str),
                 _csv_field(",".join(tags_list)),
                 _csv_field(",".join(attachment_names)),
+                *extra,
             ]) + "\n"
 
     if date_from is None and date_to is None:
@@ -745,7 +806,6 @@ def list_workspace_categories(
     )
     if not ledgers:
         return []
-    ledger_internal_ids = [l.id for l in ledgers]
     ledger_meta = {l.id: (l.external_id, _resolve_ledger_name(db, ledger=l)) for l in ledgers}
     change_id_by_ledger = {l.id: _get_latest_change_id(db, ledger_id=l.id) for l in ledgers}
 
@@ -769,26 +829,23 @@ def list_workspace_categories(
     if q:
         cat_query = cat_query.where(UserCategoryProjection.name.ilike(f"%{q}%"))
 
-    # tx_count 聚合:按 category_sync_id 数 ReadTxProjection 行。tx 仍 per-ledger,
-    # 限定在 caller 可见 ledger 范围内。
+    # A split replaces the main category. A row counts once per referenced ID.
+    # Do not mix a collaborator's same-name dictionary into the owner's totals.
     from collections import defaultdict
     tx_count_by_sync_id: dict[str, int] = defaultdict(int)
-    if ledger_internal_ids:
-        tx_count_rows = db.execute(
-            select(
-                ReadTxProjection.category_sync_id,
-                func.count(),
-            )
-            .where(
-                ReadTxProjection.ledger_id.in_(ledger_internal_ids),
-                ReadTxProjection.category_sync_id.is_not(None),
-            )
-            .group_by(ReadTxProjection.category_sync_id)
-        ).all()
-        for row in tx_count_rows:
-            sid = row[0]
-            if sid:
-                tx_count_by_sync_id[sid] += int(row[1] or 0)
+    owner_ledgers = [ledger.id for ledger in ledgers if ledger.user_id == target_user_id]
+    if owner_ledgers:
+        tx = ReadTxProjection
+        has_splits = tx.financial_details["splits"].as_string().is_not(None)
+        regular = select(tx.category_sync_id, func.count()).where(
+            tx.ledger_id.in_(owner_ledgers), tx.category_sync_id.is_not(None), ~has_splits,
+        ).group_by(tx.category_sync_id)
+        for category_id, count in db.execute(regular):
+            tx_count_by_sync_id[category_id] += int(count)
+        allocations = select(tx.financial_details).where(tx.ledger_id.in_(owner_ledgers), has_splits)
+        for details in db.scalars(allocations.execution_options(yield_per=500)):
+            for category_id in {part["category_id"] for part in details["splits"]}:
+                tx_count_by_sync_id[category_id] += 1
 
     all_categories: list[WorkspaceCategoryOut] = []
     for cat in db.scalars(cat_query).all():
@@ -1045,6 +1102,8 @@ def workspace_analytics(
     # 也写入(开销可忽略),只在 endpoint 末尾按 scope 决定是否用。
     category_by_bucket: dict[str, dict[str, float]] = {}
     distinct_days_set: set[str] = set()
+    recorded_days: set[str] = set()
+    recorded_count = 0
     first_tx_at: datetime | None = None
     last_tx_at: datetime | None = None
 
@@ -1055,30 +1114,24 @@ def workspace_analytics(
         from sqlalchemy import case
 
         details = ReadTxProjection.financial_details
-        native = func.coalesce(ReadTxProjection.native_amount, ReadTxProjection.amount)
-        fee = transfer_fee_column(details)
-        has_fee = (ReadTxProjection.tx_type == "transfer") & (fee > 0)
-        receipt = ReadTxProjection.settlement_origin_id.is_not(None)
-        excess = settlement_excess_column()
-        fee_in_ledger_currency = fee * func.coalesce(native / func.nullif(ReadTxProjection.amount, 0), 1.0)
+        from ...services.reporting import reporting_columns
+        reportable, native, has_fee, kind, net_amount = reporting_columns()
+        base_by_ledger = {l.id: (l.currency or "CNY").upper() for l in ledgers}
         tx_query = select(
+            reportable,
+            details,
+            native,
+            ReadTxProjection.currency_code,
+            ReadTxProjection.native_amount,
             ReadTxProjection.ledger_id,
-            case((has_fee, "expense"), else_=ReadTxProjection.tx_type),
-            # 账本维度折本位币口径(0018):native_amount ?? amount。
-            case((has_fee, fee_in_ledger_currency), (receipt, excess),
-                 (ReadTxProjection.tx_type == "expense", settled_expense_column()), else_=native),
+            kind,
+            net_amount,
             ReadTxProjection.happened_at,
             case((has_fee, None), else_=ReadTxProjection.category_sync_id),
             case((has_fee, "手续费"), else_=ReadTxProjection.category_name),
             case((has_fee, "expense"), else_=ReadTxProjection.category_kind),
         ).where(
             ReadTxProjection.ledger_id.in_(ledger_internal_ids),
-            # exclude_from_stats=True 的交易不计入收支统计(D1);该端点所有
-            # 数字(income/expense 汇总、series、分类排行、anomaly)都源自这一
-            # 查询,故在此一处过滤即覆盖全部收支口径。余额/净值口径在
-            # workspace_net_worth_history 端点,不受此过滤影响。
-            ((ReadTxProjection.exclude_from_stats == sa_false()) & ~receipt) | (receipt & (excess > 0)),
-            ~pending_reimbursement_column(),
         )
         if start_at is not None:
             tx_query = tx_query.where(ReadTxProjection.happened_at >= start_at)
@@ -1090,6 +1143,11 @@ def workspace_analytics(
         from datetime import timedelta as _td
 
         for (
+            included,
+            tx_details,
+            gross_amount,
+            tx_currency,
+            tx_native,
             tx_ledger_id,
             tx_type_val,
             amount,
@@ -1101,16 +1159,31 @@ def workspace_analytics(
             if happened_at_raw is None:
                 continue
             happened_at = _to_utc(happened_at_raw)
+            # 日历和首页统计实际流水。排除、纯还款和未折算仍计入使用天数。
+            local_day = (happened_at + _td(minutes=tz_offset_minutes)).date().isoformat()
+            recorded_days.add(local_day)
+            recorded_count += 1
+            if not included and not (scope == "month" and natural_month):
+                continue
+            bucket = _bucket_key(scope, happened_at, tz_offset_minutes, month_start_day)
+            slot = series_map.setdefault(bucket, {
+                "expense": 0.0, "income": 0.0, "tx_count": 0, "pending_conversion_count": 0,
+            })
+            slot["tx_count"] += 1
+            if not included:
+                continue
+            if (tx_currency and tx_native is None
+                    and tx_currency.upper() != base_by_ledger[tx_ledger_id]
+                    and tx_type_val != "transfer"):
+                slot["pending_conversion_count"] += 1
+                continue
             amt = float(amount or 0.0)
             transaction_count += 1
-            local_for_day = happened_at + _td(minutes=tz_offset_minutes)
-            distinct_days_set.add(local_for_day.strftime("%Y-%m-%d"))
+            distinct_days_set.add(local_day)
             if first_tx_at is None or happened_at < first_tx_at:
                 first_tx_at = happened_at
             if last_tx_at is None or happened_at > last_tx_at:
                 last_tx_at = happened_at
-            bucket = _bucket_key(scope, happened_at, tz_offset_minutes, month_start_day)
-            slot = series_map.setdefault(bucket, {"expense": 0.0, "income": 0.0})
             if tx_type_val == "income":
                 income_total += amt
                 slot["income"] += amt
@@ -1122,74 +1195,88 @@ def workspace_analytics(
 
             owner_id = ledger_owner_by_id.get(tx_ledger_id)
             hierarchy = hierarchies.get(owner_id) if owner_id else None
-            resolved_cat, resolved_parent = (
-                hierarchy.resolve_tx_category(
-                    category_sync_id=cat_sync_id,
-                    category_name=cat_name,
-                    category_kind=cat_kind or tx_type_val,
+            parts = (tx_details or {}).get("splits") if tx_type_val == "expense" else None
+            postings = [(cat_sync_id, cat_name, amt)]
+            if parts:
+                amounts = allocated_amounts(parts, amt, float(gross_amount), tx_details.get("refund_category_id"))
+                postings = [
+                    (part["category_id"], part["category_name"], value)
+                    for part, value in zip(parts, amounts)
+                ]
+            counted = set()
+            for cat_sync_id, cat_name, amt in postings:
+                resolved_cat, resolved_parent = (
+                    hierarchy.resolve_tx_category(
+                        category_sync_id=cat_sync_id,
+                        category_name=cat_name,
+                        category_kind=cat_kind or tx_type_val,
+                    )
+                    if hierarchy is not None
+                    else (None, None)
                 )
-                if hierarchy is not None
-                else (None, None)
-            )
-            if resolved_parent is not None and resolved_cat is not None:
-                top_id: str | None = resolved_parent.sync_id
-                top_name = (resolved_parent.name or "").strip() or "Uncategorized"
-                is_child = True
-                child_id: str | None = resolved_cat.sync_id
-                child_name = (resolved_cat.name or "").strip() or "Uncategorized"
-            elif resolved_cat is not None:
-                top_id = resolved_cat.sync_id
-                top_name = (resolved_cat.name or "").strip() or "Uncategorized"
-                is_child = False
-                child_id = None
-                child_name = ""
-            else:
-                top_id = (cat_sync_id or "").strip() or None
-                top_name = (cat_name or "").strip() or "Uncategorized"
-                is_child = False
-                child_id = None
-                child_name = ""
+                if resolved_parent is not None and resolved_cat is not None:
+                    top_id: str | None = resolved_parent.sync_id
+                    top_name = (resolved_parent.name or "").strip() or "Uncategorized"
+                    is_child = True
+                    child_id: str | None = resolved_cat.sync_id
+                    child_name = (resolved_cat.name or "").strip() or "Uncategorized"
+                elif resolved_cat is not None:
+                    top_id = resolved_cat.sync_id
+                    top_name = (resolved_cat.name or "").strip() or "Uncategorized"
+                    is_child = False
+                    child_id = None
+                    child_name = ""
+                else:
+                    top_id = (cat_sync_id or "").strip() or None
+                    top_name = (cat_name or "").strip() or "Uncategorized"
+                    is_child = False
+                    child_id = None
+                    child_name = ""
 
-            group_key = (owner_id, tx_type_val, top_id or f"name:{top_name}")
-            cat_bucket = category_buckets.setdefault(
-                group_key,
-                {
-                    "category_id": top_id,
-                    "category_name": top_name,
-                    "total": 0.0,
-                    "tx_count": 0,
-                    "direct_total": 0.0,
-                    "direct_tx_count": 0,
-                    "subs": {},
-                },
-            )
-            cat_bucket["total"] += amt
-            cat_bucket["tx_count"] += 1
-            if is_child:
-                sub_key = child_id or f"name:{child_name}"
-                sub_slot = cat_bucket["subs"].setdefault(
-                    sub_key,
+                group_key = (owner_id, tx_type_val, top_id or f"name:{top_name}")
+                cat_bucket = category_buckets.setdefault(
+                    group_key,
                     {
-                        "category_id": child_id,
-                        "category_name": child_name,
+                        "category_id": top_id,
+                        "category_name": top_name,
                         "total": 0.0,
                         "tx_count": 0,
+                        "direct_total": 0.0,
+                        "direct_tx_count": 0,
+                        "subs": {},
                     },
                 )
-                sub_slot["total"] += amt
-                sub_slot["tx_count"] += 1
-            else:
-                cat_bucket["direct_total"] += amt
-                cat_bucket["direct_tx_count"] += 1
+                cat_bucket["total"] += amt
+                if group_key not in counted:
+                    cat_bucket["tx_count"] += 1
+                    counted.add(group_key)
+                if is_child:
+                    sub_key = child_id or f"name:{child_name}"
+                    sub_slot = cat_bucket["subs"].setdefault(
+                        sub_key,
+                        {
+                            "category_id": child_id,
+                            "category_name": child_name,
+                            "total": 0.0,
+                            "tx_count": 0,
+                        },
+                    )
+                    sub_slot["total"] += amt
+                    sub_slot["tx_count"] += 1
+                else:
+                    cat_bucket["direct_total"] += amt
+                    cat_bucket["direct_tx_count"] += 1
 
-            if tx_type_val == "expense":
-                # 同步累加 per-bucket 一级分类 → anomaly 归因输入
-                bucket_cat = category_by_bucket.setdefault(bucket, {})
-                bucket_cat[top_name] = bucket_cat.get(top_name, 0.0) + amt
+                if tx_type_val == "expense":
+                    # 同步累加 per-bucket 一级分类 → anomaly 归因输入
+                    bucket_cat = category_by_bucket.setdefault(bucket, {})
+                    bucket_cat[top_name] = bucket_cat.get(top_name, 0.0) + amt
 
     series = [
         WorkspaceAnalyticsSeriesItemOut(
             bucket=bucket,
+            tx_count=int(slot["tx_count"]),
+            pending_conversion_count=int(slot["pending_conversion_count"]),
             expense=slot["expense"],
             income=slot["income"],
             balance=slot["income"] - slot["expense"],
@@ -1237,6 +1324,8 @@ def workspace_analytics(
     return WorkspaceAnalyticsOut(
         summary=WorkspaceAnalyticsSummaryOut(
             transaction_count=transaction_count,
+            recorded_days=len(recorded_days),
+            recorded_count=recorded_count,
             income_total=income_total,
             expense_total=expense_total,
             balance=income_total - expense_total,

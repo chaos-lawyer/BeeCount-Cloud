@@ -2,7 +2,7 @@
 
 用 batch_create 先建一批 tx,然后:
 1. happy path:全删 → projection 行被标 deleted,sync_change 类型 = delete
-2. 部分失败:混伪造 ID → response.failed 含 not_found,真实 ID 正常删
+2. 部分失败:混伪造 ID → response.failed 含 not_found,真实 ID 保留
 3. 跨 ledger 防越权:跨 ledger sync_id 报 not_found(因为不在 snapshot)
 4. 上限校验:201 条 → 422
 5. idempotency:同 key 重发 → replay 第一份响应
@@ -147,7 +147,7 @@ def test_batch_delete_happy_path():
         app.dependency_overrides.clear()
 
 
-def test_batch_delete_partial_failure_with_fake_ids():
+def test_batch_delete_atomic_failure_with_fake_ids():
     client = _make_client()
     try:
         token = _register_and_login(client, "bd2@test.com")
@@ -162,7 +162,10 @@ def test_batch_delete_partial_failure_with_fake_ids():
         )
         assert r.status_code == 200, r.text
         body = r.json()
-        assert sorted(body["deleted_tx_ids"]) == sorted(real_ids)
+        assert body["deleted_tx_ids"] == []
+        remaining = client.get("/api/v1/read/workspace/transactions", params={"ledger_id": ledger_id},
+                               headers={"Authorization": f"Bearer {token}"}).json()
+        assert {t["id"] for t in remaining["items"]} == set(real_ids)
         assert len(body["failed"]) == 2
         for f in body["failed"]:
             assert f["reason"] == "not_found"
@@ -326,5 +329,194 @@ def test_csv_export_tx_ids_ignores_other_filters():
         assert r.status_code == 200, r.text
         lines = [l for l in r.text.splitlines() if l.strip()]
         assert len(lines) == 4, r.text  # 表头 + 3 条
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_selection_versions_protect_csv_and_atomic_delete():
+    client = _make_client()
+    try:
+        token = _register_and_login(client, "selection-versions@test.com")
+        ledger = _create_ledger(client, token)
+        ids = _seed_txs(client, token, ledger, n=2)
+        headers = {"Authorization": f"Bearer {token}", "X-Device-ID": "d-web"}
+        read = "/api/v1/read/workspace/transactions"
+        delete = f"/api/v1/write/ledgers/{ledger}/transactions/batch/delete"
+
+        def revisions():
+            items = client.get(read, params={"ledger_id": ledger}, headers=headers).json()["items"]
+            return {row["id"]: row["revision"] for row in items}
+
+        before = revisions()
+        stale = {**before, ids[1]: before[ids[1]] - 1}
+        result = client.post(delete, json={"tx_ids": ids, "expected_revisions": stale}, headers=headers)
+        assert result.json()["deleted_tx_ids"] == []
+        assert result.json()["failed"][0]["message"] == "revision_changed"
+        assert revisions() == before
+        assert client.post(delete, json={"tx_ids": ids, "expected_revisions": {}}, headers=headers).status_code == 422
+        for versions, status in [(stale, 409), (before, 200)]:
+            result = client.get(read + ".csv", headers=headers, params={
+                "ledger_id": ledger, "tx_ids": ids, "tx_revisions": [versions[key] for key in ids],
+            })
+            assert result.status_code == status
+        result = client.post(delete, json={"tx_ids": ids, "expected_revisions": before}, headers=headers)
+        assert set(result.json()["deleted_tx_ids"]) == set(ids)
+        assert not revisions()
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_edit_batch_tags_preserves_individual_tags_and_refuses_stale_snapshots():
+    client = _make_client()
+    try:
+        token = _register_and_login(client, "batch-edit@test.com")
+        ledger = _create_ledger(client, token)
+        ids = _seed_txs(client, token, ledger, n=2)
+        headers = {"Authorization": f"Bearer {token}", "X-Device-ID": "d-web"}
+        write = f"/api/v1/write/ledgers/{ledger}"
+
+        def create(path, **attrs):
+            result = client.post(write + "/" + path, json={"base_change_id": 0, **attrs}, headers=headers)
+            assert result.status_code == 200, result.text
+            return result.json()["entity_id"]
+
+        def read():
+            response = client.get("/api/v1/read/workspace/transactions", params={"ledger_id": ledger}, headers=headers)
+            return {row["id"]: row for row in response.json()["items"]}
+
+        def edit(mode, tags=(), selected=ids, code=200, **kwargs):
+            rows = read()
+            payload = {"mode": mode, "expected_revisions": {i: rows[i]["revision"] for i in selected},
+                       "tag_ids": list(tags), **kwargs}
+            result = client.post(write + "/transactions/batch/edit", json=payload, headers=headers)
+            assert result.status_code == code, result.text
+            return read()
+
+        a, b, travel = [create("tags", name=name) for name in ("甲", "乙", "出差")]
+        cat = create("categories", name="办公", kind="expense")
+        edit("append", [a], ids[:1])
+        before = edit("append", [b], ids[1:])
+        stale = {i: row["revision"] for i, row in before.items()}
+        stale[ids[1]] -= 1
+        assert edit("replace", [travel], expected_revisions=stale, code=409) == before
+        assert edit("append", ["not-a-tag"], code=400) == before
+        after = edit("append", [travel])
+        assert [set(after[i]["tags_list"]) for i in ids] == [{"甲", "出差"}, {"乙", "出差"}]
+        after = edit("remove", [travel])
+        assert [after[i]["tags_list"] for i in ids] == [["甲"], ["乙"]]
+        after = edit("replace", [travel])
+        assert all(row["tags_list"] == ["出差"] for row in after.values())
+        after = edit("category", category_id=cat)
+        assert all(row["category_id"] == cat and row["tags_list"] == ["出差"] for row in after.values())
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_strict_batch_cursor_and_replays_preserve_original_result(monkeypatch):
+    from src.config import get_settings
+
+    client = _make_client()
+    try:
+        token = _register_and_login(client, "strict-selection@test.com")
+        ledger = _create_ledger(client, token)
+        ids = _seed_txs(client, token, ledger, n=2)
+        headers = {"Authorization": f"Bearer {token}", "X-Device-ID": "d-web"}
+        root = f"/api/v1/write/ledgers/{ledger}"
+        tag = client.post(root + "/tags", json={"name": "已核对", "base_change_id": 0}, headers=headers)
+        assert tag.status_code == 200, tag.text
+        batch = root + "/transactions/batch/"
+        monkeypatch.setattr(get_settings(), "strict_base_change_id", True)
+
+        def read():
+            rows = client.get("/api/v1/read/workspace/transactions", headers=headers,
+                              params={"ledger_id": ledger}).json()["items"]
+            return {"expected_revisions": {row["id"]: row["revision"] for row in rows},
+                    "base_change_id": rows[0]["last_change_id"]}
+
+        cursor = read()
+        edit = {**cursor, "mode": "append", "tag_ids": [tag.json()["entity_id"]]}
+        stale = client.post(batch + "edit", json={**edit, "base_change_id": 0}, headers=headers)
+        assert stale.status_code == 409
+        assert read() == cursor
+        result = client.post(batch + "edit", json=edit, headers=headers)
+        assert result.status_code == 200, result.text
+        selected = read()
+        assert selected["base_change_id"] == result.json()["new_change_id"]
+        assert selected["base_change_id"] > cursor["base_change_id"]
+        delete = {**selected, "tx_ids": ids}
+        stale = client.post(batch + "delete", json={**delete, "base_change_id": cursor["base_change_id"]}, headers=headers)
+        assert stale.status_code == 409
+        assert read() == selected
+        headers["Idempotency-Key"] = "strict-delete"
+        done = client.post(batch + "delete", json=delete, headers=headers)
+        assert done.status_code == 200 and set(done.json()["deleted_tx_ids"]) == set(ids)
+        replay = client.post(batch + "delete", json=delete, headers=headers)
+        assert replay.json() == done.json()
+        conflict = client.post(batch + "delete", json={**delete, "tx_ids": ids[:1]}, headers=headers)
+        assert conflict.status_code == 409
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.parametrize("operation", ["edit", "delete"])
+def test_batch_rechecks_write_role_after_waiting_for_the_ledger(operation, monkeypatch):
+    from sqlalchemy import update
+    from src.models import LedgerMember
+    from src.routers.write import _transaction_batch
+
+    client = _make_client()
+    try:
+        token = _register_and_login(client, f"revoked-{operation}@test.com")
+        ledger = _create_ledger(client, token)
+        ids = _seed_txs(client, token, ledger, n=1)
+        headers = {"Authorization": f"Bearer {token}"}
+        read = "/api/v1/read/workspace/transactions"
+        before = client.get(read, headers=headers).json()["items"]
+        lock = _transaction_batch.lock_ledger_for_materialize
+
+        def revoke_while_waiting(db, internal_id):
+            lock(db, internal_id)
+            db.execute(update(LedgerMember).where(LedgerMember.ledger_id == internal_id).values(role="viewer"))
+
+        monkeypatch.setattr(_transaction_batch, "lock_ledger_for_materialize", revoke_while_waiting)
+        payload = {"tx_ids": ids} if operation == "delete" else {"mode": "replace", "tag_ids": []}
+        payload["expected_revisions"] = {ids[0]: before[0]["revision"]}
+        result = client.post(f"/api/v1/write/ledgers/{ledger}/transactions/batch/{operation}",
+                             json=payload, headers=headers)
+        assert result.status_code == 404, result.text
+        assert client.get(read, headers=headers).json()["items"] == before
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_delete_idempotency_unique_collision_returns_both_lists(missing, monkeypatch):
+    from src.routers.write import transactions_batch_delete as route
+
+    client = _make_client()
+    try:
+        token = _register_and_login(client, "duplicate-response@test.com")
+        ledger = _create_ledger(client, token)
+        ids = _seed_txs(client, token, ledger, n=2)
+        if missing:
+            ids.append("absent")
+        headers = {"Authorization": f"Bearer {token}", "Idempotency-Key": "same"}
+        url = f"/api/v1/write/ledgers/{ledger}/transactions/batch/delete"
+        first = client.post(url, json={"tx_ids": ids}, headers=headers)
+        assert first.status_code == 200
+        assert first.json()["failed"] if missing else first.json()["deleted_tx_ids"]
+        # Force the commit-time collision path even though the writer lock
+        # normally makes the unique record visible to the preflight read.
+        prepare = route.prepare_batch_write
+
+        def miss_replay(*args):
+            candidate, replay = prepare(*args)
+            assert replay is not None
+            return candidate, None
+
+        monkeypatch.setattr(route, "prepare_batch_write", miss_replay)
+        again = client.post(url, json={"tx_ids": ids}, headers=headers)
+        assert again.status_code == 200, again.text
+        assert again.json() == first.json()
     finally:
         app.dependency_overrides.clear()

@@ -435,7 +435,7 @@ def _projection_totals(
     SQLite / PostgreSQL 通用:用 SQLAlchemy 的 `case` 做条件 sum。
 
     账本维度口径(交易级多币种,0018):折账本本位币,读 native_amount,
-    NULL(旧 App 推的 / 存量)回退 amount。单币种账本 native==amount,结果不变。
+    本币或未标币种的存量行可回退 amount。缺少折算的外币行只计笔数。单币种账本 native==amount,结果不变。
     账户维度(workspace/accounts 按 account_sync_id 聚合)仍读 amount 原币,不要仿此改。
 
     收支 SUM 排除 exclude_from_stats=True 的标记笔(#340 D1,补 0017 的遗漏:
@@ -454,7 +454,11 @@ def _projection_totals(
 
     _native = func.coalesce(ReadTxProjection.native_amount, ReadTxProjection.amount)
     _details = ReadTxProjection.financial_details
-    _counted = (ReadTxProjection.exclude_from_stats == sa_false()) & ~pending_reimbursement_column()
+    valued = (
+        ReadTxProjection.native_amount.is_not(None)
+        | func.upper(func.coalesce(ReadTxProjection.currency_code, "")).in_(("", (currency or "CNY").upper()))
+    )
+    _counted = valued & (ReadTxProjection.exclude_from_stats == sa_false()) & ~pending_reimbursement_column()
     _rate = func.coalesce(_native / func.nullif(ReadTxProjection.amount, 0), 1.0)
     _fee = transfer_fee_column(_details) * _rate
     _transfer_cash_delta = (
@@ -464,7 +468,7 @@ def _projection_totals(
         select(
             func.count(ReadTxProjection.sync_id),
             func.coalesce(func.sum(
-                sa_case((ReadTxProjection.settlement_origin_id.is_not(None), settlement_excess_column()),
+                sa_case((valued & ReadTxProjection.settlement_origin_id.is_not(None), settlement_excess_column()),
                         ((ReadTxProjection.tx_type == "income") & _counted, _native),
                         else_=0.0)
             ), 0.0),
@@ -476,6 +480,7 @@ def _projection_totals(
             # balance_all:不排除标记笔(D5「余额=钱的位置」)
             func.coalesce(func.sum(
                 sa_case(
+                    (~valued, 0.0),
                     (ReadTxProjection.tx_type == "income", _native),
                     (ReadTxProjection.tx_type == "expense", -_native),
                     (ReadTxProjection.tx_type == "transfer", _transfer_cash_delta),

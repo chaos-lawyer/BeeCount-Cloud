@@ -7,7 +7,6 @@ import re
 
 from ..schema import ImportFieldMapping
 
-
 # 全集 alias 表 —— 合并了原 alipay / wechat / generic 三套规则。
 # 注意 tx_type 的 pattern 限制为整列名匹配,否则会吃掉"交易类型"(实为
 # wechat 的 category 列)。category_name pattern 则容许子串(因为分类列
@@ -15,13 +14,17 @@ from ..schema import ImportFieldMapping
 _PATTERNS: dict[str, re.Pattern[str]] = {
     # 类型(收支):整列名严格匹配,避免吃 "交易类型"(wechat category)
     "tx_type": re.compile(r"^(类型|type|kind|收[/／]?支|收支)$", re.I),
+    "native_amount": re.compile(r"^(本位[币幣]金[额額]|折算金[额額]|native[ _]?amount|base[ _]?amount)$", re.I),
+    "source": re.compile(r"^(来源|來源|交易来源|交易來源|平台|source|platform)$", re.I),
+    "order_id": re.compile(r"^(订单号|訂單號|交易号|交易號|交易单号|交易單號|流水号|流水號|交易流水号|商户订单号|商戶訂單號|(?:transaction|order)[ _]?(?:id|no))$", re.I),
+    "merchant": re.compile(r"^(商户|商戶|商户名称|商戶名稱|商家|交易对方|交易對方|merchant|payee)$", re.I),
     # 金额:含 alipay 的"金额(元)"
     "amount": re.compile(r"(金额|amount|amt|价格|price|总金额|发生额|sum|total)", re.I),
     # v30 多币种:币种列(整列名严格匹配,避免误吃"货币基金"之类)
     "currency": re.compile(r"^(币种|幣種|货币|貨幣|currency|currency\s*code)$", re.I),
     # 时间:含 alipay 的"交易创建时间"/ wechat 的"交易时间"
     "happened_at": re.compile(
-        r"(交易时间|交易创建时间|创建时间|发生时间|happened|时间|日期|date|when)",
+        r"(交易时间|交易创建时间|创建时间|发生时间|happened|^time$|时间|日期|date|when)",
         re.I,
     ),
     # 一级分类:含 alipay 的"类别"/ wechat 的"交易类型"/ 通用的"分类 / 商品类目"
@@ -95,15 +98,19 @@ class GenericParser:
             return m
 
         return ImportFieldMapping(
+            source=grab("source"),
+            order_id=grab("order_id"),
+            merchant=grab("merchant"),
+            native_amount=grab("native_amount"),
             tx_type=grab("tx_type"),
             amount=grab("amount"),
             currency=grab("currency"),
             happened_at=grab("happened_at"),
             category_name=grab("category_name"),
             subcategory_name=grab("subcategory_name"),
-            account_name=grab("account_name"),
             from_account_name=grab("from_account_name"),
             to_account_name=grab("to_account_name"),
+            account_name=grab("account_name"),
             note=grab("note"),
             tags=[t for t in [grab("tags")] if t],
             datetime_format=None,

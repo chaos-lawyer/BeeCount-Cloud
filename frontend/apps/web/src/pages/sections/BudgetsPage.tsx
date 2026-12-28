@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router-dom'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
@@ -5,13 +6,14 @@ import {
   deleteBudget,
   fetchReadBudgets,
   fetchReadBudgetUsage,
+  fetchWorkspaceAnalytics,
   fetchWorkspaceCategories,
   updateBudget,
   type ReadBudget,
   type ReadBudgetUsage,
   type WorkspaceCategory,
 } from '@beecount/api-client'
-import { Card, CardContent, CardHeader, CardTitle, useT, useToast } from '@beecount/ui'
+import { Button, Card, CardContent, CardHeader, useT, useToast } from '@beecount/ui'
 import {
   BudgetsPanel,
   budgetDefaults,
@@ -27,6 +29,7 @@ import { usePageCache } from '../../context/PageDataCacheContext'
 import { useSyncRefresh } from '../../context/SyncSocketContext'
 import { localizeError } from '../../i18n/errors'
 import { useLedgerWrite } from '../../app/useLedgerWrite'
+import { budgetPeriodText, priorPeriods, suggestBudgets } from '../../lib/budgetPeriods'
 import { budgetCalendarDays, budgetReserveForPeriod, budgetSummary, reserveItems } from '../../lib/budgetReserve'
 
 /**
@@ -46,6 +49,7 @@ export function BudgetsPage() {
 function LedgerBudgets({ preference }: { preference: string }) {
   const t = useT()
   const toast = useToast()
+  const [params] = useSearchParams()
   const { token } = useAuth()
   const { activeLedgerId, currency, currentLedger } = useLedgers()
   const { previewMap: iconPreviewByFileId, ensureLoadedMany } = useAttachmentCache()
@@ -57,6 +61,9 @@ function LedgerBudgets({ preference }: { preference: string }) {
     'budgets:categories',
     [],
   )
+  const [suggestions, setSuggestions] = useState<ReturnType<typeof suggestBudgets>>()
+  const [loadingSuggestions, setLoadingSuggestions] = useState(false)
+  const [ready, setReady] = useState(false)
   const [usageById, setUsageById] = useState<Record<string, BudgetUsage | undefined>>({})
   const [reserveEnabled, setReserveEnabled] = useState(() => {
     try { return localStorage.getItem(preference) === '1' } catch { return false }
@@ -83,7 +90,7 @@ function LedgerBudgets({ preference }: { preference: string }) {
   /**
    * 拉每个 budget 当前周期 used。聚合在 server SQL 完成 — 分类预算的 used
    * 含子分类支出(对齐手机端 `local_budget_repository.getBudgetUsage`)。
-   * usage 接口失败时清空 — 各进度条显示 0%,不阻塞 budget 列表渲染。
+   * usage 请求失败时显示未知，可单独重试。
    */
   const refreshUsages = useCallback(
     async (budgetRows: ReadBudget[], request: number) => {
@@ -103,6 +110,7 @@ function LedgerBudgets({ preference }: { preference: string }) {
         setReserve(resp)
       } catch (_err) {
         if (request !== latestRequest.current) return
+        setUsageById({})
         setReserve(null)
       }
     },
@@ -122,12 +130,14 @@ function LedgerBudgets({ preference }: { preference: string }) {
         fetchWorkspaceCategories(token, {}),
       ])
       if (request !== latestRequest.current) return
+      setReady(true)
       setBudgets(b)
       setCategories(c)
       void refreshUsages(b, request)
     } catch (err) {
       if (request !== latestRequest.current) return
       setReserve(null)
+      setUsageById({})
       notifyError(err)
     }
     // setBudgets / setCategories 来自 usePageCache,引用稳定
@@ -150,6 +160,33 @@ function LedgerBudgets({ preference }: { preference: string }) {
     if (ids.length > 0) ensureLoadedMany(ids)
   }, [categories, ensureLoadedMany])
 
+  const canManage = currentLedger?.role === 'owner'
+  const day = currentLedger?.month_start_day ?? 1
+  const { start, end } = currentMonthRange(day)
+  const period = budgetPeriodText(start, end)
+
+  // 按需加载，前三个完整账期只提供独立草稿，确认前不写入预算。
+  const loadSuggestions = async () => {
+    if (!activeLedgerId || !canManage || loadingSuggestions) return
+    setLoadingSuggestions(true)
+    try {
+      const prior = await Promise.all(priorPeriods(start).map((date) =>
+        fetchWorkspaceAnalytics(token, {
+          ledgerId: activeLedgerId, scope: 'month', metric: 'expense',
+          period: date, tzOffsetMinutes: -new Date().getTimezoneOffset(),
+        })))
+      if (prior.some(p => p.series.some(row => row.pending_conversion_count))) {
+        toast.error(t('budgets.suggest.missing'), t('notice.error'))
+        return
+      }
+      setSuggestions(suggestBudgets(prior.map(p => p.category_ranks), categories))
+    } catch (err) {
+      notifyError(err)
+    } finally {
+      setLoadingSuggestions(false)
+    }
+  }
+
   // 总预算的"日均可用 / 剩余天数",对齐 mobile budget_page.dart 算法。
   const totalSummary = useMemo(() => {
     const total = budgets.find((b) => b.type === 'total')
@@ -158,14 +195,12 @@ function LedgerBudgets({ preference }: { preference: string }) {
     const now = new Date()
     const { start, end } = currentMonthRange(startDay, now)
     const daysRemaining = budgetCalendarDays(now, end)
-    const used = usageById[total.id]?.used ?? 0
+    const used = usageById[total.id]?.used
+    if (used == null) return null
     const amount = budgetReserveForPeriod(reserve, start, end)
-    const last = new Date(end.getFullYear(), end.getMonth(), end.getDate() - 1)
-    const format = (d: Date) => [d.getFullYear(), d.getMonth() + 1, d.getDate()]
-      .map((n) => String(n).padStart(2, '0')).join('/')
     return {
       ...budgetSummary(total.amount, used, daysRemaining, reserveEnabled, amount),
-      period: `${format(start)} – ${format(last)}`,
+      period: budgetPeriodText(start, end),
       items: reserveEnabled ? reserveItems(amount, reserve?.recurring_reserve_items) : null,
     }
   }, [budgets, usageById, currentLedger, reserveEnabled, reserve])
@@ -238,11 +273,17 @@ function LedgerBudgets({ preference }: { preference: string }) {
   return (
     <Card className="bc-panel">
       <CardHeader>
-        <CardTitle>{t('nav.budgets')}</CardTitle>
+        <h1 tabIndex={-1} className="text-lg font-semibold tracking-tight">{t('nav.budgets')}</h1>
       </CardHeader>
       <CardContent>
+        {reserve === null && <div role="alert" className="mb-4 flex items-center gap-2 text-sm">
+          {t('budgets.usageError')}
+          <Button size="sm" variant="outline" onClick={() => void refresh()}>{t('recon.retry')}</Button>
+        </div>}
         {!activeLedgerId ? (
           <p className="text-sm text-muted-foreground">{t('shell.selectLedgerFirst')}</p>
+        ) : !ready && !budgets.length ? (
+          reserve !== null && <p role="status">{t('common.loading')}</p>
         ) : (
           <BudgetsPanel
             budgets={budgets}
@@ -254,7 +295,13 @@ function LedgerBudgets({ preference }: { preference: string }) {
             onFormChange={setForm}
             onSubmit={onSubmit}
             onDelete={onDelete}
-            canManage={Boolean(activeLedgerId)}
+            canManage={canManage && ready}
+            ledgerName={currentLedger?.ledger_name}
+            period={period}
+            highlightId={params.get('budget')}
+            suggestions={suggestions}
+            loadingSuggestions={loadingSuggestions}
+            onSuggest={() => void loadSuggestions()}
             totalSummary={totalSummary}
             reserveEnabled={reserveEnabled}
             onReserveChange={toggleReserve}

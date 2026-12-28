@@ -22,9 +22,11 @@ function Workspace() {
   const dates = useDates<InboxDate>(['period_end', 'uploaded_at'])
   const [params, setParams] = useSearchParams()
   const id = params.get('statement') || ''
+  const account = params.get('account') || ''
+  const filter: Record<string, string> = account ? { account } : {}
   return <div className="rc">
-    {id ? <OpenStatement key={id} id={id} back={() => setParams({})}/>
-      : <Inbox dates={dates} open={statement => setParams({ statement })}/>}
+    {id ? <OpenStatement key={id} id={id} back={() => setParams(filter)}/>
+      : <Inbox dates={dates} account={account} clearAccount={() => setParams({})} open={statement => setParams({ ...filter, statement })}/>}
   </div>
 }
 
@@ -56,7 +58,8 @@ function OpenStatement({ id, back }: { id: string; back: () => void }) {
   </LoadState>
 }
 
-function Inbox({ open, dates }: {
+function Inbox({ open, dates, account, clearAccount }: {
+  account: string; clearAccount: () => void
   open: (id: string) => void
   dates: ReturnType<typeof useDates<InboxDate>>
 }) {
@@ -116,6 +119,7 @@ function Inbox({ open, dates }: {
     <section className="card p-4 md:p-6">
       <div className="rc-list-toolbar mb-3 flex flex-wrap items-center gap-3">
         <h2 className="mr-auto text-base font-semibold">{t('recon.inbox')}</h2>
+        {account && <button className="rc-btn" onClick={clearAccount}>{t('recon.close.all')}</button>}
         <DateControls dates={dates}/>
         <button className="rc-link" onClick={() => refresh(n => n + 1)}><RefreshCw size={14}/>{t('recon.reload')}</button>
       </div>
@@ -123,7 +127,10 @@ function Inbox({ open, dates }: {
       <LoadState<StatementSummary[]> key={reload} load={() => reconciliation.list(token)}>
         {items => {
           if (!items.length) return <p className="py-5 text-center text-muted-foreground">{t('recon.emptyInbox')}</p>
-          const results = selectStatements(items, dates.field, dates.range, dates.order)
+          const results = selectStatements(
+            account ? items.filter(item => Object.values(item.bindings).includes(account)) : items,
+            dates.field, dates.range, dates.order,
+          )
           return <>
             <div className="rc-list-grid rc-list-head">
               <DateHeading dates={dates} field="period_end"/>
@@ -145,11 +152,11 @@ function Inbox({ open, dates }: {
               </div>
               <span className="rc-progress"><span>{t('recon.dates.progress')}</span>{item.processed} / {item.total}</span>
               <span className={'rc-tag ' + (!item.verified || item.status === 'conflict' ? 'rc-red' :
-                item.status === 'complete' ? 'rc-green' : 'rc-amber')}>{t('recon.status.' + item.status)}</span>
+                item.status === 'complete' ? 'rc-green' : 'rc-amber')}>{t('recon.status.' + item.status)}{item.has_checkpoint && ' · ' + t('recon.close.saved')}</span>
               <ChevronRight size={16}/>
             </button>)}
             {!results.length && <div className="space-y-2 py-7 text-center text-muted-foreground">
-              <p>{t('recon.dates.empty')}</p>
+              <p>{t(account ? 'recon.close.noMatches' : 'recon.dates.empty')}</p>
               <button className="rc-btn" onClick={dates.clear}>{t('recon.dates.reset')}</button>
             </div>}
           </>

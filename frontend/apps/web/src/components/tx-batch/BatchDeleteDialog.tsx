@@ -1,3 +1,5 @@
+import type { ReadTransaction } from '@beecount/api-client'
+import { selectionKind, selectionTotals } from '../../lib/transactionSelection'
 import {
   Button,
   Dialog,
@@ -11,9 +13,10 @@ import { AlertTriangle, Loader2 } from 'lucide-react'
 
 interface Props {
   open: boolean
-  count: number
-  /** 仅展示用 —— 已选交易合计金额(支出 - 收入,转账不计)。 */
-  totalAmount?: number
+  items: ReadTransaction[]
+  hidden: number
+  currency: string
+  valid: boolean
   saving: boolean
   onConfirm: () => void
   onClose: () => void
@@ -25,13 +28,16 @@ interface Props {
  */
 export function BatchDeleteDialog({
   open,
-  count,
-  totalAmount,
+  items,
+  hidden,
+  currency,
+  valid,
   saving,
   onConfirm,
   onClose,
 }: Props) {
   const t = useT()
+  const count = items.length
   return (
     <Dialog open={open} onOpenChange={(v) => !v && !saving && onClose()}>
       <DialogContent className="max-w-md gap-0 p-0">
@@ -45,16 +51,35 @@ export function BatchDeleteDialog({
           <p className="text-foreground">
             {t('txBatch.confirm.body', { count })}
           </p>
-          {typeof totalAmount === 'number' && totalAmount !== 0 ? (
-            <p className="mt-2 text-xs text-muted-foreground">
-              {t('txBatch.confirm.totalAmount', {
-                amount: totalAmount.toLocaleString(undefined, {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                }),
-              })}
-            </p>
-          ) : null}
+          {hidden > 0 && (
+            <p className="mt-1 text-destructive">{t('txBatch.hidden', { visible: count - hidden, hidden })}</p>
+          )}
+          <div className="mt-2 flex flex-wrap gap-2 font-medium tabular-nums">
+            {selectionTotals(items, currency).map(total => (
+              <span key={total.kind + total.currency}>
+                {t(total.kind)} {total.currency} {(total.minor / 100).toFixed(2)}
+              </span>
+            ))}
+          </div>
+          <ul className="mt-3 max-h-[35vh] divide-y overflow-y-auto text-xs">
+            {items.map(row => (
+              <li key={row.id} className="flex items-center justify-between gap-3 py-2">
+                <span className="min-w-0 break-words">
+                  {row.note || row.category_name || t(selectionKind(row))}
+                  <span className="block text-muted-foreground">
+                    {new Date(row.happened_at).toLocaleString()} · {row.account_name || [row.from_account_name, row.to_account_name].filter(Boolean).join(' → ')}
+                  </span>
+                </span>
+                <span className="shrink-0 text-right tabular-nums">
+                  {t(selectionKind(row))} {row.currency_code || currency} {row.amount.toFixed(2)}
+                  {!!row.financial_details?.fee_minor && <span className="block">
+                    {t('recording.fee')} {(row.financial_details.fee_minor / 100).toFixed(2)}
+                  </span>}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {!valid && <p role="alert" className="mt-2 text-destructive">{t('txBatch.changed')}</p>}
           <p className="mt-3 text-xs text-destructive">
             {t('txBatch.confirm.cannotUndo')}
           </p>
@@ -72,7 +97,7 @@ export function BatchDeleteDialog({
             size="sm"
             variant="destructive"
             onClick={onConfirm}
-            disabled={saving}
+            disabled={saving || !valid}
           >
             {saving ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
             {t('txBatch.confirm.delete', { count })}

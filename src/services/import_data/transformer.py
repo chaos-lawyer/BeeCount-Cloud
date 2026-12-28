@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
-from typing import Iterable
 
+from ..financial_details import posted_minor
 from .schema import (
     ImportError,
     ImportFieldMapping,
@@ -32,7 +33,6 @@ _DATETIME_CANDIDATES = (
     "%Y-%m-%d %H:%M:%S",
     "%Y-%m-%d %H:%M",
     "%Y-%m-%dT%H:%M:%S",
-    "%Y-%m-%dT%H:%M:%SZ",
     "%Y-%m-%dT%H:%M:%S%z",
     "%Y/%m/%d %H:%M:%S",
     "%Y/%m/%d %H:%M",
@@ -165,20 +165,29 @@ def _transform_row(row: ParsedRow, mapping: ImportFieldMapping) -> ImportTransac
         tx_category_name = cat_value
         tx_parent_name = None
 
-    # v30 多币种:币种列(可选,值须像 ISO code 才采纳,脏值回退 None → 本位币)
+    # Never reinterpret a malformed currency as the ledger base.
     raw_currency = opt(mapping.currency)
-    currency_code = (
-        raw_currency.upper()
-        if raw_currency and re.fullmatch(r"[A-Za-z]{3,8}", raw_currency)
-        else None
-    )
+    if raw_currency and not re.fullmatch(r"[A-Za-z]{3,8}", raw_currency):
+        raise _RowError("PARSE_INVALID_FIELD", "currency", "invalid currency code")
+    currency_code = raw_currency.upper() if raw_currency else None
+    native_amount = None
+    if raw_native := opt(mapping.native_amount):
+        native_amount = abs(_parse_amount(raw_native, mapping.strip_currency_symbols, "native_amount")[0])
+    merchant = opt(mapping.merchant)
+    note = opt(mapping.note)
+    if merchant and merchant != note:
+        note = f"{merchant} · {note}" if note else merchant
 
     return ImportTransaction(
         tx_type=tx_type,
         amount=amount,
         happened_at=dt,
         currency_code=currency_code,
-        note=opt(mapping.note),
+        source=opt(mapping.source),
+        order_id=opt(mapping.order_id),
+        merchant=merchant,
+        native_amount=native_amount,
+        note=note,
         category_name=tx_category_name,
         parent_category_name=tx_parent_name,
         account_name=opt(mapping.account_name),
@@ -222,7 +231,7 @@ def _parse_tx_type(
     return None
 
 
-def _parse_amount(raw: str, strip_currency: bool) -> tuple[Decimal, bool]:
+def _parse_amount(raw: str, strip_currency: bool, field: str = "amount") -> tuple[Decimal, bool]:
     """返回 (amount Decimal, 是否本来是负数)。"""
     cleaned = raw.strip()
     is_negative = cleaned.startswith("-") or cleaned.startswith("−")
@@ -231,9 +240,12 @@ def _parse_amount(raw: str, strip_currency: bool) -> tuple[Decimal, bool]:
     cleaned = cleaned.replace("−", "-")
     try:
         d = Decimal(cleaned)
+        if not d.is_finite() or d.adjusted() > 14:
+            raise ValueError("invalid amount")
+        posted_minor(abs(d), positive=True)
     except (InvalidOperation, ValueError) as exc:
-        raise _RowError("PARSE_INVALID_FIELD", "amount",
-                        f"invalid amount {raw!r}: {exc}")
+        raise _RowError("PARSE_INVALID_FIELD", field,
+                        f"invalid amount {raw!r}: {exc}") from exc
     return d, is_negative
 
 

@@ -38,7 +38,7 @@ function fmtBytes(n: number | null | undefined): string {
 /**
  * Restore 恢复指引 dialog —— 三段式:
  * 1. 服务端准备:点「准备恢复」→ 后台下载 + 解包到隔离目录 + 实时进度
- * 2. 完成后展示绝对路径 + 5 步 shell 片段(用户自己跑)
+ * 2. 展示解包路径与独立校验状态。仅 SQLite 已检查通过后给出手动恢复示例。
  * 3. CLI 自助路径(折叠区,跨机器迁移用)
  */
 export function BackupRestoreGuideDialog({
@@ -56,29 +56,42 @@ export function BackupRestoreGuideDialog({
   const [cleaning, setCleaning] = useState(false)
 
   const phase = liveProgress?.phase || restore?.phase
-  const isRunning = phase === 'downloading' || phase === 'extracting'
+  const isRunning = phase === 'downloading' || phase === 'extracting' || phase === 'verifying'
   const isDone = phase === 'done'
   const isFailed = phase === 'failed'
 
   const path = restore?.extracted_path || '/data/restore/<run_id>/extracted'
+  const checks = restore?.verification
+  const checked = checks?.status === 'sqlite_checked'
+  const failedCheck = checks?.status === 'failed'
+  const includeAttachments = checked && checks.attachments === 'verified' && !!checks.checked_files
 
-  const shellScript = `# 1. 停服(Docker)
+  // These are local paths on the server. Keep them literal in the copied example.
+  const source = "'" + path.replace(/'/g, "'\\''") + "'"
+  const shellScript = `(
+set -eu
+SOURCE=${source}
+DATA=/path/to/data
+test -f "$SOURCE/db.sqlite3"
+test -f "$DATA/beecount.db"
+# 1. 停服后保留整个原目录的独立副本，便于回退
 docker compose stop beecount-cloud
-
-# 2. 备一份当前数据(以防回滚)
-mv /path/to/data/beecount.db /path/to/data/beecount.db.before-restore.bak
-
-# 3. 替换 SQLite + 附件 + JWT 密钥
-cp ${path}/db.sqlite3 /path/to/data/beecount.db
-rsync -a ${path}/attachments/ /path/to/data/attachments/
-[ -f ${path}/.jwt_secret ] && cp ${path}/.jwt_secret /path/to/data/.jwt_secret
-
-# 4. 启动服务
+BEFORE="$DATA.before-restore-$(date +%Y%m%d-%H%M%S)"
+test ! -e "$BEFORE"
+cp -a "$DATA" "$BEFORE"
+# 2. 不要把旧数据库的日志文件用在恢复的快照上
+for suffix in -wal -shm -journal; do
+  if [ -e "$DATA/beecount.db$suffix" ]; then
+    mv "$DATA/beecount.db$suffix" "$BEFORE/original$suffix"
+  fi
+done
+# 3. 替换已核验的文件
+cp "$SOURCE/db.sqlite3" "$DATA/beecount.db"
+${includeAttachments ? 'rsync -a "$SOURCE/attachments/" "$DATA/attachments/"' : ''}
+if [ -f "$SOURCE/.jwt_secret" ]; then cp "$SOURCE/.jwt_secret" "$DATA/.jwt_secret"; fi
+# 4. 启动服务，核对账本、交易、附件后在 Web UI 点「清理」按钮
 docker compose start beecount-cloud
-
-# 5. 验证一切正常后清理 restore 目录
-# (或在 Web UI 点「清理」按钮)
-rm -rf ${path}/..`
+)`
 
   const copyAll = async () => {
     try {
@@ -185,7 +198,8 @@ rm -rf ${path}/..`
                 <div className="font-medium text-emerald-600 dark:text-emerald-400">
                   ✓ {t('backup.restore.done')}
                 </div>
-                <div className="mt-1 text-[11px] text-muted-foreground">
+                <RestoreVerification verification={checks}/>
+                <div className="mt-1 break-all text-[11px] text-muted-foreground">
                   {t('backup.restore.path')}:{' '}
                   <span className="font-mono">{path}</span>
                 </div>
@@ -194,7 +208,12 @@ rm -rf ${path}/..`
           </div>
 
           {/* 用户手动替换的指引 */}
-          {isDone ? (
+          {isDone && failedCheck && onTrigger && <Button size="sm" disabled={triggering}
+            onClick={async () => {
+              setTriggering(true)
+              try { await onTrigger() } finally { setTriggering(false) }
+            }}>{t('backup.restore.button.retry')}</Button>}
+          {isDone && checked && restore?.extracted_path ? (
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <span className="font-medium">
@@ -293,4 +312,25 @@ rm -rf ${path}/..`
       </DialogContent>
     </Dialog>
   )
+}
+
+export function RestoreVerification({verification}: {verification: BackupRestore['verification']}) {
+  const t = useT()
+  if (verification?.status === 'failed') {
+    const reason = verification.reason || ''
+    const known = ['archive', 'schema', 'integrity', 'references', 'attachments']
+    return <p role="alert" className="mt-2 text-sm font-medium text-destructive">
+      {t('backup.verify.failed')} · {t('backup.verify.' + (known.includes(reason) ? reason : 'unreadable'))}
+    </p>
+  }
+  if (verification?.status !== 'sqlite_checked') {
+    return <p role="status" className="mt-2 text-amber-700 dark:text-amber-400">{t('backup.verify.unsupported')}</p>
+  }
+  return <div role="status" className="mt-2 space-y-1">
+    <p className="font-medium">{t('backup.verify.sqlite', {
+      books: verification.ledger_count ?? '—', rows: verification.entry_count ?? '—',
+    })}</p>
+    <p>{t('backup.verify.files.' + (verification.attachments || 'unknown'), {n: verification.checked_files ?? '—'})}</p>
+    <p className="text-muted-foreground">{t('backup.verify.scope')}</p>
+  </div>
 }

@@ -7,7 +7,7 @@
  *  - executeImport(token)          —— SSE 流,生成 stage / complete / error 事件
  *  - cancelImport(token)           —— DELETE 取消
  */
-import { API_BASE, authedDelete, authedPost } from './http'
+import { API_BASE, authedDelete, authedGet, authedPost } from './http'
 import { ApiError, extractApiError } from './errors'
 
 export type ImportSourceFormat = 'beecount' | 'alipay' | 'wechat' | 'generic'
@@ -15,6 +15,10 @@ export type ImportSourceFormat = 'beecount' | 'alipay' | 'wechat' | 'generic'
 export type ImportFieldMapping = {
   /** v30 多币种:币种列(可选,值须像 ISO code)。 */
   currency?: string | null
+  source?: string | null
+  order_id?: string | null
+  merchant?: string | null
+  native_amount?: string | null
   tx_type: string | null
   amount: string | null
   happened_at: string | null
@@ -47,7 +51,12 @@ export type ImportStats = {
   total_rows: number
   time_range_start: string | null
   time_range_end: string | null
-  total_signed_amount: string
+  total_signed_amount: string | null
+  create_count: number
+  review_count: number
+  base_currency: string
+  missing_rates: string[]
+  currency_totals: { currency: string; expense: string; income: string; transfer_count: number }[]
   by_type: {
     expense_count: number
     expense_total: string
@@ -74,7 +83,28 @@ export type ImportStats = {
   parse_warnings_total: number
 }
 
-export type ImportTransactionSample = {
+export type ImportRowResult = {
+  source_row_number: number
+  action: 'create' | 'skip' | 'review'
+  reason: 'new' | 'order' | 'exact' | 'similar'
+  transaction_id: string | null
+  matched_row: number | null
+}
+
+export type ImportReceipt = {
+  batch_id: number
+  rows: ImportRowResult[]
+  created_tx_count: number
+  skipped_count: number
+  new_change_id: number
+}
+
+export type ImportTransactionSample = ImportRowResult & {
+  source: string | null
+  order_id: string | null
+  currency_code: string
+  native_amount: string | null
+  matched_description: string | null
   tx_type: 'expense' | 'income' | 'transfer'
   amount: string
   happened_at: string
@@ -85,7 +115,6 @@ export type ImportTransactionSample = {
   from_account_name: string | null
   to_account_name: string | null
   tag_names: string[]
-  source_row_number: number
 }
 
 export type ImportSummary = {
@@ -101,12 +130,15 @@ export type ImportSummary = {
   stats: ImportStats
   sample_rows: Array<Record<string, string>>
   sample_transactions: ImportTransactionSample[]
+  review_transactions: ImportTransactionSample[]
+  rates: Record<string, string>
+  preview_id: string
 }
 
 /** SSE 事件类型 */
 export type ImportSseEvent =
   | { event: 'stage'; data: { stage: 'accounts' | 'categories' | 'tags' | 'transactions'; done: number; total: number; skipped?: number } }
-  | { event: 'complete'; data: { created_tx_count: number; skipped_count: number; new_change_id: number } }
+  | { event: 'complete'; data: ImportReceipt }
   | {
       event: 'error'
       data: {
@@ -143,6 +175,8 @@ export async function uploadImport(
 // ──────────────── preview ────────────────
 
 export type PreviewImportOptions = {
+  decisions?: Record<number, 'skip' | 'create'>
+  rates?: Record<string, string>
   mapping?: ImportFieldMapping
   targetLedgerId?: string | null
   dedupStrategy?: 'skip_duplicates' | 'insert_all'
@@ -155,6 +189,8 @@ export async function previewImport(
   options: PreviewImportOptions,
 ): Promise<ImportSummary> {
   const body: Record<string, unknown> = {}
+  if (options.decisions) body.decisions = options.decisions
+  if (options.rates) body.rates = options.rates
   if (options.mapping) {
     // CSV 里的时间是用户本地墙钟,带上浏览器时区偏移(东为正,UTC+8 = 480),
     // 让后端正确换算成 UTC,避免导入后整体偏移(issue #314)。
@@ -186,9 +222,10 @@ export async function previewImport(
 export async function* streamExecuteImport(
   token: string,
   importToken: string,
+  previewId?: string,
 ): AsyncGenerator<ImportSseEvent> {
   const response = await fetch(
-    `${API_BASE}/import/${encodeURIComponent(importToken)}/execute`,
+    `${API_BASE}/import/${encodeURIComponent(importToken)}/execute${previewId ? `?preview_id=${encodeURIComponent(previewId)}` : ''}`,
     {
       method: 'POST',
       headers: {
@@ -207,7 +244,10 @@ export async function* streamExecuteImport(
   try {
     while (true) {
       const { value, done } = await reader.read()
-      if (done) break
+      if (done) {
+        // A closed connection doesn't say whether the database committed.
+        throw new ApiError('Import stream interrupted', { status: response.status, code: 'IMPORT_NETWORK' })
+      }
       buffer += decoder.decode(value, { stream: true })
       let sepIdx: number
       while ((sepIdx = buffer.indexOf('\n\n')) !== -1) {
@@ -237,8 +277,9 @@ export async function* streamExecuteImport(
 
 // ──────────────── cancel ────────────────
 
-export async function cancelImport(token: string, importToken: string): Promise<void> {
-  await authedDelete(`/import/${encodeURIComponent(importToken)}`, token)
+export async function cancelImport(token: string, importToken: string): Promise<boolean> {
+  const result = await authedDelete<{ cancelled: boolean }>(`/import/${encodeURIComponent(importToken)}`, token)
+  return result.cancelled
 }
 
 export type QianJiPreview = Record<string, {
@@ -277,4 +318,35 @@ export function previewQianJiImport(token: string, file: File, ledgerName?: stri
 
 export function applyQianJiImport(token: string, file: File, ledgerName?: string) {
   return sendQianJiSource<QianJiApplied>(token, 'apply', file, ledgerName)
+}
+
+export type ImportHistoryItem = { batch_id: number; created_at: string; created: number; skipped: number }
+export type ImportHistoryRow = ImportRowResult & {
+  undo_state: 'skipped' | 'missing' | 'linked' | 'edited' | 'unverified' | 'eligible' | 'undone' | 'retained'
+  amount?: number
+  currency?: string
+  account?: string
+  note?: string
+  happened_at?: string
+}
+export type ImportHistoryDetail = {
+  batch_id: number
+  rows: ImportHistoryRow[]
+  undone: boolean
+  preview_id: string
+  eligible: number
+}
+const historyBase = (ledgerId: string) => `/import/history/${encodeURIComponent(ledgerId)}`
+export function fetchImportHistory(token: string, ledgerId: string, before?: number) {
+  return authedGet<{ items: ImportHistoryItem[]; more: boolean }>(
+    historyBase(ledgerId) + (before ? `?before=${before}` : ''), token,
+  )
+}
+export function fetchImportBatch(token: string, ledgerId: string, id: number) {
+  return authedGet<ImportHistoryDetail>(`${historyBase(ledgerId)}/${id}`, token)
+}
+export function undoImportBatch(token: string, ledgerId: string, detail: ImportHistoryDetail) {
+  return authedPost<ImportHistoryDetail>(`${historyBase(ledgerId)}/${detail.batch_id}/undo`, token, {
+    preview_id: detail.preview_id, count: detail.eligible,
+  })
 }

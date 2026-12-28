@@ -12,7 +12,8 @@
 状态机(写在 status.json 里,UI 通过 GET /restores 读):
   - phase='downloading' → rclone copy 进行中
   - phase='extracting'  → 解包进行中(zip / tar 都用这个 phase)
-  - phase='done'        → 完成,extracted/ 内容就绪
+  - phase='verifying'   → 隔离目录内只读检查
+  - phase='done'        → 解包完成，验证结果见 verification
   - phase='failed'      → 任意一步失败,errorMessage 记录原因,目录保留可重试
 
 并发控制:同一个 run_id 同时只能一份 prepare 在跑。
@@ -36,6 +37,7 @@ from ...models import BackupRemote, BackupRun
 from .rclone_config import get_age_passphrase, remote_path
 from .rclone_runner import RcloneError, RcloneRunner
 from .tar_builder import extract_zip
+from .verification import verify_extracted
 
 
 logger = logging.getLogger(__name__)
@@ -116,7 +118,7 @@ def is_running(run_id: int) -> bool:
     s = read_status(run_id)
     if not s:
         return False
-    return s.get("phase") in ("downloading", "extracting")
+    return s.get("phase") in ("downloading", "extracting", "verifying")
 
 
 def prepare_restore_async(
@@ -280,6 +282,10 @@ def _run_prepare(
                 except TypeError:
                     tf.extractall(extracted)
         status["extracted_path"] = str(extracted)
+        status["phase"] = "verifying"
+        _write_status(run_id, status)
+        _push({"type": "restore_progress", "phase": "verifying"})
+        status["verification"] = verify_extracted(extracted)
         status["phase"] = "done"
         status["finished_at"] = _now().isoformat()
         _write_status(run_id, status)

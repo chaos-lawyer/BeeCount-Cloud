@@ -5,11 +5,12 @@ import {
 } from 'lucide-react'
 import { useT, useToast } from '@beecount/ui'
 import {
-  ApiError, reconciliation, type StatementDetail, type StatementDrafts, type StatementLine, type StatementPreview,
+  ApiError, reconciliation, type ClosingPatch, type StatementDetail, type StatementDrafts, type StatementLine, type StatementPreview,
 } from '@beecount/api-client'
 
 import { useAuth } from '../../context/AuthContext'
-import { Bank, Hint, Modal, TxInfo } from './Shared'
+import { Bank, Hint, Modal } from './Shared'
+import { Closing, Followups } from './Closing'
 import { BindDialog, BulkDialog, PreviewDialog, ResultDialog, SummaryDialog } from './Dialogs'
 import { DecisionDialog } from './DecisionDialog'
 import { ReviewRow } from './ReviewRow'
@@ -106,6 +107,15 @@ export function Review({ initial, back }: { initial: StatementDetail; back: () =
     setData(next)
     close()
     setDraftError('')
+  }
+
+  function updateClosing(patch: ClosingPatch) {
+    if (!data.closing) return
+    const stamp = data.closing.stamp
+    void task(async () => {
+      replace(await reconciliation.closing(tokenRef.current, data.id, writer.version, stamp, patch))
+      if (patch.action === 'mark') show({ kind: 'ledger' })
+    })
   }
 
   function reload() {
@@ -219,6 +229,9 @@ export function Review({ initial, back }: { initial: StatementDetail; back: () =
         </div>
       </div>
     </section>
+    {data.closing && !blocked && <fieldset disabled={busy || !!draftError} className="min-w-0">
+      <Closing key={data.closing.stamp} data={data} submit={updateClosing} inspect={() => show({ kind: 'ledger' })}/>
+    </fieldset>}
     {blocked && <Hint warn>{t(data.status === 'conflict' ? 'recon.versionConflict' :
       table ? 'recon.table.unverified' : 'recon.unverified')}</Hint>}
     {differences.count > 0 && <Hint>{t(table ? 'recon.table.differences' : 'recon.differences', {
@@ -303,7 +316,7 @@ export function Review({ initial, back }: { initial: StatementDetail; back: () =
     }}/>}
     {panel?.kind === 'ledger' && <Modal title={t('recon.ledgerOnly')} {...modal}>
       <Hint>{t('recon.onlyHint')}</Hint>
-      {data.ledger_only.length ? data.ledger_only.map(tx => <TxInfo tx={tx} key={tx.id}/>) :
+      {data.ledger_only.length ? <fieldset disabled={busy}><Followups data={data} submit={updateClosing}/></fieldset> :
         <p>{t('recon.empty')}</p>}
     </Modal>}
     {panel?.kind === 'summary' && <SummaryDialog data={data} {...modal}/>}
@@ -311,6 +324,11 @@ export function Review({ initial, back }: { initial: StatementDetail; back: () =
       <Hint>{t(table ? 'recon.table.reference' : 'recon.reference')}</Hint>
     </Modal>}
     {panel?.kind === 'result' && <ResultDialog {...modal} line={panel.line} table={table} reopen={() => {
+      if (data.closing?.snapshot) {
+        close()
+        setError('recon.close.openFirst')
+        return
+      }
       void task(async () => {
         replace(await reconciliation.reopen(tokenRef.current, data.id, writer.version, [panel.line.id]))
         switchTab('pending')

@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import type {
   AttachmentRef,
+  ReadLedger,
   WorkspaceCategory,
   WorkspaceTag,
   WorkspaceTransaction,
@@ -20,6 +21,7 @@ import { ArrowLeft, ArrowRight, ChevronRight, Edit3, TrendingDown, TrendingUp } 
 import { useAuth } from '../../context/AuthContext'
 import { useShowTransactionTime } from '../../hooks/useShowTransactionTime'
 import { formatCompactTick } from '../../i18n/format'
+import { categoryPosting, type CategoryPosting } from '../../lib/categoryPosting'
 import type { DetailTransactionActions } from '../../lib/detailTransactions'
 import { dispatchOpenDetailTx, type DetailScope } from '../../lib/txDialogEvents'
 import { DetailScopeToggle } from './DetailScopeToggle'
@@ -49,6 +51,7 @@ interface Props {
   onScopeChange: (next: DetailScope) => void
   /** 当前账本币种,KPI / 趋势图金额都按这个币种展示。 */
   currency: string
+  ledgers?: ReadLedger[]
   /** 当前账本下该分类的全量(或近 N 条)交易,用于客户端聚合 KPI / 趋势 / Top 列表。 */
   statsTransactions: WorkspaceTransaction[]
   /** 已展示的分页交易(用于 TransactionList,允许更小的初始页 + 滚动加载)。 */
@@ -113,6 +116,7 @@ export function CategoryDetailDialog({
   scope,
   onScopeChange,
   currency,
+  ledgers,
   statsTransactions,
   transactions,
   transactionActions,
@@ -146,16 +150,28 @@ export function CategoryDetailDialog({
     return map
   }, [tags])
 
+  const ledgerCurrencies = useMemo(
+    () => new Map(ledgers?.map(book => [book.ledger_id, book.currency])), [ledgers],
+  )
+  const postingFor = useMemo(
+    () => categoryPosting(category, allCategories, directOnly, currency, ledgerCurrencies),
+    [category, allCategories, directOnly, currency, ledgerCurrencies],
+  )
+  const postings = useMemo<CategoryPosting[]>(() => statsTransactions.flatMap(tx => {
+    const entry = postingFor(tx)
+    return entry ? [{tx, ...entry}] : []
+  }), [statsTransactions, postingFor])
+
   const stats = useMemo<StatsAgg | null>(() => {
     if (!category) return null
-    const agg = aggregate(statsTransactions, ledgerMonthStartDay)
+    const agg = aggregateCategory(postings, ledgerMonthStartDay)
     // 把 tag 颜色用 tags 字典回填,aggregate() 自身不依赖外部数据。
     agg.topTags = agg.topTags.map((tg) => ({
       ...tg,
       color: tagColorByName.get(tg.name) ?? null,
     }))
     return agg
-  }, [category, statsTransactions, tagColorByName, ledgerMonthStartDay])
+  }, [category, postings, tagColorByName, ledgerMonthStartDay])
 
   const parentCategory = useMemo<WorkspaceCategory | null>(() => {
     if (!category || allCategories.length === 0) return null
@@ -180,26 +196,25 @@ export function CategoryDetailDialog({
         category: WorkspaceCategory | null
       }
     >()
-    for (const tx of statsTransactions) {
-      const amt = Math.abs(Number(tx.native_amount ?? tx.amount) || 0)
-      const txCatId = (tx.category_id || '').trim()
-      const isDirect = txCatId
-        ? txCatId === category.id
-        : (tx.category_name || '').trim() === (category.name || '').trim()
-      if (isDirect) {
-        directAmount += amt
-        directCount += 1
-      } else {
-        const key = txCatId || `name:${(tx.category_name || '').trim()}`
-        const resolved = txCatId ? catById.get(txCatId) ?? null : null
+    for (const {parts} of postings) {
+      for (const part of parts) {
+        const id = part.id.trim()
+        const isDirect = id ? id === category.id : part.name.trim() === category.name.trim()
+        if (isDirect) {
+          directAmount += part.amount
+          directCount += 1
+          continue
+        }
+        const key = id || `name:${part.name.trim()}`
+        const resolved = id ? catById.get(id) ?? null : null
         const slot = childMap.get(key) || {
-          id: txCatId || null,
-          name: resolved?.name || tx.category_name || t('home.topCat.uncategorized'),
+          id: id || null,
+          name: resolved?.name || part.name || t('home.topCat.uncategorized'),
           amount: 0,
           count: 0,
           category: resolved,
         }
-        slot.amount += amt
+        slot.amount += part.amount
         slot.count += 1
         childMap.set(key, slot)
       }
@@ -214,7 +229,7 @@ export function CategoryDetailDialog({
       directCount,
       showUnspecified: directCount > 0 && children.length > 0,
     }
-  }, [category, directOnly, allCategories, statsTransactions, t])
+  }, [category, directOnly, allCategories, postings, t])
   const kindLabel = category
     ? category.kind === 'expense'
       ? t('enum.txType.expense')
@@ -331,6 +346,12 @@ export function CategoryDetailDialog({
                 amountTone={kindAmountTone}
                 t={t}
               />
+
+              {!statsLoading && postings.length < statsTransactions.length && (
+                <p className="px-6 py-2 text-xs text-muted-foreground">
+                  {t('detail.category.notCounted', {n: statsTransactions.length - postings.length, currency})}
+                </p>
+              )}
 
               {subBreakdown ? (
                 <div className="border-b border-border/60 px-6 py-4">
@@ -512,6 +533,16 @@ export function CategoryDetailDialog({
 
               <TransactionList
                 items={transactions}
+                ledgerCurrencyFor={row => ledgerCurrencies.get(row.ledger_id ?? '') ?? currency}
+                renderMeta={row => {
+                  const entry = postingFor(row)
+                  if (!entry) return <span>{t('detail.category.excluded')}</span>
+                  if (!row.financial_details?.splits && !row.settlement_totals && !row.settlement_excess_native) return null
+                  return <span className="inline-flex items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 text-foreground">
+                    {t('detail.category.applied')}
+                    <Amount compact={false} value={entry.amount} currency={currency} size="xs" />
+                  </span>
+                }}
                 tags={tags}
                 variant="compact"
                 {...transactionActions}
@@ -829,7 +860,7 @@ function TopList({
 // Aggregation helpers
 // --------------------------------------------------------------------------
 
-function aggregate(transactions: WorkspaceTransaction[], startDay = 1): StatsAgg {
+export function aggregateCategory(transactions: CategoryPosting[], startDay = 1): StatsAgg {
   let total = 0
   let maxAmount = 0
   let maxTx: WorkspaceTransaction | null = null
@@ -838,8 +869,7 @@ function aggregate(transactions: WorkspaceTransaction[], startDay = 1): StatsAgg
   // tagName → { count, amount, color? }。color 在调用方按 tag_id 反查。
   const tagMap = new Map<string, { count: number; amount: number; color: string | null }>()
 
-  for (const tx of transactions) {
-    const amt = Math.abs(Number(tx.native_amount ?? tx.amount) || 0)
+  for (const {tx, amount: amt} of transactions) {
     total += amt
     if (amt > maxAmount) {
       maxAmount = amt

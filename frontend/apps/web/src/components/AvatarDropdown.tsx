@@ -1,3 +1,4 @@
+import { useEffect, useId, useRef, useState } from 'react'
 import {
   Activity,
   Images,
@@ -11,6 +12,7 @@ import {
   Languages,
   LogOut,
   Moon,
+  Pin,
   Repeat2,
   Smartphone,
   Sparkles,
@@ -45,10 +47,16 @@ const SETTINGS_ICONS: Record<string, LucideIcon> = {
  *   - Info:关于(版本对比 + 仓库链接 + 更新日志,合并自旧的「更新日志」+「GitHub 仓库」)
  *   - Actions:退出登录
  *
- * 行为:跟原 inline 实现一致 —— pure CSS group-hover + focus-within,
- * hover 进 avatar 包裹区打开,离开后 150ms 淡出关闭。菜单里按钮的 active
- * 态跟 `currentSection` 比对。
+ * 显式管理触摸、键盘和悬浮打开状态，离开工具页后不靠 CSS 焦点继续显示。
  */
+export const TOOLS = [
+  { key: 'budgets', icon: Wallet, label: 'nav.budgets' },
+  { key: 'recurring', icon: Repeat2, label: 'nav.recurring' },
+  { key: 'reconciliation', icon: ClipboardCheck, label: 'nav.reconciliation' },
+  { key: 'ledgers', icon: BookOpen, label: 'nav.ledgers' },
+  { key: 'attachments', icon: Images, label: 'attachments.title' },
+] as const
+
 interface Props {
   profileMe: {
     email: string
@@ -60,6 +68,8 @@ interface Props {
   isAdminUser: boolean
   avatarMenuItems: NavItem[]
   onNavigate: (section: AppSection) => void
+  pinned?: readonly AppSection[]
+  onPin?: (section: AppSection) => void
   onLogout: () => void
   onOpenAbout: () => void
   onOpenAnnualReport: () => void
@@ -70,7 +80,9 @@ export function AvatarDropdown({
   currentSection,
   isAdminUser,
   avatarMenuItems,
-  onNavigate,
+  onNavigate: navigate,
+  pinned = [],
+  onPin,
   onLogout,
   onOpenAbout,
   onOpenAnnualReport,
@@ -79,12 +91,47 @@ export function AvatarDropdown({
   const { locale, setLocale } = useLocale()
   const { mode: themeMode, setMode: setThemeMode } = useTheme()
 
+  const [open, setOpen] = useState<'hover' | 'pinned' | null>(null)
+  const root = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const menuId = useId()
+  const onNavigate = (section: AppSection) => {
+    setOpen(null)
+    navigate(section)
+  }
+  useEffect(() => {
+    if (!open) return
+    const outside = (event: Event) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(null)
+    }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      setOpen(null)
+      if (root.current?.contains(document.activeElement)) trigger.current?.focus()
+    }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('focusin', outside)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('focusin', outside)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [open])
+
   const avatarSrc = withAvatarCacheBust(profileMe.avatar_url, profileMe.avatar_version)
 
   return (
-    <div className="group relative" tabIndex={-1}>
+    <div ref={root} className="relative"
+      onPointerEnter={e => { if (e.pointerType === 'mouse') setOpen(value => value ?? 'hover') }}
+      onPointerLeave={() => setOpen(value => value === 'hover' ? null : value)}>
       <button
         type="button"
+        ref={trigger}
+        aria-expanded={!!open}
+        aria-controls={menuId}
+        aria-label={profileMe.display_name || profileMe.email}
+        onClick={() => setOpen(value => value === 'pinned' ? null : 'pinned')}
         className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
         title={profileMe.display_name || profileMe.email}
       >
@@ -103,9 +150,9 @@ export function AvatarDropdown({
           </div>
         )}
       </button>
-      {/* 悬浮面板 —— 默认透明不接收指针,hover/focus 状态打开 */}
-      <div className="invisible absolute right-0 top-full z-50 w-60 pt-2 opacity-0 transition-[opacity,visibility] duration-150 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">
-        <div className="rounded-xl border border-border/60 bg-card/95 p-1.5 shadow-xl backdrop-blur">
+      <div id={menuId} hidden={!open} onFocus={() => setOpen('pinned')}
+        className="absolute right-0 top-full z-50 w-64 pt-2">
+        <div className="max-h-[calc(100dvh-5rem)] overflow-y-auto overscroll-contain rounded-xl border border-border/60 bg-card/95 p-1.5 shadow-xl backdrop-blur">
           {/* 头部:角色标识 + email。display_name 跟 email 重复已删;
               admin/user 用 ShieldCheck/UserRound 区分 + tooltip 显示完整角色名。 */}
           <div className="flex items-center gap-1.5 px-2 py-2">
@@ -131,28 +178,21 @@ export function AvatarDropdown({
 
           {/* Tools 组:预算 + 账本 + 年度报告。访问频率低,不进顶部 nav */}
           <GroupLabel>{t('nav.group.tools')}</GroupLabel>
-          <MenuButton
-            icon={Wallet}
-            active={currentSection === 'budgets'}
-            onClick={() => onNavigate('budgets')}
-          >
-            {t('nav.budgets')}
-          </MenuButton>
-          <MenuButton icon={Repeat2} active={currentSection === 'recurring'} onClick={() => onNavigate('recurring')}>
-            {t('nav.recurring')}
-          </MenuButton>
-          <MenuButton icon={ClipboardCheck} active={currentSection === 'reconciliation'} onClick={() => onNavigate('reconciliation')}>
-            {t('nav.reconciliation')}
-          </MenuButton>
-          <MenuButton
-            icon={BookOpen}
-            active={currentSection === 'ledgers'}
-            onClick={() => onNavigate('ledgers')}
-          >
-            {t('nav.ledgers')}
-          </MenuButton>
-          <MenuButton icon={Images} active={currentSection === 'attachments'} onClick={() => onNavigate('attachments')}>{t('attachments.title')}</MenuButton>
-          <MenuButton icon={Sparkles} onClick={onOpenAnnualReport}>
+          {[...TOOLS].sort((a, b) => Number(pinned.includes(b.key)) - Number(pinned.includes(a.key))).map(tool => (
+            <div className="flex items-center" key={tool.key}>
+              <MenuButton icon={tool.icon} active={currentSection === tool.key} onClick={() => onNavigate(tool.key)}>
+                {t(tool.label)}
+              </MenuButton>
+              {onPin && <button type="button" aria-pressed={pinned.includes(tool.key)}
+                title={t('tools.pin', { name: t(tool.label) })}
+                aria-label={t('tools.pin', { name: t(tool.label) })}
+                className="rounded-md p-2 text-muted-foreground hover:bg-accent aria-pressed:text-primary"
+                onClick={() => onPin(tool.key)}>
+                <Pin aria-hidden className="size-3.5" fill={pinned.includes(tool.key) ? 'currentColor' : 'none'} />
+              </button>}
+            </div>
+          ))}
+          <MenuButton icon={Sparkles} onClick={() => { setOpen(null); onOpenAnnualReport() }}>
             {t('nav.annualReport')}
           </MenuButton>
 
@@ -203,7 +243,7 @@ export function AvatarDropdown({
           {/* Info 组:关于 —— 合并旧的「更新日志」+「GitHub 仓库」两条菜单 */}
           <Divider />
           <GroupLabel>{t('avatar.group.info')}</GroupLabel>
-          <MenuButton icon={Info} onClick={onOpenAbout}>
+          <MenuButton icon={Info} onClick={() => { setOpen(null); onOpenAbout() }}>
             {t('avatar.about')}
           </MenuButton>
 
@@ -263,7 +303,7 @@ export function AvatarDropdown({
           <button
             type="button"
             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12px] text-destructive hover:bg-destructive/10"
-            onClick={onLogout}
+            onClick={() => { setOpen(null); onLogout() }}
           >
             <LogOut className="h-3.5 w-3.5" />
             {t('shell.logout')}

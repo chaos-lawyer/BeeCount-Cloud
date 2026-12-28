@@ -18,6 +18,7 @@ import type {
 import { Amount, periodRangeText, type BudgetUsage } from '@beecount/web-features'
 import { useT } from '@beecount/ui'
 
+import { rangeMetrics } from '../../lib/homeMetrics'
 import { HeroInsightsRow } from './HeroInsightsRow'
 
 type HeroScope = 'month' | 'year' | 'all'
@@ -48,7 +49,7 @@ const SCOPE_VALUES: HeroScope[] = ['month', 'year', 'all']
  * - 大号结余 = 对应 scope 的 income - expense（对齐 mobile `monthlyTotals` /
  *   `yearlyTotals` / 全量聚合）
  * - 本月/今年/全部 收入 + 支出 两个 HeroStat 跟随 scope 变
- * - 记账笔数 / 记账天数 从 ledgerCounts 来（账本全量，不随 scope 变）
+ * - 流水笔数和有记录天数跟随当前范围，账本使用时长始终按全期展示。
  * - 右侧 sparkline: month 按日累计；year / all 按月累计
  */
 export function HomeHero({
@@ -95,8 +96,7 @@ export function HomeHero({
   const expense = activeSummary?.expense_total ?? 0
   const balance = activeSummary?.balance ?? income - expense
 
-  const txCount = ledgerCounts?.tx_count ?? 0
-  const days = ledgerCounts?.days_since_first_tx ?? 0
+  const {count: txCount, days, duration} = rangeMetrics(scope, activeSummary, ledgerCounts)
 
   // sparkline: 本月按日累计；年/全部按月累计。series 已按 bucket 分桶。
   const trendData = useMemo(() => {
@@ -150,13 +150,16 @@ export function HomeHero({
                 )}
               </div>
               <div className="mt-1 flex items-baseline gap-3">
-                <span className="truncate text-xl font-bold">
+                <h1 className="truncate text-xl font-bold">
                   {activeLedger?.ledger_name || '—'}
-                </span>
+                </h1>
                 <span className="rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
                   {currency}
                 </span>
               </div>
+              {duration != null && <p className="mt-1 text-xs text-muted-foreground">
+                {t('home.ux.used', {n: duration.toLocaleString()})}
+              </p>}
             </div>
             <div className="shrink-0">
               <ScopeSwitcher value={scope} onChange={setScope} />
@@ -166,7 +169,7 @@ export function HomeHero({
           <div className="mt-4 text-[10px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">
             {scopeBalanceHint}
           </div>
-          <Amount
+          {activeSummary ? <Amount
             value={balance}
             showCurrency
             currency={currency}
@@ -175,7 +178,7 @@ export function HomeHero({
             animate
             tone={balance >= 0 ? 'positive' : 'negative'}
             className="mt-1 block font-black tracking-tight"
-          />
+          /> : <span className="text-4xl">—</span>}
 
           <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
             <HeroStat
@@ -184,7 +187,7 @@ export function HomeHero({
               className="bee-rise-in"
               style={{ animationDelay: '0ms' }}
             >
-              <Amount
+              {activeSummary ? <Amount
                 value={income}
                 currency={currency}
                 showCurrency
@@ -194,7 +197,7 @@ export function HomeHero({
                 size="xl"
                 tone="positive"
                 className="mt-0.5 block leading-tight"
-              />
+              /> : '—'}
             </HeroStat>
             <HeroStat
               icon={<ArrowUpRight className="h-3.5 w-3.5 text-expense" />}
@@ -202,7 +205,7 @@ export function HomeHero({
               className="bee-rise-in"
               style={{ animationDelay: '110ms' }}
             >
-              <Amount
+              {activeSummary ? <Amount
                 value={expense}
                 currency={currency}
                 showCurrency
@@ -212,16 +215,16 @@ export function HomeHero({
                 size="xl"
                 tone="negative"
                 className="mt-0.5 block leading-tight"
-              />
+              /> : '—'}
             </HeroStat>
             <HeroStat
               icon={<Receipt className="h-3.5 w-3.5 text-amber-500" />}
-              label={t('home.hero.count')}
+              label={t('home.ux.records', {scope: scopeLabel})}
               className="bee-rise-in"
               style={{ animationDelay: '220ms' }}
             >
               <div className="mt-0.5 font-mono text-xl font-bold tabular-nums leading-tight">
-                {txCount.toLocaleString()}
+                {txCount?.toLocaleString() ?? '—'}
                 <span className="ml-1 text-[11px] font-normal text-muted-foreground">
                   {t('home.hero.countUnit')}
                 </span>
@@ -229,12 +232,12 @@ export function HomeHero({
             </HeroStat>
             <HeroStat
               icon={<CalendarDays className="h-3.5 w-3.5 text-sky-500" />}
-              label={t('home.hero.days')}
+              label={t('home.ux.active', {scope: scopeLabel})}
               className="bee-rise-in"
               style={{ animationDelay: '330ms' }}
             >
               <div className="mt-0.5 font-mono text-xl font-bold tabular-nums leading-tight">
-                {days.toLocaleString()}
+                {days?.toLocaleString() ?? '—'}
                 <span className="ml-1 text-[11px] font-normal text-muted-foreground">
                   {t('home.hero.daysUnit')}
                 </span>
@@ -244,7 +247,7 @@ export function HomeHero({
 
           {/* 预算 + 异常归因 chip — 关键回顾信息一行带过,hover 出详情 */}
           <HeroInsightsRow
-            budgets={budgets || []}
+            budgets={(budgets || []).filter(row => budgetUsageById?.[row.id] != null)}
             budgetUsageById={budgetUsageById || {}}
             anomalyMonths={anomalyMonths || []}
             hasEnoughMonths={!!hasEnoughMonthsForAnomaly}
@@ -344,6 +347,7 @@ function ScopeSwitcher({
         return (
           <button
             key={scope}
+            aria-pressed={active}
             type="button"
             onClick={() => onChange(scope)}
             className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${

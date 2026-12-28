@@ -199,6 +199,10 @@ export type DebtSummary = {
 }
 
 export type FinancialDetails = {
+  splits?: { category_id: string; category_name: string; amount_minor: number }[]
+  refund_category_id?: string
+  payer?: string
+  shares?: { name: string; amount_minor: number }[]
   reimbursable: boolean
   discount_minor: number
   fee_minor: number
@@ -236,6 +240,7 @@ export type ReadTransaction = {
   /** Set only on a display row. Its own amount belongs to the first member. */
   reimbursement_group?: WorkspaceTransaction[] | null
   settlement_original?: SettlementOriginal | null
+  settlement_excess_native?: number | null
   settlement_totals?: { refund_minor: number; reimbursement_minor: number } | null
   revision?: number
   financial_details?: FinancialDetails | null
@@ -428,6 +433,8 @@ export type WorkspaceLedgerCounts = {
 
 export type WorkspaceAnalyticsSummary = {
   transaction_count: number
+  recorded_count?: number
+  recorded_days?: number
   income_total: number
   expense_total: number
   balance: number
@@ -437,6 +444,8 @@ export type WorkspaceAnalyticsSummary = {
 }
 
 export type WorkspaceAnalyticsSeriesItem = {
+  tx_count?: number
+  pending_conversion_count?: number
   bucket: string
   expense: number
   income: number
