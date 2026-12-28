@@ -1036,3 +1036,69 @@ class OAuthToken(Base):
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_used_ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class BankStatement(Base):
+    """Private statement metadata. This is never a member of the sync stream."""
+
+    __tablename__ = "bank_statements"
+    __table_args__ = (
+        UniqueConstraint("user_id", "fingerprint", name="uq_statement_content"),
+        Index("ix_statement_cycle", "user_id", "cycle"),
+        Index("ix_statement_recent", "user_id", "created_at"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    ledger_id: Mapped[str | None] = mapped_column(ForeignKey("ledgers.id", ondelete="SET NULL"))
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    cycle: Mapped[str] = mapped_column(String(64))
+    summary: Mapped[dict] = mapped_column(JSON)
+    bindings: Mapped[dict] = mapped_column(JSON, default=dict)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    processed: Mapped[int] = mapped_column(Integer, default=0)
+    conflict: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class StatementLine(Base):
+    __tablename__ = "statement_lines"
+    __table_args__ = (
+        UniqueConstraint("statement_id", "position", name="uq_statement_position"),
+        UniqueConstraint("ledger_id", "tx_id", name="uq_statement_transaction"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    statement_id: Mapped[str] = mapped_column(ForeignKey("bank_statements.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(Integer)
+    # Parsed facts are immutable. Edits and decisions live in separate columns.
+    facts: Mapped[dict] = mapped_column(JSON)
+    draft: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+    result: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+    ledger_id: Mapped[str | None] = mapped_column(ForeignKey("ledgers.id", ondelete="SET NULL"))
+    tx_id: Mapped[str | None] = mapped_column(String(255))
+    card_id: Mapped[str | None] = mapped_column(String(255))
+
+
+class StatementReceipt(Base):
+    __tablename__ = "statement_receipts"
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    statement_id: Mapped[str] = mapped_column(ForeignKey("bank_statements.id", ondelete="CASCADE"))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    response: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class StatementMailbox(Base):
+    """Progress for an operator-configured mailbox. No credentials or mail headers."""
+
+    __tablename__ = "statement_mailboxes"
+    source_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    validity: Mapped[int | None] = mapped_column(BigInteger)
+    last_uid: Mapped[int] = mapped_column(BigInteger, default=0)
+    lease_id: Mapped[str | None] = mapped_column(String(36))
+    lease_until: Mapped[int] = mapped_column(BigInteger, default=0)
+    checked_at: Mapped[int] = mapped_column(BigInteger, default=0)
+    state: Mapped[str] = mapped_column(String(16), default="waiting")
+    added: Mapped[int] = mapped_column(Integer, default=0)
+    skipped: Mapped[int] = mapped_column(Integer, default=0)

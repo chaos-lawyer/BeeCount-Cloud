@@ -1,8 +1,23 @@
 import { describe, expect, it } from 'vitest'
 
 import { parseRoute, routePath } from './router'
+import { loginDestination } from '../app/router'
 
 describe('router path mapping', () => {
+  it('restores only a same-origin statement and discards unrelated query parameters', () => {
+    const pathname = '/app/reconciliation'
+    expect(loginDestination({ from: { pathname, search: '?statement=id-01&other=1' } }))
+      .toBe('/app/reconciliation?statement=id-01')
+    expect(loginDestination({ from: { pathname, search: '?statement=//other' } })).toBe(pathname)
+    expect(loginDestination({ from: { pathname: '//other' } })).toBe('/app/overview')
+  })
+
+  it('keeps the personal statement inbox independent of the active ledger', () => {
+    const route = parseRoute('/app/reconciliation')
+    expect(route).toEqual({ kind: 'app', ledgerId: '', section: 'reconciliation' })
+    expect(routePath(route)).toBe('/app/reconciliation')
+  })
+
   it('parses login path', () => {
     expect(parseRoute('/login')).toEqual({ kind: 'login' })
     expect(parseRoute('/')).toEqual({ kind: 'login' })

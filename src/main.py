@@ -24,7 +24,7 @@ from .metrics import metrics
 from .observability import configure_logging, install_request_middleware
 from .bootstrap_admin import ensure_admin
 from .routers import admin, attachments, auth, devices, pats, profile, read, recurring, sync, write, ws
-from .routers import admin_backup, mcp_calls, mcp_oauth, notifications, two_factor
+from .routers import admin_backup, mcp_calls, mcp_oauth, notifications, reconciliation, two_factor
 from .routers import ai as ai_router
 from .routers import import_data as import_router
 from .routers import invites as invites_router
@@ -87,6 +87,7 @@ def public_version() -> dict:
         "recommended_app_version": _beecount_cloud_version_mod.RECOMMENDED_APP_VERSION,
         "capabilities": [
             "transaction_move_v1", "recurring_rules_v1", "recording_financial_details_v1",
+            "statement_reconciliation_v1", "statement_inbox_v1",
         ],
     }
 
@@ -107,6 +108,29 @@ async def start_ws_relay() -> None:
 async def stop_ws_relay() -> None:
     await app.state.ws_manager.stop()
 
+
+@app.on_event("startup")
+async def start_statement_mailbox() -> None:
+    import asyncio
+
+    from .services.reconciliation.mailbox import load_config, run
+
+    config = load_config(settings.statement_imap_config)
+    app.state.statement_mailbox = config
+    if config:
+        app.state.statement_mailbox_task = asyncio.create_task(run(config, app.state.ws_manager))
+
+
+@app.on_event("shutdown")
+async def stop_statement_mailbox() -> None:
+    import asyncio
+    from contextlib import suppress
+
+    task = getattr(app.state, "statement_mailbox_task", None)
+    if task:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
 
 
 @app.on_event("startup")
@@ -195,6 +219,7 @@ app.include_router(write.router, prefix=f"{settings.api_prefix}/write", tags=["w
 app.include_router(attachments.router, prefix=f"{settings.api_prefix}/attachments", tags=["attachments"])
 app.include_router(profile.router, prefix=f"{settings.api_prefix}/profile", tags=["profile"])
 app.include_router(recurring.router, prefix=settings.api_prefix, tags=["recurring-rules"])
+app.include_router(reconciliation.router, prefix=f"{settings.api_prefix}/reconciliation", tags=["reconciliation"])
 app.include_router(notifications.router, prefix=f"{settings.api_prefix}/notifications", tags=["notifications"])
 app.include_router(pats.router, prefix=f"{settings.api_prefix}/profile/pats", tags=["pats"])
 app.include_router(

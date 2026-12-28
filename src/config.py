@@ -75,6 +75,9 @@ class Settings(BaseSettings):
     backup_staging_dir: str = "./data/backup-staging"
     # 还原(restore)隔离目录 —— 服务端只往这写,绝不动 live data。
     restore_dir: str = "./data/restore"
+    # 账单专用 IMAP 配置文件。放在数据、备份和 Web 目录之外，留空关闭。
+    statement_imap_config: str = ""
+
     # 调度器开关。测试和某些命令行场景关掉避免后台 thread 干扰。
     backup_scheduler_enabled: bool = Field(default=True, alias="BACKUP_SCHEDULER_ENABLED")
     # 调度器时区(影响 cron 解释)。空 = 走 tzlocal(读 TZ env 或 /etc/localtime)。

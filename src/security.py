@@ -125,6 +125,32 @@ def decode_token(token: str) -> dict:
     return jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
 
 
+def create_statement_inbox_token(user_id: str, refresh_id: str, expires_at: datetime) -> str:
+    """A read-only background credential, never a refresh or an access token."""
+    payload = {
+        "type": "statement_inbox",
+        "aud": "statement_inbox",
+        "sub": user_id,
+        "refresh_id": refresh_id,
+        "exp": int(expires_at.timestamp()),
+    }
+    return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+
+
+def decode_statement_inbox_token(token: str) -> dict:
+    # The audience also keeps these credentials out of the ordinary decode_token path.
+    payload = jwt.decode(
+        token,
+        settings.jwt_secret,
+        algorithms=[settings.jwt_algorithm],
+        audience="statement_inbox",
+        options={"require": ["exp", "sub", "refresh_id"], "strict_aud": True},
+    )
+    if payload.get("type") != "statement_inbox" or not isinstance(payload["refresh_id"], str):
+        raise jwt.InvalidTokenError("Invalid inbox token")
+    return payload
+
+
 def create_2fa_challenge_token(
     user_id: str,
     *,
