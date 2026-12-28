@@ -240,7 +240,7 @@ async def _start_rag_index_refresh() -> None:  # noqa: B008
 
     service = get_docs_refresh_service()  # also selects a persisted cache at boot
     interval = settings.rag_index_refresh_interval_seconds
-    if interval <= 0:
+    if interval <= 0 or not settings.rag_index_source_url.strip():
         return
 
     async def _loop() -> None:
