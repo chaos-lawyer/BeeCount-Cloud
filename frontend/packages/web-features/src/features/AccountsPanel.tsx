@@ -189,12 +189,7 @@ function MobileStyleAssets({
                           aria-hidden
                         />
                         <div className="relative flex items-center gap-3">
-                          <div
-                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
-                            style={{ background: `${group.color}18`, border: `1px solid ${group.color}40` }}
-                          >
-                            <AccountIcon type={group.type} size={24} />
-                          </div>
+                          <AccountIcon type={group.type} size={40} />
                           <div className="min-w-0">
                             <div className="flex items-center gap-2">
                               <span className="text-[15px] font-semibold">{group.label}</span>
@@ -249,7 +244,6 @@ function MobileStyleAssets({
                             <BankCardTile
                               key={row.id}
                               row={row}
-                              color={group.color}
                               isLiability={group.isLiability}
                               canManage={canManage}
                               onEdit={() => onEdit(row)}
@@ -629,7 +623,6 @@ type AccountStats = {
 
 function BankCardTile({
   row,
-  color,
   isLiability,
   canManage,
   onEdit,
@@ -639,7 +632,6 @@ function BankCardTile({
   creditStatement
 }: {
   row: ReadAccount & AccountStats
-  color: string
   isLiability: boolean
   canManage: boolean
   onEdit: () => void
@@ -692,12 +684,7 @@ function BankCardTile({
       <div className="relative flex h-full flex-col gap-2.5 p-3.5">
         {/* 顶部：类型图标 + 账户名 + 不计入 pill + 币种 pill */}
         <div className="flex items-center gap-2">
-          <div
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
-            style={{ backgroundColor: `${color}1a` }}
-          >
-            <AccountIcon type={accountType} name={row.name} bankName={row.bank_name} brandIcon={row.brand_icon} size={26} />
-          </div>
+          <AccountIcon type={accountType} name={row.name} bankName={row.bank_name} brandIcon={row.brand_icon} size={36} />
           <div className="min-w-0 flex-1">
             <div className="truncate text-sm font-semibold leading-tight">
               {row.name}

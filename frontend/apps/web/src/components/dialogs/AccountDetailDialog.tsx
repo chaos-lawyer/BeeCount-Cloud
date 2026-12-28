@@ -14,7 +14,6 @@ import {
   useT
 } from '@beecount/ui'
 import {
-  ACCOUNT_TYPE_COLORS,
   AccountIcon,
   TransactionList,
   creditCardAmounts,
@@ -101,7 +100,6 @@ export function AccountDetailDialog({
 
   const isCreditCard = (account?.account_type || '') === 'credit_card'
   const accountType = account?.account_type || ''
-  const accountColor = ACCOUNT_TYPE_COLORS[accountType] || '#64748b'
   const accountTypeKey = accountType ? `accountType.${accountType}` : ''
   const translatedType = accountTypeKey ? t(accountTypeKey) : ''
   const accountTypeLabel =
@@ -113,15 +111,7 @@ export function AccountDetailDialog({
         <DialogHeader className="flex flex-row items-center justify-between gap-3 border-b border-border/60 px-6 py-4">
           <div className="flex min-w-0 items-center gap-2.5">
             {account ? (
-              <span
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
-                style={{
-                  background: `${accountColor}18`,
-                  border: `1px solid ${accountColor}40`,
-                }}
-              >
-                <AccountIcon type={accountType} name={account.name} bankName={account.bank_name} brandIcon={account.brand_icon} size={20} />
-              </span>
+              <AccountIcon type={accountType} name={account.name} bankName={account.bank_name} brandIcon={account.brand_icon} size={28} />
             ) : null}
             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
               <DialogTitle className="truncate">{account?.name || ''}</DialogTitle>
