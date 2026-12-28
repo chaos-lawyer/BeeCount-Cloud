@@ -1,3 +1,5 @@
+> **自用修改版**。本仓库基于 [BeeCount Cloud](https://github.com/TNT-Likely/BeeCount-Cloud) 修改，由仓库维护者用于个人记账和自建部署。
+
 # BeeCount Cloud
 
 [![GitHub Release](https://img.shields.io/github/v/release/TNT-Likely/BeeCount-Cloud?display_name=tag&sort=semver)](https://github.com/TNT-Likely/BeeCount-Cloud/releases/latest) [![Docker Pulls](https://img.shields.io/docker/pulls/sunxiao0721/beecount-cloud)](https://hub.docker.com/r/sunxiao0721/beecount-cloud) [![Docker amd64 and arm64](https://img.shields.io/badge/Docker-amd64%20%7C%20arm64-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/sunxiao0721/beecount-cloud/tags)
