@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import {
+  ApiError,
+  deleteTransaction,
   fetchSharedResources,
   fetchWorkspaceAccounts,
   fetchWorkspaceCategories,
@@ -12,14 +14,18 @@ import {
   type WorkspaceTag,
   type WorkspaceTransaction,
 } from '@beecount/api-client'
-import type { CreditCardStatement } from '@beecount/web-features'
+import { useT, useToast } from '@beecount/ui'
+import { ConfirmDialog, formatTransactionTime, type CreditCardStatement } from '@beecount/web-features'
 
+import { useLedgerWrite } from '../app/useLedgerWrite'
 import { useAttachmentPreview } from '../context/AttachmentPreviewContext'
 import { useAttachmentCache } from '../context/AttachmentCacheContext'
 import { useAuth } from '../context/AuthContext'
 import { useLedgers } from '../context/LedgersContext'
-import { useSyncRefresh } from '../context/SyncSocketContext'
+import { useNotifyTransactionChange, useSyncRefresh } from '../context/SyncSocketContext'
+import { localizeError } from '../i18n/errors'
 import { loadCreditCardStatement } from '../lib/creditStatementLoader'
+import { detailTransactionActions, loadDetailRange } from '../lib/detailTransactions'
 import { sharedCategoryToReadCategory } from '../lib/shared-ledger-mappers'
 import {
   dispatchOpenEditAccount,
@@ -59,6 +65,10 @@ const CATEGORY_STATS_LIMIT = 1000
  */
 export function GlobalEntityDialogs() {
   const navigate = useNavigate()
+  const t = useT()
+  const toast = useToast()
+  const { retryOnConflict } = useLedgerWrite()
+  const notifyTransactionChange = useNotifyTransactionChange()
   const { token } = useAuth()
   const { activeLedgerId, currentLedger, ledgers, currency: activeCurrency } = useLedgers()
   const { previewMap: iconPreviewByFileId, resolvePreview } = useAttachmentCache()
@@ -66,6 +76,8 @@ export function GlobalEntityDialogs() {
 
   // 4 个独立 state — 互不影响,可同时打开(不太可能但理论支持)
   const [tx, setTx] = useState<WorkspaceTransaction | null>(null)
+  const [pendingDelete, setPendingDelete] = useState<WorkspaceTransaction | null>(null)
+  const [deleting, setDeleting] = useState(false)
 
   const [account, setAccount] = useState<WorkspaceAccount | null>(null)
   const [accountScope, setAccountScope] = useState<DetailScope>('current')
@@ -88,6 +100,9 @@ export function GlobalEntityDialogs() {
   const [categoryTotal, setCategoryTotal] = useState(0)
   const [categoryOffset, setCategoryOffset] = useState(0)
   const [categoryLoading, setCategoryLoading] = useState(false)
+  const categoryTxSeq = useRef(0)
+  const categoryStatsSeq = useRef(0)
+  const categoryCatalogSeq = useRef(0)
   // Stats 批量数据 — 跟 categoryScope 联动:current 限当前账本,all 跨账本。
   const [categoryStatsTxs, setCategoryStatsTxs] = useState<WorkspaceTransaction[]>([])
   const [categoryStatsLoading, setCategoryStatsLoading] = useState(false)
@@ -123,23 +138,15 @@ export function GlobalEntityDialogs() {
       setAccountLoading(true)
       try {
         // 按账户 ID 查收支和转账两端，名称模糊搜索会混入名称相近的其他账户。
-        const items: WorkspaceTransaction[] = []
-        let total = 0
-        do {
-          const page = await fetchWorkspaceTransactions(token, {
-            accountSyncId,
-            ledgerId: scope === 'current' ? activeLedgerId || undefined : undefined,
-            limit: Math.min(2000, limit - items.length),
-            offset: offset + items.length,
-          })
-          if (seq !== accountTxSeq.current) return
-          total = page.total
-          if (!page.items.length) break
-          items.push(...page.items)
-        } while (items.length < limit && offset + items.length < total)
-        setAccountTxs((prev) => (offset === 0 ? items : [...prev, ...items]))
-        setAccountTotal(total)
-        setAccountOffset(offset + items.length)
+        const page = await loadDetailRange(offset, limit, (start, count) => fetchWorkspaceTransactions(token, {
+          accountSyncId,
+          ledgerId: scope === 'current' ? activeLedgerId || undefined : undefined,
+          limit: count, offset: start,
+        }), () => seq === accountTxSeq.current)
+        if (!page || seq !== accountTxSeq.current) return
+        setAccountTxs((prev) => (offset === 0 ? page.items : [...prev, ...page.items]))
+        setAccountTotal(page.total)
+        setAccountOffset(offset + page.items.length)
       } catch {
         // 静默,弹窗里展示空 list 即可
       } finally {
@@ -228,9 +235,11 @@ export function GlobalEntityDialogs() {
 
   const loadCategoryCatalog = useCallback(
     async (scope: DetailScope) => {
+      const seq = ++categoryCatalogSeq.current
       try {
         if (scope === 'current' && activeLedgerId && currentLedger?.is_shared) {
           const bundle = await fetchSharedResources(token, activeLedgerId)
+          if (seq !== categoryCatalogSeq.current) return
           setCategoryCatalog(
             bundle.categories.map(sharedCategoryToReadCategory) as unknown as WorkspaceCategory[],
           )
@@ -240,7 +249,7 @@ export function GlobalEntityDialogs() {
           ledgerId: scope === 'current' ? activeLedgerId || undefined : undefined,
           limit: 500,
         })
-        setCategoryCatalog(rows)
+        if (seq === categoryCatalogSeq.current) setCategoryCatalog(rows)
       } catch {
         // 静默降级：即使目录拉取失败，仍可按 tx 里的 category_id/name 展示明细
       }
@@ -254,23 +263,25 @@ export function GlobalEntityDialogs() {
       scope: DetailScope,
       offset: number,
       directOnly: boolean,
+      limit = DETAIL_PAGE_SIZE,
     ) => {
+      const seq = ++categoryTxSeq.current
       setCategoryLoading(true)
       try {
-        const page = await fetchWorkspaceTransactions(token, {
+        const page = await loadDetailRange(offset, limit, (start, count) => fetchWorkspaceTransactions(token, {
           categorySyncId,
           directOnly,
           ledgerId: scope === 'current' ? activeLedgerId || undefined : undefined,
-          limit: DETAIL_PAGE_SIZE,
-          offset,
-        })
+          limit: count, offset: start,
+        }), () => seq === categoryTxSeq.current)
+        if (!page || seq !== categoryTxSeq.current) return
         setCategoryTxs((prev) => (offset === 0 ? page.items : [...prev, ...page.items]))
         setCategoryTotal(page.total)
         setCategoryOffset(offset + page.items.length)
       } catch {
         // ignore
       } finally {
-        setCategoryLoading(false)
+        if (seq === categoryTxSeq.current) setCategoryLoading(false)
       }
     },
     [token, activeLedgerId],
@@ -280,6 +291,7 @@ export function GlobalEntityDialogs() {
    *  scope=all 跨账本。cap=1000 — 超过显示截断提示,KPI 仍可用但精度下降。 */
   const loadCategoryStats = useCallback(
     async (categorySyncId: string, scope: DetailScope, directOnly: boolean) => {
+      const seq = ++categoryStatsSeq.current
       setCategoryStatsLoading(true)
       setCategoryStatsTruncated(false)
       try {
@@ -290,16 +302,24 @@ export function GlobalEntityDialogs() {
           limit: CATEGORY_STATS_LIMIT,
           offset: 0,
         })
+        if (seq !== categoryStatsSeq.current) return
         setCategoryStatsTxs(page.items)
         setCategoryStatsTruncated(page.total > page.items.length)
       } catch {
-        setCategoryStatsTxs([])
+        if (seq === categoryStatsSeq.current) setCategoryStatsTxs([])
       } finally {
-        setCategoryStatsLoading(false)
+        if (seq === categoryStatsSeq.current) setCategoryStatsLoading(false)
       }
     },
     [token, activeLedgerId],
   )
+
+  useSyncRefresh(() => {
+    if (!category) return
+    void loadCategoryTxs(category.id, categoryScope, 0, categoryDirectOnly, Math.max(DETAIL_PAGE_SIZE, categoryOffset))
+    void loadCategoryStats(category.id, categoryScope, categoryDirectOnly)
+    void loadCategoryCatalog(categoryScope)
+  })
 
   const openCategoryDetail = useCallback(
     (cat: WorkspaceCategory, scope: DetailScope, directOnly: boolean) => {
@@ -411,6 +431,34 @@ export function GlobalEntityDialogs() {
     [],
   )
 
+  const transactionActions = detailTransactionActions(ledgers, handleEditTx, setPendingDelete)
+
+  async function confirmDeleteTransaction() {
+    if (!pendingDelete || deleting) return
+    if (!transactionActions.canManage(pendingDelete)) {
+      setPendingDelete(null)
+      toast.error(t('error.WRITE_ROLE_FORBIDDEN'), t('notice.error'))
+      return
+    }
+    const { id, ledger_id, revision } = pendingDelete
+    setDeleting(true)
+    try {
+      await retryOnConflict(ledger_id, (base) => deleteTransaction(token, ledger_id, id, base, revision))
+      setTx((current) => current?.id === id && current.ledger_id === ledger_id ? null : current)
+      notifyTransactionChange(ledger_id)
+      toast.success(t('notice.txDeleted'), t('notice.success'))
+    } catch (err) {
+      if (err instanceof ApiError && (err.code === 'REVISION_CONFLICT' || err.status === 404)) {
+        setTx((current) => current?.id === id && current.ledger_id === ledger_id ? null : current)
+        notifyTransactionChange(ledger_id)
+      }
+      toast.error(localizeError(err, t), t('notice.error'))
+    } finally {
+      setDeleting(false)
+      setPendingDelete(null)
+    }
+  }
+
   const handleEditCategory = useCallback(
     (cat: WorkspaceCategory) => {
       setCategory(null)
@@ -462,16 +510,18 @@ export function GlobalEntityDialogs() {
     <>
       <TransactionDetailDialog
         tx={tx}
-        canManage={ledgers.find((ledger) => ledger.ledger_id === tx?.ledger_id)?.role !== 'viewer'}
+        canManage={Boolean(tx && transactionActions.canManage(tx))}
         tags={tagsDict}
         onClose={() => setTx(null)}
-        onEdit={handleEditTx}
+        onEdit={transactionActions.onEdit}
+        onDelete={transactionActions.onDelete}
       />
       <AccountDetailDialog
         account={account}
         scope={accountScope}
         onScopeChange={handleAccountScopeChange}
         transactions={accountTxs}
+        transactionActions={transactionActions}
         total={accountTotal}
         offset={accountOffset}
         loading={accountLoading}
@@ -504,6 +554,7 @@ export function GlobalEntityDialogs() {
         statsLoading={categoryStatsLoading}
         statsTruncated={categoryStatsTruncated}
         transactions={categoryTxs}
+        transactionActions={transactionActions}
         total={categoryTotal}
         offset={categoryOffset}
         loading={categoryLoading}
@@ -534,6 +585,23 @@ export function GlobalEntityDialogs() {
         resolveAttachmentPreviewUrl={ref => resolvePreview(ref.cloudFileId || '')}
         onClose={() => setTag(null)}
         onLoadMore={(syncId, off) => void loadTagTxs(syncId, tagScope, off)}
+      />
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        title={t('dialog.delete.title')}
+        description={pendingDelete ? [
+          pendingDelete.ledger_name,
+          formatTransactionTime(pendingDelete.happened_at, 'datetime'),
+          t(`enum.txType.${pendingDelete.tx_type}`),
+          `${pendingDelete.amount.toLocaleString()} ${pendingDelete.currency_code || ''}`.trim(),
+          (pendingDelete.note?.trim() || pendingDelete.category_name || '').slice(0, 64),
+          t('dialog.delete.description'),
+        ].filter(Boolean).join(' · ') : ''}
+        confirmText={t('dialog.delete.confirm')}
+        cancelText={t('dialog.cancel')}
+        loading={deleting}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={confirmDeleteTransaction}
       />
     </>
   )

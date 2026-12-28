@@ -20,7 +20,8 @@ import { ArrowLeft, ArrowRight, ChevronRight, Edit3, TrendingDown, TrendingUp } 
 import { useAuth } from '../../context/AuthContext'
 import { useShowTransactionTime } from '../../hooks/useShowTransactionTime'
 import { formatCompactTick } from '../../i18n/format'
-import type { DetailScope } from '../../lib/txDialogEvents'
+import type { DetailTransactionActions } from '../../lib/detailTransactions'
+import { dispatchOpenDetailTx, type DetailScope } from '../../lib/txDialogEvents'
 import { DetailScopeToggle } from './DetailScopeToggle'
 import {
   Bar,
@@ -52,6 +53,7 @@ interface Props {
   statsTransactions: WorkspaceTransaction[]
   /** 已展示的分页交易(用于 TransactionList,允许更小的初始页 + 滚动加载)。 */
   transactions: WorkspaceTransaction[]
+  transactionActions?: DetailTransactionActions
   /** 当前账本下该分类的总交易数(分页用,不一定等于 statsTransactions.length)。 */
   total: number
   offset: number
@@ -113,6 +115,7 @@ export function CategoryDetailDialog({
   currency,
   statsTransactions,
   transactions,
+  transactionActions,
   total,
   offset,
   loading,
@@ -249,6 +252,7 @@ export function CategoryDetailDialog({
               >
                 <CategoryIcon
                   icon={category.icon}
+                  fallbackLabel={category.name}
                   iconType={category.icon_type}
                   iconCloudFileId={category.icon_cloud_file_id}
                   iconPreviewUrlByFileId={iconPreviewUrlByFileId}
@@ -510,6 +514,8 @@ export function CategoryDetailDialog({
                 items={transactions}
                 tags={tags}
                 variant="compact"
+                {...transactionActions}
+                onSelect={(row) => dispatchOpenDetailTx(row as WorkspaceTransaction)}
                 loading={loading}
                 hasMore={transactions.length < total}
                 onLoadMore={() => {

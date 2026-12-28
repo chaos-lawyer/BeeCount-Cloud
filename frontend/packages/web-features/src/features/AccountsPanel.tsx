@@ -208,6 +208,7 @@ function MobileStyleAssets({
           净资产/资产构成(上面的 hero + 饼图)已按 D1 用全量 rows 计算,不受此分区影响。 */}
       <HiddenAccountsSection
         rows={hiddenRows}
+        onDelete={onDelete}
         canManage={canManage}
         onEdit={onEdit}
         onAdjustBalance={onAdjustBalance}
@@ -227,6 +228,7 @@ function HiddenAccountsSection({
   rows,
   canManage,
   onEdit,
+  onDelete,
   onAdjustBalance,
   onRestore,
   onClickAccount
@@ -234,6 +236,7 @@ function HiddenAccountsSection({
   rows: ReadAccount[]
   canManage: boolean
   onEdit: (row: ReadAccount) => void
+  onDelete?: (row: ReadAccount) => void
   onAdjustBalance?: (row: ReadAccount) => void
   onRestore?: (row: ReadAccount) => void
   onClickAccount?: (row: ReadAccount) => void
@@ -308,7 +311,7 @@ function HiddenAccountsSection({
                   </span>
                 ) : null}
               </button>
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="flex max-w-[62%] flex-wrap items-center justify-end gap-2">
                 <Amount
                   value={accountBalance(row)}
                   currency={row.currency || 'CNY'}
@@ -333,6 +336,12 @@ function HiddenAccountsSection({
                 >
                   {t('common.edit')}
                 </button>
+                {onDelete ? (
+                  <button type="button" disabled={!canManage} onClick={() => onDelete(row)}
+                    className="text-xs text-destructive hover:underline disabled:opacity-40">
+                    {t('common.delete')}
+                  </button>
+                ) : null}
                 {onRestore ? (
                   <button
                     type="button"
@@ -839,7 +848,7 @@ function BankCardTile({
       </div>
 
       {/* hover 操作按钮浮层（右上角，避开正文 stats） */}
-      <div className="absolute right-1.5 top-9 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+      <div className="absolute right-1.5 top-9 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
         {onAdjustBalance ? (
           <button
             type="button"

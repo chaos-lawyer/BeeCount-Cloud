@@ -235,6 +235,7 @@ function CategoryCell({
         >
           <CategoryIcon
             icon={category.icon}
+            fallbackLabel={category.name}
             iconType={category.icon_type}
             iconCloudFileId={category.icon_cloud_file_id}
             iconPreviewUrlByFileId={iconPreviewUrlByFileId}

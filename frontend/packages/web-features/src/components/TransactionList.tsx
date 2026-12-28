@@ -24,7 +24,8 @@ interface Props {
   /** 还有更多要拉时设为 true，组件会监听底部 sentinel 触发 onLoadMore。 */
   hasMore?: boolean
   onLoadMore?: () => void
-  canManage?: boolean
+  /** 跨账本列表按每笔交易的所属账本判断写权限。 */
+  canManage?: boolean | ((row: ReadTransaction) => boolean)
   onEdit?: (row: ReadTransaction) => void
   onDelete?: (row: ReadTransaction) => void
   onPreviewAttachment?: (
@@ -149,7 +150,7 @@ export function TransactionList({
       ) : (
         <ul className="divide-y divide-border/50">
           {items.map((row) => (
-            <li key={row.id}>
+            <li key={JSON.stringify([row.ledger_id, row.id])}>
               <TransactionRow
                 row={row}
                 variant={variant}
@@ -160,7 +161,7 @@ export function TransactionList({
                 iconPreviewUrlByFileId={iconPreviewUrlByFileId}
                 onEdit={onEdit}
                 onDelete={onDelete}
-                canManage={canManage}
+                canManage={typeof canManage === 'function' ? canManage(row) : canManage}
                 onPreviewAttachment={onPreviewAttachment}
                 onClickTag={onClickTag}
                 onSelect={onSelect}

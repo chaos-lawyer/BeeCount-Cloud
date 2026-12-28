@@ -95,7 +95,6 @@ export function TransactionRow({
   const t = useT()
   const attachments = Array.isArray(row.attachments) ? row.attachments : []
 
-  const editableOnEdit = onEdit
   const amountTone =
     row.tx_type === 'expense' ? 'negative' : row.tx_type === 'income' ? 'positive' : 'default'
   const transferOut = Boolean(currentAccountId && row.from_account_id === currentAccountId)
@@ -147,6 +146,38 @@ export function TransactionRow({
     if (onSelect) onSelect(row)
   }
   const isInteractive = selectionMode || Boolean(onSelect)
+
+  // 详情弹窗没有可靠的 hover 区域，操作常显在金额下方，给标题和备注留出空间。
+  const actions = !selectionMode && (!isCompact || canManage) && (onEdit || onDelete) ? (
+    <div className={`flex items-center gap-0.5 ${isCompact ? '' : 'opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100'}`}>
+      {onEdit ? (
+        <button
+          type="button"
+          disabled={!canManage}
+          onClick={(event) => {
+            event.stopPropagation()
+            onEdit(row)
+          }}
+          className="rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-primary/15 hover:text-primary"
+        >
+          {t('common.edit')}
+        </button>
+      ) : null}
+      {onDelete ? (
+        <button
+          type="button"
+          disabled={!canManage}
+          onClick={(event) => {
+            event.stopPropagation()
+            onDelete(row)
+          }}
+          className="rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+        >
+          {t('common.delete')}
+        </button>
+      ) : null}
+    </div>
+  ) : null
 
   return (
     <div
@@ -235,36 +266,7 @@ export function TransactionRow({
 
         {/* 右上:hover 动作 + 金额 — self-start 钉顶 */}
         <div className="flex shrink-0 items-center justify-end gap-2 self-start">
-          {(editableOnEdit || onDelete) && !isCompact && !selectionMode ? (
-            <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
-              {editableOnEdit ? (
-                <button
-                  type="button"
-                  disabled={!canManage}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    editableOnEdit(row)
-                  }}
-                  className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-primary/15 hover:text-primary"
-                >
-                  {t('common.edit')}
-                </button>
-              ) : null}
-              {onDelete ? (
-                <button
-                  type="button"
-                  disabled={!canManage}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    onDelete(row)
-                  }}
-                  className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                >
-                  {t('common.delete')}
-                </button>
-              ) : null}
-            </div>
-          ) : null}
+          {!isCompact && actions}
           <span className={`font-mono tabular-nums font-bold ${
             amountTone === 'positive'
               ? 'text-income'
@@ -283,7 +285,7 @@ export function TransactionRow({
         </div>
 
         {/* 左下:时间·账户·标签·附件 — self-end 钉到 row 底部 */}
-        <div className={`mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 self-end ${
+        <div className={`mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 self-end ${
           isCompact ? 'text-[11px]' : 'text-xs'
         } text-muted-foreground`}>
           <span className="font-mono tabular-nums">
@@ -327,7 +329,7 @@ export function TransactionRow({
 
         {/* 右下:≈折算(反馈14:与左下时间行平齐)+ 创建/编辑头像 chip —
             self-end 钉到 row 底部,跟左下 meta 同 grid row,水平自动对齐 */}
-        <div className="mt-1 flex shrink-0 items-center justify-end gap-2 self-end">
+        <div className={`mt-1 flex shrink-0 self-end ${isCompact && actions ? 'flex-col items-end' : 'items-center justify-end gap-2'}`}>
           {showCreator ? (
             <CreatorEditorChip row={row} currentUserId={currentUserId} t={t} />
           ) : null}
@@ -344,6 +346,7 @@ export function TransactionRow({
               })}
             </span>
           ) : null}
+          {isCompact && actions}
         </div>
       </div>
     </div>

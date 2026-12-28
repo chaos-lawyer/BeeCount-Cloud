@@ -5,7 +5,6 @@ import {
   createAccount,
   createCategory,
   createTransaction,
-  deleteAccount,
   fetchExchangeRateOverrides,
   fetchExchangeRates,
   fetchNetWorthHistory,
@@ -46,7 +45,6 @@ import {
   AccountsPanel,
   Amount,
   AssetsCompositionMini,
-  ConfirmDialog,
   CurrencyAssetCard,
   DEFAULT_EXCLUDE_ADJUSTMENT_TYPES,
   LIABILITY_TYPES,
@@ -66,6 +64,7 @@ import {
   type CurrencyBucket,
 } from '@beecount/web-features'
 
+import { AccountDeletionDialog } from '../../components/dialogs/AccountDeletionDialog'
 import { AccountGroupManager } from '../../components/dialogs/AccountGroupManager'
 import { NetWorthTrend } from '../../components/dashboard/NetWorthTrend'
 import { ASSET_VIEW_KEY, type AssetView } from '../../lib/assetViewPrefs'
@@ -248,7 +247,7 @@ function readTrendOrComposition(): AssetView {
 }
 
 /**
- * 账户 / 资产页 —— 账户列表 + CRUD(无 delete,web 只支持创建/编辑)
+ * 账户 / 资产页 —— 账户列表、编辑与跨账本删除复核
  * + 账户详情 dialog(点卡片弹出该账户的交易列表,无限滚动)。
  *
  * tags 独立 fetch 一份,只为 AccountDetailDialog 里 TransactionList 渲染
@@ -278,8 +277,6 @@ export function AccountsPage() {
   const canManageAccounts = Boolean(ownerWriteLedgerId)
 
   // 主要数据走 PageDataCache —— 切走再切回来立刻显示上次的值,不闪烁。
-  // rows 用 WorkspaceAccount(包含 tx_count / balance 等聚合字段),删除前需要
-  // 看 tx_count 决定是否提示用户(对齐 mobile account_edit_page._delete)。
   const [rows, setRows] = usePageCache<WorkspaceAccount[]>('accounts:rows', [])
   const [tags, setTags] = usePageCache<WorkspaceTag[]>('accounts:tags', [])
   // 周期字段是 Date，账单摘要只在页面内保留，由后台请求重新计算。
@@ -290,10 +287,7 @@ export function AccountsPage() {
     seq: number
     focusField?: AccountEditFocusField
   } | null>(null)
-  // 删除前的待确认账户。null = 无 pending。WorkspaceAccount 带 tx_count 字段,
-  // confirm dialog 直接读它,不再发额外请求。
-  const [pendingDelete, setPendingDelete] = useState<WorkspaceAccount | null>(null)
-  const [deleting, setDeleting] = useState(false)
+  const [pendingDelete, setPendingDelete] = useState<ReadAccount | null>(null)
   const [balanceAdjustment, setBalanceAdjustment] =
     useState<BalanceAdjustmentDraft | null>(null)
 
@@ -718,32 +712,6 @@ export function AccountsPage() {
     }
   }
 
-  // 删除流程:点删除按钮 → 弹 ConfirmDialog,dialog 里根据 tx_count 决定文案。
-  // 跟 mobile account_edit_page._delete 对齐:有交易则警示总条数 + 红色按钮。
-  const onConfirmDelete = async () => {
-    if (!pendingDelete) return
-    if (!ownerWriteLedgerId) {
-      toast.error(t('accounts.error.ownerLedgerRequired'), t('notice.error'))
-      return
-    }
-    setDeleting(true)
-    try {
-      await retryOnConflict(ownerWriteLedgerId, (base) =>
-        deleteAccount(token, ownerWriteLedgerId, pendingDelete.id, base),
-      )
-      setPendingDelete(null)
-      await refresh()
-      notifySuccess(t('notice.accountDeleted'))
-    } catch (err) {
-      if (isWriteConflict(err)) {
-        await refresh()
-      }
-      notifyError(err)
-    } finally {
-      setDeleting(false)
-    }
-  }
-
   // 资产汇总(统一折算视图):委托纯函数 computeConvertedAssetSummary。
   const converted = useMemo(
     () =>
@@ -931,22 +899,7 @@ export function AccountsPage() {
             toast.error(t('accounts.error.ownerLedgerRequired'), t('notice.error'))
             return
           }
-          // 严格策略:有关联交易直接拒绝,不弹"是否强制删除"。先要求用户在
-          // 详情页/交易页把这些交易改/删/迁走,账户回到 0 笔再来删。比 mobile
-          // 现在的"warn + allow orphan"更严格 —— 避免误删导致一堆 ungrouped
-          // 交易污染 ledger。
-          const ws = rows.find((r) => r.id === row.id) || (row as WorkspaceAccount)
-          if ((ws.tx_count ?? 0) > 0) {
-            toast.error(
-              t('accounts.delete.blockedByTransactions', {
-                name: ws.name,
-                count: ws.tx_count ?? 0,
-              }),
-              t('notice.error'),
-            )
-            return
-          }
-          setPendingDelete(ws)
+          setPendingDelete(row)
         }}
       />
       <Dialog
@@ -1171,22 +1124,19 @@ export function AccountsPage() {
         </DialogContent>
       </Dialog>
       {/* AccountDetailDialog 已迁到 GlobalEntityDialogs */}
-      {/* 删除确认 — 有 tx 时显示 warning 文案 + count(对齐 mobile);无 tx
-          就普通确认。dialog confirm 后调 deleteAccount,server 端会 silent
-          orphan 关联交易(snapshot_mutator.delete_account 已实现 strip
-          accountName)—— 跟 mobile 同款语义。 */}
-      <ConfirmDialog
-        open={pendingDelete !== null}
-        onCancel={() => {
-          if (!deleting) setPendingDelete(null)
-        }}
-        onConfirm={() => void onConfirmDelete()}
-        loading={deleting}
-        title={t('dialog.confirm')}
-        description={t('accounts.delete.confirmMessage', { name: pendingDelete?.name || '' })}
-        confirmText={t('common.delete')}
-        confirmVariant="destructive"
-      />
+      {pendingDelete && ownerWriteLedgerId ? (
+        <AccountDeletionDialog
+          key={JSON.stringify([ownerWriteLedgerId, pendingDelete.id])}
+          ledgerId={ownerWriteLedgerId}
+          account={pendingDelete}
+          onClose={() => setPendingDelete(null)}
+          onDeleted={() => {
+            setPendingDelete(null)
+            notifySuccess(t('notice.accountDeleted'))
+            void refresh()
+          }}
+        />
+      ) : null}
       {/* 分币种明细 dialog —— 折算汇总卡(多币种态)的「详情」入口,复用
           CurrencyAssetCard 按网格逐币种渲染(含缺失汇率币种,原样不折算)。
           needsBase / 单币种态不会打开此 dialog。 */}

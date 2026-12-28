@@ -23,6 +23,7 @@ let nextDraftId = 0
 const draftId = () => `attachment-${++nextDraftId}`
 
 type Props = {
+  ledgerId: string
   attachments: AttachmentRef[]
   disabled: boolean
   onSelectingChange: (selecting: boolean) => void
@@ -34,7 +35,7 @@ export const TransactionAttachmentEditor = forwardRef<
   TransactionAttachmentEditorHandle,
   Props
 >(function TransactionAttachmentEditor(
-  { attachments, disabled, upload, resolvePreview, onSelectingChange },
+  { ledgerId, attachments, disabled, upload, resolvePreview, onSelectingChange },
   handle
 ) {
   const t = useT()
@@ -50,6 +51,16 @@ export const TransactionAttachmentEditor = forwardRef<
   const replacement = useRef<string | null>(null)
   const ownedUrls = useRef(new Set<string>())
   const mounted = useRef(true)
+  const draftLedger = useRef(ledgerId)
+
+  // A new transaction can change ledgers. Retain the picked files, but never
+  // reuse an upload from a failed save in another ledger.
+  useEffect(() => {
+    if (draftLedger.current === ledgerId) return
+    draftLedger.current = ledgerId
+    setDrafts((prev) => prev.map((draft) => draft.file ? { ...draft, ref: undefined } : draft))
+    setError('')
+  }, [ledgerId])
 
   useEffect(() => {
     mounted.current = true
@@ -170,7 +181,7 @@ export const TransactionAttachmentEditor = forwardRef<
 
   return (
     <section
-      className="space-y-3 md:col-span-2"
+      className="space-y-2 border-t border-border/60 pt-2"
       aria-label={t('detail.transaction.attachments')}
     >
       <div className="flex items-center justify-between gap-3">
@@ -284,17 +295,7 @@ export const TransactionAttachmentEditor = forwardRef<
             )
           })}
         </div>
-      ) : (
-        <button
-          type="button"
-          disabled={disabled}
-          onClick={() => choose(null)}
-          className="flex w-full flex-col items-center gap-2 rounded-lg border border-dashed border-border bg-muted/10 px-4 py-6 text-sm text-muted-foreground transition hover:border-primary/50 hover:bg-muted/30"
-        >
-          <ImagePlus className="h-6 w-6" />
-          {t('transactions.attachment.addImages')}
-        </button>
-      )}
+      ) : null}
       <p className="text-xs text-muted-foreground">
         {t('transactions.attachment.saveHint')}
       </p>

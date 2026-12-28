@@ -10,7 +10,7 @@ import {
   useT,
 } from '@beecount/ui'
 import { buildTagColorMap, formatTransactionTime, TagChip } from '@beecount/web-features'
-import { Calendar, ChevronLeft, ChevronRight, Edit3, Hash, ImageOff, Tag, User, Wallet, X } from 'lucide-react'
+import { Calendar, ChevronLeft, ChevronRight, Edit3, Hash, ImageOff, Tag, Trash2, User, Wallet, X } from 'lucide-react'
 
 import { useAttachmentPreview } from '../../context/AttachmentPreviewContext'
 import { useAttachmentCache } from '../../context/AttachmentCacheContext'
@@ -25,6 +25,7 @@ interface Props {
   tags?: WorkspaceTag[]
   onClose: () => void
   onEdit: (tx: WorkspaceTransaction) => void
+  onDelete: (tx: WorkspaceTransaction) => void
 }
 
 /**
@@ -44,6 +45,7 @@ export function TransactionDetailDialog({
   tags,
   onClose,
   onEdit,
+  onDelete,
 }: Props) {
   const t = useT()
   const token = useToken()
@@ -337,12 +339,19 @@ export function TransactionDetailDialog({
           </div>
         ) : null}
         <DialogFooter className="flex flex-row items-center justify-end gap-2 border-t border-border/60 bg-muted/20 px-6 py-3">
+          {canManage && tx ? (
+            <Button className="mr-auto text-destructive hover:text-destructive" variant="ghost" size="sm"
+              disabled={savingSettlement} onClick={() => onDelete(tx)}>
+              <Trash2 aria-hidden className="mr-1 h-3.5 w-3.5" />
+              {t('common.delete')}
+            </Button>
+          ) : null}
           <Button variant="outline" size="sm" onClick={onClose}>
             {t('dialog.cancel')}
           </Button>
           <Button
             size="sm"
-            disabled={!canManage}
+            disabled={!canManage || savingSettlement}
             onClick={() => tx && onEdit(tx)}
           >
             <Edit3 className="mr-1 h-3.5 w-3.5" />

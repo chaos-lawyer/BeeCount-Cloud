@@ -1,4 +1,4 @@
-import { authedDelete, authedPatch, authedPost } from './http'
+import { authedDelete, authedGet, authedPatch, authedPost } from './http'
 import type {
   AccountPayload,
   BudgetCreatePayload,
@@ -52,7 +52,7 @@ export async function updateTransaction(
   ledgerId: string,
   txId: string,
   baseChangeId: number,
-  payload: Partial<TxPayload>
+  payload: Partial<TxPayload> & { expected_revision?: number }
 ): Promise<WriteCommitMeta> {
   return authedPatch<WriteCommitMeta>(
     `/write/ledgers/${encodeURIComponent(ledgerId)}/transactions/${encodeURIComponent(txId)}`,
@@ -68,12 +68,13 @@ export async function deleteTransaction(
   token: string,
   ledgerId: string,
   txId: string,
-  baseChangeId: number
+  baseChangeId: number,
+  expectedRevision?: number
 ): Promise<WriteCommitMeta> {
   return authedDelete<WriteCommitMeta>(
     `/write/ledgers/${encodeURIComponent(ledgerId)}/transactions/${encodeURIComponent(txId)}`,
     token,
-    { base_change_id: baseChangeId }
+    { base_change_id: baseChangeId, expected_revision: expectedRevision }
   )
 }
 
@@ -155,19 +156,58 @@ export async function updateAccount(
   )
 }
 
-export async function deleteAccount(
+export type AccountDeletionTarget = { id: string; name: string; revision: number }
+export type LinkedAccountTransaction = {
+  ledger_id: string
+  ledger_name: string
+  tx_id: string
+  revision: number
+  happened_at: string
+  tx_type: string
+  amount: number
+  currency: string
+  category: string | null
+  note: string | null
+  side: 'account' | 'from' | 'to' | 'both'
+  can_move: boolean
+  other_account_id: string | null
+  other_account_name: string | null
+}
+
+export type AccountDeletionPreview = {
+  account_id: string
+  name: string
+  currency: string
+  revision: number
+  targets: AccountDeletionTarget[]
+  transactions: LinkedAccountTransaction[]
+}
+
+export type AccountDeletionDecision = {
+  ledger_id: string
+  tx_id: string
+  expected_revision: number
+} & ({ action: 'delete' } | { action: 'move'; target_account_id: string; target_revision: number })
+
+function accountPath(ledgerId: string, accountId: string) {
+  return '/write/ledgers/' + encodeURIComponent(ledgerId) + '/accounts/' + encodeURIComponent(accountId)
+}
+
+export function previewAccountDeletion(token: string, ledgerId: string, accountId: string, signal?: AbortSignal) {
+  return authedGet<AccountDeletionPreview>(accountPath(ledgerId, accountId) + '/deletion-preview', token, signal)
+}
+
+export function deleteAccount(
   token: string,
   ledgerId: string,
   accountId: string,
   baseChangeId: number,
+  review?: { expected_revision: number; decisions: AccountDeletionDecision[] }
 ): Promise<WriteCommitMeta> {
-  // server 端 snapshot_mutator.delete_account 会 raise 如果账户还有任何关联
-  // 交易 —— 客户端必须先看 tx_count,>0 时直接拒绝,不要走删除流程。
-  return authedDelete<WriteCommitMeta>(
-    `/write/ledgers/${encodeURIComponent(ledgerId)}/accounts/${encodeURIComponent(accountId)}`,
-    token,
-    { base_change_id: baseChangeId },
-  )
+  return authedDelete<WriteCommitMeta>(accountPath(ledgerId, accountId), token, {
+    base_change_id: baseChangeId,
+    ...review
+  })
 }
 
 export async function createBudget(

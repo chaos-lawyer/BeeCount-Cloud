@@ -1,4 +1,4 @@
-import { defaultFinancialDetails, financialAmounts, financialInputAmount } from '@beecount/web-features'
+import { defaultFinancialDetails, financialAmounts, transactionEditDraft, transactionLinks } from '@beecount/web-features'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
@@ -35,6 +35,7 @@ import { useAttachmentPreview } from '../context/AttachmentPreviewContext'
 import { useAttachmentCache } from '../context/AttachmentCacheContext'
 import { useAuth } from '../context/AuthContext'
 import { useLedgers } from '../context/LedgersContext'
+import { useNotifyTransactionChange } from '../context/SyncSocketContext'
 import { localizeError } from '../i18n/errors'
 import {
   bundleToReadResources,
@@ -66,6 +67,7 @@ export function GlobalEditDialogs() {
   const { previewMap: iconPreviewByFileId, resolvePreview } = useAttachmentCache()
   const previewAttachment = useAttachmentPreview()
   const { retryOnConflict, isWriteConflict } = useLedgerWrite()
+  const notifyTransactionChange = useNotifyTransactionChange()
 
   const [editTxOpen, setEditTxOpen] = useState(false)
   const [editTxDraft, setEditTxForm] = useState<TxForm>(txDefaults)
@@ -128,6 +130,8 @@ export function GlobalEditDialogs() {
       // 快速切换账本时，只能使用最后一次请求返回的分类。
       const request = ++refsRequest.current
       setEditTxCategories([])
+      setEditTxAccounts([])
+      setEditTxTags([])
       setRefsLoading(Boolean(ledgerId))
       if (!ledgerId) return true
       try {
@@ -142,9 +146,9 @@ export function GlobalEditDialogs() {
           setEditTxTags(mapped.tags as unknown as WorkspaceTag[])
         } else {
           const [accts, cats, tagsList] = await Promise.all([
-            fetchWorkspaceAccounts(token, { ledgerId, limit: 500 }),
-            fetchWorkspaceCategories(token, { ledgerId, limit: 500 }),
-            fetchWorkspaceTags(token, { ledgerId, limit: 500 }),
+            fetchWorkspaceAccounts(token, { ledgerId, limit: 2000 }),
+            fetchWorkspaceCategories(token, { ledgerId, limit: 2000 }),
+            fetchWorkspaceTags(token, { ledgerId, limit: 2000 }),
           ])
           if (request !== refsRequest.current) return false
           setEditTxAccounts(accts)
@@ -153,6 +157,7 @@ export function GlobalEditDialogs() {
         }
       } catch (err) {
         if (request === refsRequest.current) notifyError(err)
+        return false
       } finally {
         if (request === refsRequest.current) setRefsLoading(false)
       }
@@ -165,42 +170,17 @@ export function GlobalEditDialogs() {
   // 先 await fetch refs 再 open dialog,避免下拉空数据闪现
   useEffect(() => {
     return onOpenEditTx(async (tx) => {
-      const ledgerId =
-        tx.ledger_id || writableLedgers[0]?.ledger_id || ''
+      const ledgerId = tx.ledger_id
+      if (!ledgerId || !writableLedgers.some((ledger) => ledger.ledger_id === ledgerId)) {
+        notifyError(new Error(t('transactions.editor.unavailableLedger')))
+        return
+      }
       setEditTxLedgerId(ledgerId)
-      setEditTxForm({
-        editingId: tx.id,
-        editingOwnerUserId: tx.created_by_user_id || '',
-        tx_type: tx.tx_type,
-        amount: financialInputAmount(tx),
-        financial_details: tx.financial_details || null,
-        happened_at: tx.happened_at,
-        // v30 多币种:回显该笔币种 + 原币种(提交时币种未变不发字段,金额
-        // 变更折算由 server L14 隐含汇率联动,防快照漂移)
-        currency: (tx.currency_code || '').toUpperCase(),
-        original_currency: (tx.currency_code || '').toUpperCase(),
-        note: tx.note || '',
-        category_id: tx.category_id || '',
-        category_name: tx.category_name || '',
-        category_kind: (tx.category_kind as TxForm['category_kind']) || 'expense',
-        account_name: tx.account_name || '',
-        from_account_name: tx.from_account_name || '',
-        to_account_name: tx.to_account_name || '',
-        tags:
-          tx.tags_list && tx.tags_list.length > 0
-            ? tx.tags_list
-            : (tx.tags || '')
-                .split(',')
-                .map((s) => s.trim())
-                .filter((s) => s.length > 0),
-        attachments: Array.isArray(tx.attachments) ? tx.attachments : [],
-        exclude_from_stats: Boolean(tx.exclude_from_stats),
-        exclude_from_budget: Boolean(tx.exclude_from_budget),
-      })
+      setEditTxForm(transactionEditDraft(tx))
       // 等 refs 拉完再打开 dialog,确保 category/account/tag 下拉有数据
       if (await loadRefsForLedger(ledgerId)) setEditTxOpen(true)
     })
-  }, [loadRefsForLedger, writableLedgers])
+  }, [loadRefsForLedger, writableLedgers, notifyError, t])
 
   // 监听全局 openNewTx 事件 — CmdK / CalendarPage / 任意页 dispatch 都接住,
   // 不再要求触发方先 navigate 到 transactions 再 dispatch。
@@ -253,7 +233,7 @@ export function GlobalEditDialogs() {
 
   const handleSaveTx = useCallback(async (attachments: AttachmentRef[] = editTxForm.attachments): Promise<boolean> => {
     const ledgerId = editTxLedgerId.trim()
-    if (!ledgerId) {
+    if (!ledgerId || (editTxForm.editingLedgerId && editTxForm.editingLedgerId !== ledgerId)) {
       notifyError(new Error(t('transactions.error.ledgerRequired')))
       return false
     }
@@ -295,73 +275,25 @@ export function GlobalEditDialogs() {
     )
       .trim()
       .toUpperCase()
-    const accountCurrencyOfForm = editTxAccounts
-      .find((a) => (a.name || '').trim() === editTxForm.account_name.trim())
-      ?.currency?.toUpperCase()
-    const effCurrency = (
-      editTxForm.currency ||
-      (editTxForm.tx_type !== 'transfer' ? accountCurrencyOfForm : '') ||
-      ledgerBase
-    ).toUpperCase()
-    let currencyFields: { currency_code?: string; native_amount?: number } = {}
-    if (editTxForm.tx_type !== 'transfer') {
-      try {
-        const resolved = await resolveCurrencyFields({
-          token,
-          ledgerBase,
-          currency: effCurrency,
-          amount: amountNum,
-          originalCurrency: editTxForm.editingId
-            ? editTxForm.original_currency
-            : undefined
-        })
-        if (resolved) currencyFields = resolved
-      } catch {
-        notifyError(new Error(t('transactions.error.rateMissing')))
-        return false
-      }
+    // Transfer endpoints come from the same currency-filtered dictionary.
+    // Changing the denomination must update the settlement snapshot as well.
+    let currencyFields
+    try {
+      currencyFields = await resolveCurrencyFields({
+        token, ledgerBase, currency: editTxForm.currency || ledgerBase, amount: amountNum,
+        originalCurrency: editTxForm.editingId ? editTxForm.original_currency : undefined,
+      })
+    } catch {
+      notifyError(new Error(t('transactions.error.rateMissing')))
+      return false
     }
-
-    const resolvedCategoryId =
-      editTxForm.tx_type === 'transfer'
-        ? null
-        : (editTxForm.category_id || '').trim() ||
-          editTxCategories.find(
-            (c) =>
-              c.kind === editTxForm.tx_type &&
-              (c.name || '').trim().toLowerCase() ===
-                editTxForm.category_name.trim().toLowerCase(),
-          )?.id ||
-          null
-
-    const accountByName = new Map(
-      editTxAccounts.filter((row) => row.name.trim())
-        .map((row) => [row.name.trim().toLowerCase(), row.id] as const)
-    )
-    const isTransfer = editTxForm.tx_type === 'transfer'
-    const accountName = editTxForm.account_name.trim()
-    const fromAccountName = editTxForm.from_account_name.trim()
-    const toAccountName = editTxForm.to_account_name.trim()
     const payload = {
       tx_type: editTxForm.tx_type,
       amount: amountNum,
       financial_details: adjustment.details,
       happened_at: editTxForm.happened_at,
-      note: editTxForm.note.trim() || null,
-      category_id: resolvedCategoryId,
-      category_name:
-        editTxForm.tx_type === 'transfer'
-          ? null
-          : editTxForm.category_name.trim() || null,
-      category_kind:
-        editTxForm.tx_type === 'transfer' ? null : editTxForm.tx_type,
-      account_name: isTransfer ? null : accountName || null,
-      account_id: isTransfer ? null : accountByName.get(accountName.toLowerCase()) ?? null,
-      from_account_name: isTransfer ? fromAccountName : null,
-      from_account_id: isTransfer ? accountByName.get(fromAccountName.toLowerCase()) ?? null : null,
-      to_account_name: isTransfer ? toAccountName : null,
-      to_account_id: isTransfer ? accountByName.get(toAccountName.toLowerCase()) ?? null : null,
-      tags: editTxForm.tags.filter((s) => s.length > 0),
+      note: editTxForm.note || null,
+      ...transactionLinks(editTxForm, editTxAccounts, editTxCategories, editTxTags),
       attachments,
       // §三 标记按 type 条件落库:转账两者都置 false;收入只允许 stats;支出两者都允许。
       exclude_from_stats:
@@ -374,7 +306,9 @@ export function GlobalEditDialogs() {
     try {
       if (editTxForm.editingId) {
         await retryOnConflict(ledgerId, (base) =>
-          updateTransaction(token, ledgerId, editTxForm.editingId!, base, payload),
+          updateTransaction(token, ledgerId, editTxForm.editingId!, base, {
+            ...payload, expected_revision: editTxForm.editingRevision,
+          }),
         )
         notifySuccess(t('notice.txUpdated'))
       } else {
@@ -383,6 +317,7 @@ export function GlobalEditDialogs() {
         )
         notifySuccess(t('notice.txCreated'))
       }
+      notifyTransactionChange(ledgerId)
       return true
     } catch (err) {
       if (isWriteConflict(err)) {
@@ -396,6 +331,8 @@ export function GlobalEditDialogs() {
     editTxForm,
     editTxCategories,
     editTxAccounts,
+    editTxTags,
+    notifyTransactionChange,
     ledgers,
     token,
     retryOnConflict,
@@ -519,7 +456,7 @@ export function GlobalEditDialogs() {
       onWriteLedgerIdChange={handleLedgerChange}
       onPageChange={() => undefined}
       onPageSizeChange={() => undefined}
-      canWrite
+      canWrite={writableLedgers.some((ledger) => ledger.ledger_id === editTxLedgerId)}
       dictionariesLoading={refsLoading}
       onFormChange={setEditTxForm}
       dialogOpen={editTxOpen}

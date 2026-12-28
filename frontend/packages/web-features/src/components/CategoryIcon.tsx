@@ -1,4 +1,5 @@
-import { CSSProperties } from 'react'
+import { useEffect, useState, type CSSProperties } from 'react'
+import { Shapes } from 'lucide-react'
 
 import { resolveMaterialIconName } from '../lib/categoryIconMap'
 
@@ -7,12 +8,32 @@ interface Props {
   iconType: string | null | undefined
   iconCloudFileId?: string | null
   iconPreviewUrlByFileId?: Record<string, string>
+  fallbackLabel?: string
   className?: string
   style?: CSSProperties
   /** 字体像素大小,默认 20px(分类卡片小方块)。决定 Material Symbols 字号。 */
   size?: number
   /** 图标颜色,默认 `currentColor`(继承父元素)。 */
   color?: string
+}
+
+// Font ligature names can be several words long. Never paint that text over
+// the category label when the optional web font is blocked or still loading.
+let symbolFont: Promise<boolean> | undefined
+let symbolsReady = false
+
+function useSymbolFont() {
+  const [ready, setReady] = useState(symbolsReady)
+  useEffect(() => {
+    if (ready || !document.fonts) return
+    let active = true
+    symbolFont ??= document.fonts.load('24px "Material Symbols Outlined"')
+      .then(fonts => (symbolsReady = fonts.length > 0))
+      .catch(() => false)
+    void symbolFont.then(ok => { if (active && ok) setReady(true) })
+    return () => { active = false }
+  }, [ready])
+  return ready
 }
 
 /**
@@ -22,18 +43,20 @@ interface Props {
  * 3. 其他(material)→ Material Symbols Outlined 字体 ligature 渲染
  *
  * 字体通过 `index.html` 里的 Google Fonts CSS 子集化加载(见 categoryIconMap.ts)。
- * `font-display: swap` 保证字体未就绪时页面不 block,先渲文本占位、到货后瞬切。
+ * 字体未就绪时优先显示分类首字。
  */
 export function CategoryIcon({
   icon,
   iconType,
   iconCloudFileId,
   iconPreviewUrlByFileId,
+  fallbackLabel,
   className,
   style,
   size = 20,
   color,
 }: Props) {
+  const hasSymbols = useSymbolFont()
   const normalized = (icon || '').trim()
   const kind = (iconType || 'material').trim() || 'material'
   const cloudFileId = typeof iconCloudFileId === 'string' ? iconCloudFileId.trim() : ''
@@ -80,6 +103,14 @@ export function CategoryIcon({
         }}
       />
     )
+  }
+  if (!hasSymbols) {
+    const initial = Array.from(fallbackLabel?.trim() || '')[0]
+    return initial ? (
+      <span aria-hidden className={className} style={{ color, fontSize: size * 0.78, lineHeight: 1, ...style }}>
+        {initial}
+      </span>
+    ) : <Shapes aria-hidden className={className} style={style} color={color} size={size} />
   }
   // iconType='custom' 但既没有 cloud blob 也不是合法 URL —— 大概率是 app 端
   // 上传时本地文件已经丢了(_uploadCategoryIcons 静默 skip),server 端

@@ -229,6 +229,7 @@ export type SettlementSummary = {
 }
 
 export type ReadTransaction = {
+  revision?: number
   financial_details?: FinancialDetails | null
   id: string
   tx_index: number

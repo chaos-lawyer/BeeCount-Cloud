@@ -1,6 +1,6 @@
 import type { DebtKind } from '@beecount/api-client'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Coins, Receipt, Tag, TicketPercent } from 'lucide-react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { ArrowUpDown, BookOpen, Coins, Receipt, Tag, TicketPercent } from 'lucide-react'
 
 import {
   Badge,
@@ -27,13 +27,13 @@ import type {
   ReadCategory,
   ReadTag,
   ReadTransaction,
-  WorkspaceCategory,
 } from '@beecount/api-client'
 
 import { TransactionAttachmentEditor, type TransactionAttachmentEditorHandle } from '../components/TransactionAttachmentEditor'
 import { CurrencySelectorTrigger } from '../components/CurrencySelector'
-import { CategoryPickerDialog } from '../components/CategoryPickerDialog'
-import { CategoryIcon } from '../components/CategoryIcon'
+import { TransactionAccountSelect, TransactionCategoryGrid } from '../components/TransactionChoices'
+import { TagChip } from '../components/TagChip'
+import { sameTransferAccount, swapTransferAccounts, switchTransactionMode, type TransactionModeMemory } from '../lib/transactionEditor'
 import { TagPickerDialog } from '../components/TagPickerDialog'
 import { TransactionList } from '../components/TransactionList'
 import { useSingleFlight } from '../lib/singleFlight'
@@ -299,69 +299,27 @@ export function TransactionsPanel({
   const timeEditBaseRef = useRef<string | null>(null)
   const [selectingImages, setSelectingImages] = useState(false)
   const attachmentEditor = useRef<TransactionAttachmentEditorHandle>(null)
-  const [categoryPickerOpen, setCategoryPickerOpen] = useState(false)
   const [tagPickerOpen, setTagPickerOpen] = useState(false)
   // #450:保存是网络请求,请求返回前的连点会重复建交易 —— 单飞守卫 + 按钮禁用。
   const { saving, guard } = useSingleFlight()
-  const textActionClass =
-    'text-sm text-foreground underline-offset-4 hover:text-primary hover:underline disabled:pointer-events-none disabled:text-muted-foreground disabled:no-underline'
-  const textDangerActionClass =
-    'text-sm text-destructive underline-offset-4 hover:text-destructive/90 hover:underline disabled:pointer-events-none disabled:text-muted-foreground disabled:no-underline'
-
-  const dedupSortNames = (names: string[]) =>
-    names
-      .filter((name) => name.length > 0)
-      .filter((name, index, self) => self.indexOf(name) === index)
-      .sort((a, b) => a.localeCompare(b))
-  // 账户隐藏(issue #240):记账/转账选择器排除隐藏账户 —— 不能再往它记新账。
-  const hiddenAccountNames = new Set(
-    accounts.filter((row) => row.hidden).map((row) => row.name.trim())
-  )
-  const accountOptions = dedupSortNames(accounts.map((row) => row.name.trim()).filter((name) => !hiddenAccountNames.has(name)))
-  // E1 唯一例外:编辑一笔本就挂在某隐藏账户上的历史交易时,选择器钉住显示该
-  // 隐藏账户(带「已隐藏」灰标),让用户可原样保存;其它隐藏账户仍不出现。
-  // 一旦改选走其它选项,该隐藏名字就不会再被钉回来(下次渲染 currentValue 已变)。
-  const accountOptionsWithPinned = (currentValue: string) => {
-    const trimmed = currentValue.trim()
-    if (trimmed && hiddenAccountNames.has(trimmed)) {
-      return dedupSortNames([...accountOptions, trimmed])
-    }
-    return accountOptions
-  }
-  const categoryOptions = categories
-    .filter((row) => row.kind === form.tx_type)
-    .map((row) => row.name.trim())
-    .filter((name) => name.length > 0)
-    .filter((name, index, self) => self.indexOf(name) === index)
-    .sort((a, b) => a.localeCompare(b))
-  // 当前选中的分类 row(优先按 category_id 稳定命中，无 id 时按 name + kind 兜底),
-  // 给 CategoryPicker 高亮 + 触发按钮显示图标。和 TransactionList 行内渲染保持同源。
-  const selectedCategoryRow = useMemo<WorkspaceCategory | null>(() => {
-    const cid = (form.category_id || '').trim()
-    if (cid) {
-      const byId = (categories as WorkspaceCategory[]).find(
-        (row) => row.id === cid && row.kind === form.tx_type,
-      )
-      if (byId) return byId
-    }
-    const name = (form.category_name || '').trim().toLowerCase()
-    if (!name) return null
-    return (
-      (categories as WorkspaceCategory[]).find(
-        (row) =>
-          row.kind === form.tx_type &&
-          (row.name || '').trim().toLowerCase() === name,
-      ) ?? null
-    )
-  }, [categories, form.category_id, form.category_name, form.tx_type])
+  const amountId = useId()
+  const timeId = useId()
+  const noteId = useId()
+  const modes = useRef<TransactionModeMemory>({})
+  useEffect(() => {
+    modes.current = {}
+  }, [open, form.editingId, writeLedgerId])
 
   const isTransfer = form.tx_type === 'transfer'
   const linkedReceipt = form.financial_details?.settlement_kind
   // 非转账允许不选账户（与 mobile 保持一致，tx.accountId 本来就是 nullable）；
   // 转账必须两端都选（否则无法表达方向）。
-  const canSubmit = Boolean(writeLedgerId.trim()) && Number.isFinite(Number(form.amount)) && Number(form.amount) > 0 && (isTransfer
-    ? Boolean(form.from_account_name.trim()) && Boolean(form.to_account_name.trim())
-    : linkedReceipt ? Boolean(form.account_name.trim()) : Boolean(form.category_name.trim()))
+  const hasAccounts = Boolean(form.from_account_name.trim() && form.to_account_name.trim())
+  const validLinks = isTransfer ? hasAccounts && !sameTransferAccount(form)
+    : linkedReceipt ? Boolean(form.account_name.trim()) : Boolean(form.category_name.trim())
+  const ledger = ledgerOptions.find((option) => option.ledger_id === writeLedgerId)
+  const canSubmit = !!ledger && (!form.editingLedgerId || form.editingLedgerId === writeLedgerId) &&
+    validLinks && !dictionariesLoading && canWrite && !saving && !selectingImages
   const selectedTags = form.tags
   const [hideRecordingTags] = useHideRecordingTags()
   const [adjustment, setAdjustment] = useState<'fee_minor' | 'discount_minor' | null>(null)
@@ -390,44 +348,33 @@ export function TransactionsPanel({
     })
     setAdjustment(null)
   }
-  const categoryValue = form.category_name.trim()
-
-  const applyTxType = (nextType: TxForm['tx_type']) => {
-    if (nextType === 'transfer') {
-      // 转账两个标记都隐藏 → 清掉,避免残留脏值。
-      // currency 一并清空:转账不支持跨币种且币种控件隐藏,不清会把转出/
-      // 转入账户下拉锁死在之前手选的外币过滤里(审查发现)。
-      onFormChange({
-        ...form,
-        tx_type: nextType,
-        financial_details: nextType === form.tx_type ? form.financial_details : null,
-        account_name: '',
-        currency: '',
-        category_id: '',
-        category_name: '',
-        category_kind: 'transfer',
-        exclude_from_stats: false,
-        exclude_from_budget: false
-      })
-      return
-    }
-    const keepCategory = form.category_kind === nextType ? form.category_name : ''
-    const keepCategoryId = form.category_kind === nextType ? (form.category_id || '') : ''
-    onFormChange({
-      ...form,
-      tx_type: nextType,
-      financial_details: nextType === form.tx_type ? form.financial_details : null,
-      category_kind: nextType,
-      category_id: keepCategoryId,
-      category_name: keepCategory,
-      from_account_name: '',
-      to_account_name: '',
-      // 不计入预算仅 expense 显示;切到 income 时清掉
-      exclude_from_budget: nextType === 'expense' ? form.exclude_from_budget : false
+  const submit = () => {
+    if (!canSubmit || !amounts) return
+    void guard(async () => {
+      const refs = await attachmentEditor.current?.prepare()
+      if (refs && await onSave(refs)) onDialogOpenChange(false)
     })
   }
-
-  const colCount = 8 + (showCreatorColumn ? 1 : 0) + (showLedgerColumn ? 1 : 0)
+  const changeCurrency = (code: string) => {
+    if (code === (form.currency || baseCurrency)) return
+    modes.current = {}
+    onFormChange({
+      ...form,
+      currency: code === baseCurrency ? '' : code,
+      account_id: '', account_name: '',
+      from_account_id: '', from_account_name: '',
+      to_account_id: '', to_account_name: '',
+    })
+  }
+  const changeLedger = (ledgerId: string) => {
+    if (ledgerId === writeLedgerId || form.editingId || linkedReceipt || linkedDebt) return
+    onFormChange({
+      ...form, category_id: '', category_name: '', tags: [],
+      account_id: '', account_name: '', from_account_id: '', from_account_name: '',
+      to_account_id: '', to_account_name: '',
+    })
+    onWriteLedgerIdChange(ledgerId)
+  }
 
   return (
     <>
@@ -445,7 +392,7 @@ export function TransactionsPanel({
             currentUserId={currentUserId}
             noteDisplayMode={noteDisplayMode}
             showTransactionTime={showTransactionTime}
-            canManage={canWrite}
+            canManage={(row) => canWrite && ledgerOptions.some((option) => option.ledger_id === row.ledger_id)}
             onEdit={(row) => {
               onEdit(row)
               setOpen(true)
@@ -469,348 +416,247 @@ export function TransactionsPanel({
       )}
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="flex max-h-[85vh] max-w-2xl flex-col gap-0 overflow-hidden p-0">
-          <DialogHeader className="border-b border-border/60 px-6 py-4">
-            <DialogTitle>{linkedReceipt
-              ? t(linkedReceipt === 'refund' ? 'recording.registerRefund' : 'recording.registerReimbursement')
-              : form.editingId ? t('transactions.button.update') : t('transactions.button.create')}</DialogTitle>
-          </DialogHeader>
-          <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-            <fieldset disabled={saving || selectingImages} className="grid gap-3 md:grid-cols-2">
-              <div className="space-y-1">
-              <Label>{t('shell.ledger')}</Label>
-              <Select value={writeLedgerId || undefined} onValueChange={onWriteLedgerIdChange} disabled={Boolean(form.editingId || linkedReceipt || linkedDebt) || saving}>
-                <SelectTrigger>
-                  <SelectValue placeholder={t('shell.ledger')} />
-                </SelectTrigger>
-                <SelectContent>
-                  {ledgerOptions.map((ledger) => (
-                    <SelectItem key={ledger.ledger_id} value={ledger.ledger_id}>
-                      {ledger.ledger_name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label>{t('transactions.table.type')}</Label>
-              <Select value={form.tx_type} disabled={Boolean(linkedReceipt) || linkedDebt} onValueChange={(value) => applyTxType(value as TxForm['tx_type'])}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="expense">{t('enum.txType.expense')}</SelectItem>
-                  <SelectItem value="income">{t('enum.txType.income')}</SelectItem>
-                  <SelectItem value="transfer">{t('enum.txType.transfer')}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label>{t('transactions.table.amount')}</Label>
-              <Input
-                placeholder={t('transactions.placeholder.amount')}
-                value={form.amount}
-                onChange={(e) => onFormChange({ ...form, amount: e.target.value })}
-              />
-              {/* v30 多币种:币种另起一行,全宽显示币种全名+国旗(挨金额太窄会截断);
-                  选非本位币 → 账户下拉按币种过滤 + 已选账户清空(币种优先联动,
-                  transfer 不支持)。 */}
-              {form.tx_type !== 'transfer' ? (
-                <CurrencySelectorTrigger
-                  value={form.currency || baseCurrency}
-                  onChange={(code) =>
-                    onFormChange({
-                      ...form,
-                      currency:
-                        code.toUpperCase() === baseCurrency.toUpperCase()
-                          ? ''
-                          : code,
-                      account_name: ''
-                    })
-                  }
-                  ratesToBase={currencyRates}
-                  rateBase={baseCurrency}
-                />
-              ) : null}
-            </div>
-            <div className="space-y-1">
-              <Label>{t('transactions.table.time')}</Label>
-              {/* #166:step=1 才能输入 / 回显到秒(step=60 时浏览器把控件值的秒抹成
-                  00,来自 App 的秒一经编辑就丢)。max = 弹窗打开时刻,选择器里选不到
-                  未来;键盘硬输越界时浏览器只标红不拦 onChange,所以在 onChange 里
-                  再 clamp 一次。 */}
-              <Input
-                type="datetime-local"
-                step={1}
-                min={TRANSACTION_TIME_MIN_LOCAL}
-                max={openedAtLocal ?? undefined}
-                value={isoToDatetimeLocal(form.happened_at)}
-                onFocus={() => {
-                  timeEditBaseRef.current = form.happened_at
-                }}
-                onChange={(e) => {
-                  const next = e.target.value
-                  if (isAfterDatetimeLocal(next, openedAtLocal)) {
-                    // 越界:丢弃这次编辑,回到进入时间控件时的值。没拿到焦点事件就退回
-                    // 当前表单值。DOM 里已经是越界值,受控值不变时不会重渲染,必须手动写回。
-                    const original = timeEditBaseRef.current ?? form.happened_at
-                    e.target.value = isoToDatetimeLocal(original)
-                    if (original !== form.happened_at) {
-                      onFormChange({ ...form, happened_at: original })
-                    }
-                    return
-                  }
-                  onFormChange({
-                    ...form,
-                    happened_at: datetimeLocalToIso(next, form.happened_at)
-                  })
-                }}
-              />
-            </div>
-            <div className="space-y-1">
-              <Label>{t('transactions.table.category')}</Label>
-              {isTransfer || linkedReceipt ? (
-                <Input disabled value={t('common.none')} />
+        <DialogContent
+          className={`flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 ${linkedReceipt ? 'max-w-lg' : 'max-w-4xl'}`}
+          onOpenAutoFocus={(event) => {
+            if (!window.matchMedia('(pointer: fine)').matches) return
+            const amount = document.getElementById(amountId) as HTMLInputElement | null
+            if (!amount) return
+            event.preventDefault()
+            amount.focus({ preventScroll: true })
+            amount.select()
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.nativeEvent.isComposing ||
+                !event.currentTarget.contains(event.target as Node) || tagPickerOpen || adjustment) return
+            event.preventDefault()
+            submit()
+          }}
+        >
+          <DialogHeader className="border-b border-border/60 px-4 py-3 md:px-6">
+            <div className="flex items-center justify-between gap-2 pr-6">
+              <DialogTitle className="shrink-0">{linkedReceipt
+                ? t(linkedReceipt === 'refund' ? 'recording.registerRefund' : 'recording.registerReimbursement')
+                : form.editingId ? t('transactions.button.update') : t('transactions.button.create')}</DialogTitle>
+              {form.editingId || linkedReceipt || linkedDebt || ledgerOptions.length < 2 ? (
+                <span className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
+                  <BookOpen size={15} className="shrink-0" aria-hidden />
+                  <span className="truncate">{ledger?.ledger_name || t('shell.ledger')}</span>
+                </span>
               ) : (
-                // 跟同行的 SelectTrigger 视觉对齐:h-10 + bg-muted + border-input,
-                // 图标用 h-6 w-6 圆形塞得进 40px 高度,不撑大行高。
-                <button
-                  type="button"
-                  disabled={dictionariesLoading}
-                  onClick={() => setCategoryPickerOpen(true)}
-                  className="flex h-10 w-full items-center gap-2 rounded-md border border-input bg-muted px-3 py-2 text-left text-sm shadow-sm transition-colors hover:bg-accent/40 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {selectedCategoryRow ? (
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary/15">
-                      <CategoryIcon
-                        icon={selectedCategoryRow.icon}
-                        iconType={selectedCategoryRow.icon_type}
-                        iconCloudFileId={selectedCategoryRow.icon_cloud_file_id}
-                        iconPreviewUrlByFileId={iconPreviewUrlByFileId}
-                        size={16}
-                        className="text-primary"
-                      />
-                    </span>
-                  ) : null}
-                  <span
-                    className={`flex-1 truncate ${
-                      categoryValue ? '' : 'text-muted-foreground'
-                    }`}
-                  >
-                    {categoryValue || t('transactions.placeholder.categoryName')}
-                  </span>
-                  <span className="text-xs text-muted-foreground opacity-60">▾</span>
-                </button>
-              )}
-            </div>
-
-            {isTransfer ? (
-              <>
-                <div className="space-y-1">
-                  <Label>{t('transactions.placeholder.fromAccountName')}</Label>
-                  <Select
-                    value={form.from_account_name || undefined}
-                    disabled={dictionariesLoading}
-                    onValueChange={(value) => onFormChange({ ...form, from_account_name: value })}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder={t('transactions.placeholder.fromAccountName')} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {accountOptionsWithPinned(form.from_account_name).map((name) => (
-                        <SelectItem key={name} value={name}>
-                          {name}
-                          {hiddenAccountNames.has(name) ? (
-                            <span className="ml-1 text-xs text-muted-foreground">
-                              {t('accounts.hidden.optionSuffix')}
-                            </span>
-                          ) : null}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1">
-                  <Label>{t('transactions.placeholder.toAccountName')}</Label>
-                  <Select
-                    value={form.to_account_name || undefined}
-                    disabled={dictionariesLoading}
-                    onValueChange={(value) => onFormChange({ ...form, to_account_name: value })}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder={t('transactions.placeholder.toAccountName')} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {accountOptionsWithPinned(form.to_account_name).map((name) => (
-                        <SelectItem key={name} value={name}>
-                          {name}
-                          {hiddenAccountNames.has(name) ? (
-                            <span className="ml-1 text-xs text-muted-foreground">
-                              {t('accounts.hidden.optionSuffix')}
-                            </span>
-                          ) : null}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </>
-            ) : (
-              <div className="space-y-1">
-                <Label>{t('transactions.table.account')}</Label>
-                <Select
-                  // Radix SelectItem 不允许 value=""(undefined-state 由 placeholder
-                  // 渲染),所以用 sentinel "__none__" 表示"不选账户"。和 form 的
-                  // 真实空串状态在 value 和 onValueChange 两处来回翻译。
-                  value={form.account_name ? form.account_name : '__none__'}
-                  disabled={dictionariesLoading}
-                  onValueChange={(value) =>
-                    onFormChange({ ...form, account_name: value === '__none__' ? '' : value })
-                  }
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder={t('transactions.placeholder.accountName')} />
+                <Select value={writeLedgerId || undefined} onValueChange={changeLedger} disabled={saving || selectingImages}>
+                  <SelectTrigger aria-label={t('shell.ledger')} className="h-8 w-auto min-w-0 max-w-[50%] gap-2 [&>span]:truncate">
+                    <BookOpen size={15} className="shrink-0" aria-hidden />
+                    <SelectValue placeholder={t('shell.ledger')} />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="__none__">
-                      <span className="text-muted-foreground">
-                        {t('transactions.placeholder.noAccount')}
-                      </span>
-                    </SelectItem>
-                    {accountOptionsWithPinned(form.account_name).map((name) => (
-                      <SelectItem key={name} value={name}>
-                        {name}
-                        {hiddenAccountNames.has(name) ? (
-                          <span className="ml-1 text-xs text-muted-foreground">
-                            {t('accounts.hidden.optionSuffix')}
-                          </span>
-                        ) : null}
-                      </SelectItem>
+                    {ledgerOptions.map((item) => (
+                      <SelectItem key={item.ledger_id} value={item.ledger_id}>{item.ledger_name}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
+              )}
+            </div>
+            {!linkedReceipt && !linkedDebt && (
+              <div role="group" aria-label={t('transactions.table.type')}
+                className="grid grid-cols-3 gap-1 self-center rounded-xl bg-muted p-1 sm:w-96">
+                {(['expense', 'income', 'transfer'] as const).map((type) => (
+                  <button key={type} type="button" aria-pressed={form.tx_type === type}
+                    disabled={saving || selectingImages}
+                    className="rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm"
+                    onClick={() => onFormChange(switchTransactionMode(form, type, modes.current))}>
+                    {t('enum.txType.' + type)}
+                  </button>
+                ))}
               </div>
             )}
+          </DialogHeader>
+          <div className="min-h-0 overflow-y-auto">
+            <fieldset disabled={saving || selectingImages} className={`grid min-w-0 gap-4 p-4 md:gap-6 md:p-6 ${linkedReceipt ? '' : 'md:grid-cols-2'}`}>
+              {isTransfer ? (
+                <div className="min-w-0 space-y-3">
+                  <TransactionAccountSelect label={t('transactions.placeholder.fromAccountName')} rows={accounts}
+                    name={form.from_account_name} id={form.from_account_id} disabled={dictionariesLoading}
+                    onSelect={(row) => {
+                      if (!row) return
+                      const next = { ...form, from_account_name: row.name, from_account_id: row.id }
+                      onFormChange(sameTransferAccount(next) ? { ...next, to_account_id: '', to_account_name: '' } : next)
+                    }} />
+                  <div className="flex items-center gap-3">
+                    <div className="h-px flex-1 bg-border" />
+                    <Button type="button" variant="outline" size="sm" className="gap-2 rounded-full"
+                      disabled={dictionariesLoading || !(form.from_account_name || form.to_account_name)}
+                      onClick={() => onFormChange(swapTransferAccounts(form))}>
+                      <ArrowUpDown size={14} aria-hidden />{t('transactions.editor.swap')}
+                    </Button>
+                    <div className="h-px flex-1 bg-border" />
+                  </div>
+                  <TransactionAccountSelect label={t('transactions.placeholder.toAccountName')} rows={accounts}
+                    name={form.to_account_name} id={form.to_account_id} disabled={dictionariesLoading}
+                    excludeId={form.from_account_id || accounts.find((row) => row.name === form.from_account_name)?.id}
+                    onSelect={(row) => row && onFormChange({ ...form, to_account_name: row.name, to_account_id: row.id })} />
+                  <div className="space-y-1">
+                    <Label>{t('recording.debtType')}</Label>
+                    <Select value={financial.debt_kind ?? 'none'} disabled={linkedDebt}
+                      onValueChange={(value) => onFormChange({
+                        ...form,
+                        financial_details: { ...financial, debt_kind: value === 'none' ? undefined : value as DebtKind },
+                      })}>
+                      <SelectTrigger aria-label={t('recording.debtType')}><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none">{t('enum.txType.transfer')}</SelectItem>
+                        {(['borrow', 'lend', 'repay', 'collect'] as const).map((kind) => (
+                          <SelectItem key={kind} value={kind}>{t(`recording.debt.${kind}`)}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  {hasAccounts && sameTransferAccount(form) && (
+                    <p className="text-sm text-destructive">{t('transactions.error.transferAccountsDifferent')}</p>
+                  )}
+                </div>
+              ) : !linkedReceipt && (
+                <TransactionCategoryGrid key={writeLedgerId + form.tx_type} kind={form.tx_type === 'income' ? 'income' : 'expense'}
+                  rows={categories} id={form.category_id} name={form.category_name} loading={dictionariesLoading}
+                  iconPreviewUrlByFileId={iconPreviewUrlByFileId}
+                  onSelect={(row) => onFormChange({
+                    ...form, category_id: row.id, category_name: row.name.trim(), category_kind: form.tx_type,
+                  })} />
+              )}
 
-            <div className="flex flex-wrap items-center gap-2 md:col-span-2">
-              {!hideRecordingTags && (
-                <Button type="button" size="icon" variant={selectedTags.length ? 'default' : 'outline'}
-                  disabled={dictionariesLoading} title={t('transactions.placeholder.tags')}
-                  aria-label={t('transactions.placeholder.tags')} aria-pressed={selectedTags.length > 0}
-                  onClick={() => setTagPickerOpen(true)}><Tag size={18} /></Button>
-              )}
-              {form.tx_type === 'expense' && (
-                <Button type="button" size="icon" variant={financial.reimbursable ? 'default' : 'outline'}
-                  title={t('recording.reimburse')} aria-label={t('recording.reimburse')} aria-pressed={financial.reimbursable}
-                  onClick={() => onFormChange({ ...form, financial_details: { ...financial, reimbursable: !financial.reimbursable, reimbursement_closed: false } })}>
-                  <Receipt size={18} />
-                </Button>
-              )}
-              {isTransfer && (
-                <Button type="button" size="icon" variant={financial.fee_minor ? 'default' : 'outline'}
-                  title={t('recording.fee')} aria-label={t('recording.fee')} aria-pressed={financial.fee_minor > 0}
-                  onClick={() => openAdjustment('fee_minor')}><Coins size={18} /></Button>
-              )}
-              {form.tx_type !== 'income' && (
-                <Button type="button" size="icon" variant={financial.discount_minor ? 'default' : 'outline'}
-                  title={t('recording.discount')} aria-label={t('recording.discount')} aria-pressed={financial.discount_minor > 0}
-                  onClick={() => openAdjustment('discount_minor')}><TicketPercent size={18} /></Button>
-              )}
-              {(financial.discount_minor > 0 || financial.fee_minor > 0) && (
-                <span className="text-sm text-muted-foreground" aria-live="polite">
-                  {amounts
-                    ? `${t('recording.actualDebit')} ${amounts.debit.toFixed(2)}${isTransfer ? ` · ${t('recording.received')} ${amounts.amount.toFixed(2)}` : ''}`
-                    : t('transactions.error.amountInvalid')}
-                </span>
-              )}
-            </div>
-            {isTransfer && (
-              <div className="space-y-1 md:col-span-2">
-                <Label>{t('recording.debtType')}</Label>
-                <Select value={financial.debt_kind ?? 'none'} disabled={linkedDebt}
-                  onValueChange={(value) => onFormChange({
-                    ...form,
-                    financial_details: { ...financial, debt_kind: value === 'none' ? undefined : value as DebtKind },
-                  })}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">{t('enum.txType.transfer')}</SelectItem>
-                    {(['borrow', 'lend', 'repay', 'collect'] as const).map((kind) => (
-                      <SelectItem key={kind} value={kind}>{t(`recording.debt.${kind}`)}</SelectItem>
+              <div className="min-w-0 space-y-3">
+                <div className="space-y-1">
+                  <Label htmlFor={amountId}>{t('transactions.table.amount')}</Label>
+                  <div className="flex items-center gap-2">
+                    <Input id={amountId} inputMode="decimal" className="h-12 min-w-0 flex-1 text-2xl font-semibold tabular-nums"
+                      placeholder={t('transactions.placeholder.amount')} value={form.amount}
+                      onChange={(e) => onFormChange({ ...form, amount: e.target.value })} />
+                    <CurrencySelectorTrigger className="h-12 w-[42%] shrink-0" value={form.currency || baseCurrency}
+                      disabled={!!linkedReceipt || linkedDebt} onChange={changeCurrency}
+                      ratesToBase={currencyRates} rateBase={baseCurrency} />
+                  </div>
+                </div>
+                {!isTransfer && (
+                  <TransactionAccountSelect label={t('transactions.table.account')} rows={accounts}
+                    name={form.account_name} id={form.account_id} optional={!linkedReceipt}
+                    disabled={dictionariesLoading}
+                    onSelect={(row) => onFormChange({ ...form, account_name: row?.name || '', account_id: row?.id || '' })} />
+                )}
+                <div className="min-w-0 space-y-1">
+                  <Label htmlFor={timeId}>{t('transactions.table.time')}</Label>
+                  {/* #166:step=1 才能输入 / 回显到秒(step=60 时浏览器把控件值的秒抹成
+                      00,来自 App 的秒一经编辑就丢)。max = 弹窗打开时刻,选择器里选不到
+                      未来;键盘硬输越界时浏览器只标红不拦 onChange,所以在 onChange 里
+                      再 clamp 一次。 */}
+                  <Input
+                    id={timeId} className="min-w-0" type="datetime-local"
+                    step={1}
+                    min={TRANSACTION_TIME_MIN_LOCAL}
+                    max={openedAtLocal ?? undefined}
+                    value={isoToDatetimeLocal(form.happened_at)}
+                    onFocus={() => {
+                      timeEditBaseRef.current = form.happened_at
+                    }}
+                    onChange={(e) => {
+                      const next = e.target.value
+                      if (isAfterDatetimeLocal(next, openedAtLocal)) {
+                        // 越界:丢弃这次编辑,回到进入时间控件时的值。没拿到焦点事件就退回
+                        // 当前表单值。DOM 里已经是越界值,受控值不变时不会重渲染,必须手动写回。
+                        const original = timeEditBaseRef.current ?? form.happened_at
+                        e.target.value = isoToDatetimeLocal(original)
+                        if (original !== form.happened_at) {
+                          onFormChange({ ...form, happened_at: original })
+                        }
+                        return
+                      }
+                      onFormChange({
+                        ...form,
+                        happened_at: datetimeLocalToIso(next, form.happened_at)
+                      })
+                    }}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor={noteId}>{t('transactions.table.note')}</Label>
+                  <Input id={noteId} placeholder={t('transactions.placeholder.note')} value={form.note}
+                    onChange={(e) => onFormChange({ ...form, note: e.target.value })} />
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {!hideRecordingTags && (
+                    <Button type="button" size="sm" className="gap-1.5" variant={selectedTags.length ? 'default' : 'outline'}
+                      disabled={dictionariesLoading} title={t('transactions.placeholder.tags')}
+                      aria-label={t('transactions.placeholder.tags')} aria-pressed={selectedTags.length > 0}
+                      onClick={() => setTagPickerOpen(true)}><Tag size={16} aria-hidden />{t('detail.transaction.tags')}</Button>
+                  )}
+                  {form.tx_type === 'expense' && (
+                    <Button type="button" size="sm" className="gap-1.5" variant={financial.reimbursable ? 'default' : 'outline'}
+                      title={t('recording.reimburse')} aria-label={t('recording.reimburse')} aria-pressed={financial.reimbursable}
+                      onClick={() => onFormChange({ ...form, financial_details: { ...financial, reimbursable: !financial.reimbursable, reimbursement_closed: false } })}>
+                      <Receipt size={16} aria-hidden />{t('recording.reimburse')}
+                    </Button>
+                  )}
+                  {isTransfer && (
+                    <Button type="button" size="sm" className="gap-1.5" variant={financial.fee_minor ? 'default' : 'outline'}
+                      title={t('recording.fee')} aria-label={t('recording.fee')} aria-pressed={financial.fee_minor > 0}
+                      onClick={() => openAdjustment('fee_minor')}><Coins size={16} aria-hidden />{t('recording.fee')}
+                      {financial.fee_minor > 0 && (financial.fee_minor / 100).toFixed(2)}</Button>
+                  )}
+                  {form.tx_type !== 'income' && (
+                    <Button type="button" size="sm" className="gap-1.5" variant={financial.discount_minor ? 'default' : 'outline'}
+                      title={t('recording.discount')} aria-label={t('recording.discount')} aria-pressed={financial.discount_minor > 0}
+                      onClick={() => openAdjustment('discount_minor')}><TicketPercent size={16} aria-hidden />{t('recording.discount')}
+                      {financial.discount_minor > 0 && (financial.discount_minor / 100).toFixed(2)}</Button>
+                  )}
+                  {(financial.discount_minor > 0 || financial.fee_minor > 0) && (
+                    <span className="w-full text-sm text-muted-foreground" aria-live="polite">
+                      {amounts
+                        ? `${t('recording.actualDebit')} ${amounts.debit.toFixed(2)}${isTransfer ? ` · ${t('recording.received')} ${amounts.amount.toFixed(2)}` : ''}`
+                        : t('transactions.error.amountInvalid')}
+                    </span>
+                  )}
+                </div>
+                {!hideRecordingTags && selectedTags.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {selectedTags.map((name) => (
+                      <TagChip key={name} name={name} color={tags.find((tag) => tag.name === name)?.color} />
                     ))}
-                  </SelectContent>
-                </Select>
+                  </div>
+                )}
+                {!isTransfer && (
+                  <div className="flex flex-wrap gap-2">
+                    {(['exclude_from_stats', 'exclude_from_budget'] as const).map((flag) => {
+                      if (flag === 'exclude_from_budget' && form.tx_type !== 'expense') return null
+                      const label = t(flag === 'exclude_from_stats' ? 'txFlagExcludeFromStats' : 'txFlagExcludeFromBudget')
+                      return (
+                        <button key={flag} type="button" role="switch" aria-checked={form[flag]}
+                          onClick={() => onFormChange({ ...form, [flag]: !form[flag] })}
+                          className="flex flex-auto items-center justify-between gap-2 rounded-lg bg-muted/40 px-3 py-2 text-sm hover:bg-muted">
+                          {label}
+                          <span aria-hidden className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${form[flag] ? 'bg-primary' : 'bg-muted-foreground/30'}`}>
+                            <span className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${form[flag] ? 'translate-x-[18px]' : 'translate-x-0.5'}`} />
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+                {open ? <TransactionAttachmentEditor
+                  key={form.editingId || 'new'}
+                  ledgerId={writeLedgerId}
+                  ref={attachmentEditor}
+                  attachments={form.attachments}
+                  disabled={!canWrite || saving || selectingImages || !writeLedgerId}
+                  onSelectingChange={setSelectingImages}
+                  upload={onUploadAttachment}
+                  resolvePreview={resolveAttachmentPreviewUrl}
+                /> : null}
               </div>
-            )}
-            <div className="space-y-1 md:col-span-2">
-              <Label>{t('transactions.table.note')}</Label>
-              <Input
-                placeholder={t('transactions.placeholder.note')}
-                value={form.note}
-                onChange={(e) => onFormChange({ ...form, note: e.target.value })}
-              />
-            </div>
-            {/* §三 标记开关 — 按当前 type 条件显示:
-                  不计入收支:income / expense(转账本就不进收支,隐藏)
-                  不计入预算:仅 expense(预算只统计支出) */}
-            {form.tx_type !== 'transfer' ? (
-              <div className="flex items-center justify-between rounded-lg border border-border/60 bg-muted/20 px-3 py-2 md:col-span-2">
-                <p className="text-sm font-medium">{t('txFlagExcludeFromStats')}</p>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={form.exclude_from_stats}
-                  aria-label={t('txFlagExcludeFromStats') as string}
-                  onClick={() =>
-                    onFormChange({ ...form, exclude_from_stats: !form.exclude_from_stats })
-                  }
-                  className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
-                    form.exclude_from_stats ? 'bg-primary' : 'bg-muted-foreground/30'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
-                      form.exclude_from_stats ? 'translate-x-[18px]' : 'translate-x-0.5'
-                    }`}
-                  />
-                </button>
-              </div>
-            ) : null}
-            {form.tx_type === 'expense' ? (
-              <div className="flex items-center justify-between rounded-lg border border-border/60 bg-muted/20 px-3 py-2 md:col-span-2">
-                <p className="text-sm font-medium">{t('txFlagExcludeFromBudget')}</p>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={form.exclude_from_budget}
-                  aria-label={t('txFlagExcludeFromBudget') as string}
-                  onClick={() =>
-                    onFormChange({ ...form, exclude_from_budget: !form.exclude_from_budget })
-                  }
-                  className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
-                    form.exclude_from_budget ? 'bg-primary' : 'bg-muted-foreground/30'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
-                      form.exclude_from_budget ? 'translate-x-[18px]' : 'translate-x-0.5'
-                    }`}
-                  />
-                </button>
-              </div>
-            ) : null}
-            {open ? <TransactionAttachmentEditor
-              key={`${writeLedgerId}:${form.editingId || 'new'}`}
-              ref={attachmentEditor}
-              attachments={form.attachments}
-              disabled={!canWrite || saving || selectingImages || !writeLedgerId}
-              onSelectingChange={setSelectingImages}
-              upload={onUploadAttachment}
-              resolvePreview={resolveAttachmentPreviewUrl}
-            /> : null}
-          </fieldset>
+            </fieldset>
           </div>
-          <DialogFooter className="shrink-0 border-t border-border/60 bg-card px-6 py-4">
+          <DialogFooter className="shrink-0 border-t border-border/60 bg-card px-4 py-3 md:px-6">
+            <span className="mr-auto hidden items-center gap-1.5 text-xs text-muted-foreground sm:flex">
+              <kbd className="rounded border px-1.5 py-0.5">Ctrl / ⌘ + Enter</kbd>{t('common.save')}
+            </span>
             <Button
               variant="outline"
               disabled={saving}
@@ -821,19 +667,7 @@ export function TransactionsPanel({
             >
               {t('dialog.cancel')}
             </Button>
-            <Button
-              disabled={!canWrite || !canSubmit || !amounts || saving || selectingImages}
-              onClick={() =>
-                guard(async () => {
-                  const refs = await attachmentEditor.current?.prepare()
-                  if (!refs) return
-                  const success = await onSave(refs)
-                  if (success) {
-                    onDialogOpenChange(false)
-                  }
-                })
-              }
-            >
+            <Button disabled={!canSubmit || !amounts} onClick={submit} aria-keyshortcuts="Control+Enter Meta+Enter">
               {form.editingId ? t('transactions.button.update') : t('transactions.button.create')}
             </Button>
           </DialogFooter>
@@ -869,27 +703,6 @@ export function TransactionsPanel({
         onClearAll={() => onFormChange({ ...form, tags: [] })}
       />
 
-      {/* 分类 picker —— 跟 mobile category_selector_dialog 同样的网格 + 子级
-          展开交互。expense / income 切换跟随 form.tx_type;转账类型不开 picker。
-          移除"未分类"footer —— 非转账交易必选分类(对齐 mobile transaction_editor_page,
-          page 层 onSaveTransaction 也会再 guard 一次)。 */}
-      <CategoryPickerDialog
-        open={categoryPickerOpen}
-        onClose={() => setCategoryPickerOpen(false)}
-        kind={form.tx_type === 'income' ? 'income' : 'expense'}
-        rows={categories as WorkspaceCategory[]}
-        iconPreviewUrlByFileId={iconPreviewUrlByFileId}
-        selectedId={selectedCategoryRow?.id}
-        title={t('transactions.placeholder.categoryName')}
-        onSelect={(cat) => {
-          onFormChange({
-            ...form,
-            category_id: cat.id,
-            category_name: cat.name.trim(),
-            category_kind: form.tx_type,
-          })
-        }}
-      />
     </>
   )
 }
