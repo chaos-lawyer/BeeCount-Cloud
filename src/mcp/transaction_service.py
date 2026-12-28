@@ -84,6 +84,8 @@ async def prepare_transaction(
     for flag in ("exclude_from_stats", "exclude_from_budget"):
         if raw.get(flag) is not None:
             body[flag] = raw[flag]
+    if raw.get("financial_details") is not None:
+        body["financial_details"] = raw["financial_details"]
     account_currency = None
     with wt.SessionLocal() as db:
         category = dictionary_entry(

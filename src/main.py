@@ -13,7 +13,7 @@ ensure_jwt_secret()
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.routing import Route
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from sqlalchemy import text
 
 from .config import get_settings
@@ -32,6 +32,7 @@ from .routers import members as members_router
 from .routers import member_stats as member_stats_router
 from .routers import shared_resources as shared_resources_router
 from .mcp import server as mcp_server
+from .services.settlements import SettlementConflict
 from .websocket_manager import WSConnectionManager
 
 # 日志配置提前 —— stdout handler 必须在 ensure_admin() 之前就绪,
@@ -69,6 +70,11 @@ app = FastAPI(
 )
 
 
+@app.exception_handler(SettlementConflict)
+async def settlement_conflict(_request, exc: SettlementConflict):
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+
 # 公开版本接口:mobile / web UI 都会调用它,在设置区或 header 展示
 # "BeeCount Cloud vX.Y.Z"。不需要认证 —— 版本号不敏感,且 mobile 未登录
 # 状态下(登录页)也可能想告诉用户 server 版本。
@@ -79,7 +85,9 @@ def public_version() -> dict:
         "version": _beecount_cloud_version_mod.__version__,
         "min_app_version": _beecount_cloud_version_mod.MIN_APP_VERSION,
         "recommended_app_version": _beecount_cloud_version_mod.RECOMMENDED_APP_VERSION,
-        "capabilities": ["transaction_move_v1", "recurring_rules_v1"],
+        "capabilities": [
+            "transaction_move_v1", "recurring_rules_v1", "recording_financial_details_v1",
+        ],
     }
 
 

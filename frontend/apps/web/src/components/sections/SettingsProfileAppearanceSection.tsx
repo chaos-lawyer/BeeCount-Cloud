@@ -1,3 +1,4 @@
+import { useHideRecordingTags } from '@beecount/web-features'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Camera,
@@ -201,6 +202,7 @@ export function SettingsProfileAppearanceSection() {
   const headerSkin = appearance.header_skin ?? 'none'
   const compactAmount = appearance.compact_amount ?? false
   const showTransactionTime = appearance.show_transaction_time ?? false
+  const [hideRecordingTags, setHideRecordingTags] = useHideRecordingTags()
   // 动态皮肤默认播放动效;关掉后 mobile 那边皮肤停在静态帧(省电)
   const skinAnimation = appearance.skin_animation ?? true
   const noteDisplayMode = appearance.note_display_mode ?? 'category'
@@ -586,6 +588,11 @@ export function SettingsProfileAppearanceSection() {
                 />
               </button>
             </div>
+            <label className="flex items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/20 px-3 py-2">
+              <span className="text-sm">{t('recording.hideTags')}</span>
+              <input type="checkbox" role="switch" checked={hideRecordingTags}
+                onChange={(event) => setHideRecordingTags(event.target.checked)} />
+            </label>
             {/* 皮肤动效:关掉后 mobile 的动态皮肤停在静态帧 —— 那些皮肤是持续
                 重绘的,长时间用会发烫,这是给用户的省电出口。web 不渲染皮肤,
                 这里只负责把开关写回 server。 */}

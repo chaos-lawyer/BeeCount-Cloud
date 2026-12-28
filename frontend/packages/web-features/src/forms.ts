@@ -1,6 +1,9 @@
-import type { AttachmentRef, CreditBillingDayRule } from '@beecount/api-client'
+import type { AttachmentRef, CreditBillingDayRule, FinancialDetails, ReadTransaction } from '@beecount/api-client'
+import { formatAmountInput } from './format'
+import { LIABILITY_TYPES } from './lib/assetAggregation'
 
 export type TxForm = {
+  financial_details?: FinancialDetails | null
   editingId: string | null
   editingOwnerUserId: string
   tx_type: 'expense' | 'income' | 'transfer'
@@ -25,6 +28,48 @@ export type TxForm = {
   exclude_from_stats: boolean
   /** 不计入预算用量(仅 expense 显示开关)。 */
   exclude_from_budget: boolean
+}
+
+export const defaultFinancialDetails: FinancialDetails = {
+  reimbursable: false, discount_minor: 0, fee_minor: 0, fee_mode: 'added',
+}
+
+export function financialInputAmount(tx: ReadTransaction): string {
+  const detail = tx.financial_details
+  if (tx.tx_type === 'expense' && detail?.discount_minor) {
+    return ((Math.round(tx.amount * 100) + detail.discount_minor) / 100).toFixed(2)
+  }
+  if (tx.tx_type === 'transfer' && detail?.fee_mode === 'deducted' && detail.fee_minor) {
+    return ((Math.round(tx.amount * 100) + detail.fee_minor) / 100).toFixed(2)
+  }
+  return String(tx.amount)
+}
+
+export function financialAmounts(form: TxForm): { amount: number; debit: number; details: FinancialDetails | null } | null {
+  const amount = Number(form.amount)
+  if (!Number.isFinite(amount) || amount <= 0) return null
+  const details = form.financial_details
+  if (form.tx_type === 'income' && details?.settlement_kind) {
+    const minor = Math.round(amount * 100)
+    return Number.isSafeInteger(minor) && minor > 0
+      ? { amount: minor / 100, debit: 0, details } : null
+  }
+  if (!details || !(details.reimbursable || details.discount_minor || details.fee_minor || details.debt_kind)) {
+    return { amount, debit: amount, details: null }
+  }
+  const minor = Math.round(amount * 100)
+  if (!Number.isSafeInteger(minor)) return null
+  const transfer = form.tx_type === 'transfer'
+  const fee = transfer ? details.fee_minor : 0
+  const discount = form.tx_type === 'income' ? 0 : details.discount_minor
+  const stored = transfer ? minor - (details.fee_mode === 'deducted' ? fee : 0) : minor - discount
+  const debit = transfer ? stored + fee - discount : stored
+  if (!Number.isSafeInteger(debit) || stored < 0 || debit < 0 || (details.debt_kind && stored === 0)) return null
+  return {
+    amount: stored / 100,
+    debit: debit / 100,
+    details: form.tx_type === 'income' ? null : details,
+  }
 }
 
 export type AccountForm = {
@@ -54,6 +99,57 @@ export type AccountForm = {
   hidden: boolean
   /** 不计入总资产(BeeCount #651)。 */
   exclude_from_total: boolean
+}
+
+/**
+ * 切换账户表单类型时的状态同步：
+ * - 资产 ↔ 负债跨类转换时，在带符号余额与「正数 + 欠款/溢缴状态」之间无损换算；
+ * - 离开 credit_card 时清空信用卡专属字段；
+ * - 离开 bank_card / credit_card 时清空银行卡元信息。
+ */
+export function switchAccountFormType(form: AccountForm, nextType: string): AccountForm {
+  const wasLiability = LIABILITY_TYPES.has(form.account_type || '')
+  const willBeLiability = LIABILITY_TYPES.has(nextType)
+  const next: AccountForm = { ...form, account_type: nextType }
+
+  if (wasLiability !== willBeLiability) {
+    const raw = form.initial_balance.trim()
+    const num = raw === '' ? Number.NaN : Number(raw)
+    if (!wasLiability && willBeLiability) {
+      if (Number.isFinite(num)) {
+        next.credit_balance_state = num > 0 ? 'overpayment' : 'debt'
+        next.initial_balance = formatAmountInput(Math.abs(num), form.currency)
+      } else if (!form.editingId) {
+        next.credit_balance_state = 'debt'
+      }
+    } else if (wasLiability && !willBeLiability) {
+      if (Number.isFinite(num)) {
+        const signed =
+          form.credit_balance_state === 'debt'
+            ? (num === 0 ? 0 : -Math.abs(num))
+            : Math.abs(num)
+        next.initial_balance = formatAmountInput(signed, form.currency)
+      }
+    }
+  } else if (!form.editingId && nextType === 'loan' && form.account_type !== 'loan') {
+    next.credit_balance_state = 'debt'
+  }
+
+  // 离开 credit_card → 清空信用卡专属字段
+  if (form.account_type === 'credit_card' && nextType !== 'credit_card') {
+    next.credit_limit = ''
+    next.billing_day = ''
+    next.payment_due_day = ''
+    next.billing_day_rule = 'next_cycle'
+  }
+  // 离开 bank_card / credit_card → 清空银行卡元信息
+  const wasBankOrCredit = form.account_type === 'bank_card' || form.account_type === 'credit_card'
+  const isBankOrCredit = nextType === 'bank_card' || nextType === 'credit_card'
+  if (wasBankOrCredit && !isBankOrCredit) {
+    next.bank_name = ''
+    next.card_last_four = ''
+  }
+  return next
 }
 
 export type CategoryForm = {

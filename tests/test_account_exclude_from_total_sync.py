@@ -222,10 +222,16 @@ def test_alembic_0029_upgrade_downgrade(monkeypatch, tmp_path):
     cfg.set_main_option("sqlalchemy.url", db_url)
 
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["0029_account_exclude_from_total"]
+    assert script.get_heads() == ["0031_merge_finance_and_reminders"]
     rev_0029 = script.get_revision("0029_account_exclude_from_total")
     assert rev_0029 is not None
     assert rev_0029.down_revision == "0028_account_billing_day_rule"
+    rev_0030 = script.get_revision("0030_annual_reminders")
+    assert rev_0030 is not None
+    assert rev_0030.down_revision == "0029_account_exclude_from_total"
+    rev_0030_fin = script.get_revision("0030_tx_financial_details")
+    assert rev_0030_fin is not None
+    assert rev_0030_fin.down_revision == "0029_account_exclude_from_total"
 
     # 1) 升到 0028，插入一条既有用户与账户行
     alembic_command.upgrade(cfg, "0028_account_billing_day_rule")
@@ -283,6 +289,54 @@ def test_alembic_0029_upgrade_downgrade(monkeypatch, tmp_path):
         alembic_command.upgrade(cfg, "head")
         cols_head = {c["name"] for c in sa.inspect(engine).get_columns("user_account_projection")}
         assert "exclude_from_total" in cols_head
+        tx_columns = {c["name"] for c in sa.inspect(engine).get_columns("read_tx_projection")}
+        assert "financial_details" in tx_columns
+        assert sa.inspect(engine).has_table("annual_reminders")
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("starting_schema", ["finance", "reminders", "former_linear"])
+def test_alembic_merges_released_finance_and_reminders(monkeypatch, tmp_path, starting_schema):
+    repo_root = Path(__file__).resolve().parent.parent
+    db_url = f"sqlite:///{tmp_path / 'released.db'}"
+    monkeypatch.setattr(get_settings(), "database_url", db_url)
+    cfg = AlembicConfig(str(repo_root / "alembic.ini"))
+    cfg.set_main_option("script_location", str(repo_root / "alembic"))
+
+    finance = "0030_tx_financial_details"
+    reminders = "0030_annual_reminders"
+    starting_revision = reminders if starting_schema == "reminders" else finance
+    if starting_schema == "former_linear":
+        alembic_command.upgrade(cfg, "heads")
+        # The previous build installed both schemas and recorded only finance.
+        alembic_command.stamp(cfg, finance, purge=True)
+    else:
+        alembic_command.upgrade(cfg, starting_revision)
+
+    engine = create_engine(db_url)
+    try:
+        with engine.begin() as conn:
+            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == starting_revision
+            if starting_schema != "finance":
+                conn.execute(text(
+                    "INSERT INTO users (id, email, password_hash, is_admin, is_enabled, totp_enabled, created_at) "
+                    "VALUES ('u-mig', 'mig@t.com', 'hash', 0, 1, 0, '2026-01-01 00:00:00')"
+                ))
+                conn.execute(text("INSERT INTO annual_reminders (user_id, shown_year) VALUES ('u-mig', 2026)"))
+
+        alembic_command.upgrade(cfg, "head")
+
+        schema = sa.inspect(engine)
+        assert schema.has_table("annual_reminders")
+        assert schema.has_table("qianji_migration_records")
+        assert "financial_details" in {column["name"] for column in schema.get_columns("read_tx_projection")}
+        with engine.connect() as conn:
+            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
+                "0031_merge_finance_and_reminders"
+            )
+            if starting_schema != "finance":
+                assert conn.execute(text("SELECT shown_year FROM annual_reminders")).scalar_one() == 2026
     finally:
         engine.dispose()
 
@@ -1823,12 +1877,12 @@ def test_uppercase_currency_normalization_in_mutator_and_mcp(mcp_ctx):
 
 
 # --------------------------------------------------------------------------- #
-# 10. 服务端 asset <-> liability 账户类型切换守卫                               #
+# 10. 服务端 asset <-> liability 账户类型转换（保留账户 ID、期初余额与流水）      #
 # --------------------------------------------------------------------------- #
 
 
-def test_update_account_rejects_asset_liability_cross_switch():
-    """snapshot_mutator.update_account & HTTP PATCH 禁止资产/负债跨方向切换，允许同侧切换与空类型补填。"""
+def test_update_account_allows_asset_liability_cross_switch_preserving_id_and_tx():
+    """snapshot_mutator.update_account & HTTP PATCH 支持资产/负债跨方向转换并沿用原账户 ID。"""
     from src.snapshot_mutator import update_account
 
     client, _ = _make_client()
@@ -1846,48 +1900,70 @@ def test_update_account_rejects_asset_liability_cross_switch():
             == 200
         )
 
-        # 创建资产户与负债户
-        bank_id = client.post(
+        # 创建资产户（模拟导入后暂归为 alipay 的花呗）与负债户
+        huabei_resp = client.post(
             "/api/v1/write/ledgers/lg-sw/accounts",
             headers=hdr_web,
-            json={"base_change_id": 0, "name": "银行卡", "account_type": "bank_card", "currency": "CNY"},
-        ).json()["entity_id"]
-        cc_id = client.post(
-            "/api/v1/write/ledgers/lg-sw/accounts",
-            headers=hdr_web,
-            json={"base_change_id": 0, "name": "信用卡", "account_type": "credit_card", "currency": "CNY"},
-        ).json()["entity_id"]
-
-        # 跨方向切换 → HTTP 400
-        for acc_id, target_type in [
-            (bank_id, "credit_card"),
-            (bank_id, "loan"),
-            (cc_id, "bank_card"),
-            (cc_id, "deposit"),
-            (cc_id, None),
-        ]:
-            resp = client.patch(
-                f"/api/v1/write/ledgers/lg-sw/accounts/{acc_id}",
-                headers=hdr_web,
-                json={"base_change_id": 0, "account_type": target_type},
-            )
-            assert resp.status_code == 400, resp.text
-            assert "cannot switch between asset and liability account types" in resp.text
-
-        # 同侧切换 → HTTP 200
-        r_asset_ok = client.patch(
-            f"/api/v1/write/ledgers/lg-sw/accounts/{bank_id}",
-            headers=hdr_web,
-            json={"base_change_id": 0, "account_type": "deposit"},
+            json={
+                "base_change_id": 0,
+                "name": "蚂蚁花呗",
+                "account_type": "alipay",
+                "currency": "CNY",
+                "initial_balance": 0,
+            },
         )
-        assert r_asset_ok.status_code == 200, r_asset_ok.text
+        assert huabei_resp.status_code == 200, huabei_resp.text
+        huabei_id = huabei_resp.json()["entity_id"]
+        cur_change = huabei_resp.json()["new_change_id"]
 
-        r_liab_ok = client.patch(
-            f"/api/v1/write/ledgers/lg-sw/accounts/{cc_id}",
+        # 记一笔支出，让当前余额为 -954.89（期初余额仍为 0）
+        tx_resp = client.post(
+            "/api/v1/write/ledgers/lg-sw/transactions",
             headers=hdr_web,
-            json={"base_change_id": 0, "account_type": "loan"},
+            json={
+                "base_change_id": cur_change,
+                "tx_type": "expense",
+                "amount": 954.89,
+                "happened_at": "2026-12-01T10:00:00Z",
+                "account_id": huabei_id,
+            },
         )
-        assert r_liab_ok.status_code == 200, r_liab_ok.text
+        assert tx_resp.status_code == 200, tx_resp.text
+        cur_change = tx_resp.json()["new_change_id"]
+
+        # 改名并从资产类 alipay 转换为负债类 credit_card → HTTP 200，沿用原账户 ID
+        convert_resp = client.patch(
+            f"/api/v1/write/ledgers/lg-sw/accounts/{huabei_id}",
+            headers=hdr_web,
+            json={
+                "base_change_id": cur_change,
+                "name": "花呗信用卡",
+                "account_type": "credit_card",
+            },
+        )
+        assert convert_resp.status_code == 200, convert_resp.text
+        assert convert_resp.json()["entity_id"] == huabei_id
+        cur_change = convert_resp.json()["new_change_id"]
+
+        # 查询工作区账户：ID、类型、期初余额、流水数与当前余额全部保留
+        ws_resp = client.get("/api/v1/read/workspace/accounts", headers=hdr_web)
+        assert ws_resp.status_code == 200, ws_resp.text
+        ws_items = ws_resp.json()
+        converted = next(item for item in ws_items if item["id"] == huabei_id)
+        assert converted["name"] == "花呗信用卡"
+        assert converted["account_type"] == "credit_card"
+        assert converted["initial_balance"] == 0.0
+        assert converted["tx_count"] == 1
+        assert converted["balance"] == -954.89
+
+        # 负债转回资产也允许
+        back_resp = client.patch(
+            f"/api/v1/write/ledgers/lg-sw/accounts/{huabei_id}",
+            headers=hdr_web,
+            json={"base_change_id": cur_change, "account_type": "bank_card"},
+        )
+        assert back_resp.status_code == 200, back_resp.text
+        assert back_resp.json()["entity_id"] == huabei_id
 
         # 旧数据 old_type 为空时允许补填为负债类型
         snap = {

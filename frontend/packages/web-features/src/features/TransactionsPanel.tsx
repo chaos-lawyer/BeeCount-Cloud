@@ -1,4 +1,6 @@
+import type { DebtKind } from '@beecount/api-client'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { Coins, Receipt, Tag, TicketPercent } from 'lucide-react'
 
 import {
   Badge,
@@ -35,14 +37,14 @@ import { CategoryIcon } from '../components/CategoryIcon'
 import { TagPickerDialog } from '../components/TagPickerDialog'
 import { TransactionList } from '../components/TransactionList'
 import { useSingleFlight } from '../lib/singleFlight'
-import { tagTextColorOn } from '../lib/tagColorPalette'
+import { useHideRecordingTags } from '../lib/recordingPreferences'
 import {
   TRANSACTION_TIME_MIN_LOCAL,
   datetimeLocalToIso,
   isAfterDatetimeLocal,
   isoToDatetimeLocal,
 } from '../lib/transactionTime'
-import type { TxForm } from '../forms'
+import { defaultFinancialDetails, financialAmounts, type TxForm } from '../forms'
 
 type TransactionsPanelProps = {
   form: TxForm
@@ -332,17 +334,6 @@ export function TransactionsPanel({
     .filter((name) => name.length > 0)
     .filter((name, index, self) => self.indexOf(name) === index)
     .sort((a, b) => a.localeCompare(b))
-  // tag 选择改用 TagPickerDialog,组件自己做 dedup + 搜索 + chip 渲染,这里
-  // 不再需要 tagOptions 派生(只保留 tagColorByName 给 trigger 按钮的小 chip
-  // 渲染上色用)。
-  // 按 name 反查 tag 颜色，tx 列表行里给每个标签 badge 上色。大小写不敏感。
-  const tagColorByName = new Map<string, string>()
-  for (const row of tags) {
-    const key = (row.name || '').trim().toLowerCase()
-    if (!key) continue
-    if (row.color && !tagColorByName.has(key)) tagColorByName.set(key, row.color)
-  }
-
   // 当前选中的分类 row(优先按 category_id 稳定命中，无 id 时按 name + kind 兜底),
   // 给 CategoryPicker 高亮 + 触发按钮显示图标。和 TransactionList 行内渲染保持同源。
   const selectedCategoryRow = useMemo<WorkspaceCategory | null>(() => {
@@ -365,12 +356,40 @@ export function TransactionsPanel({
   }, [categories, form.category_id, form.category_name, form.tx_type])
 
   const isTransfer = form.tx_type === 'transfer'
+  const linkedReceipt = form.financial_details?.settlement_kind
   // 非转账允许不选账户（与 mobile 保持一致，tx.accountId 本来就是 nullable）；
   // 转账必须两端都选（否则无法表达方向）。
   const canSubmit = Boolean(writeLedgerId.trim()) && Number.isFinite(Number(form.amount)) && Number(form.amount) > 0 && (isTransfer
     ? Boolean(form.from_account_name.trim()) && Boolean(form.to_account_name.trim())
-    : Boolean(form.category_name.trim()))
+    : linkedReceipt ? Boolean(form.account_name.trim()) : Boolean(form.category_name.trim()))
   const selectedTags = form.tags
+  const [hideRecordingTags] = useHideRecordingTags()
+  const [adjustment, setAdjustment] = useState<'fee_minor' | 'discount_minor' | null>(null)
+  const [adjustmentValue, setAdjustmentValue] = useState('')
+  const [deductFee, setDeductFee] = useState(false)
+  const financial = form.financial_details || defaultFinancialDetails
+  const linkedDebt = Boolean(financial.debt_origin_id)
+  const amounts = financialAmounts(form)
+  const adjustmentLabel = adjustment === 'fee_minor' ? t('recording.fee') : t('recording.discount')
+  const parsedAdjustment = Math.round(Number(adjustmentValue.replace(',', '.')) * 100)
+  const validAdjustment = /^\d+(?:[.,]\d{0,2})?$/.test(adjustmentValue) && Number.isSafeInteger(parsedAdjustment)
+  const openAdjustment = (field: 'fee_minor' | 'discount_minor') => {
+    setAdjustmentValue((financial[field] / 100).toFixed(2))
+    setDeductFee(financial.fee_mode === 'deducted')
+    setAdjustment(field)
+  }
+  const saveAdjustment = (value: number) => {
+    if (!adjustment) return
+    onFormChange({
+      ...form,
+      financial_details: {
+        ...financial,
+        [adjustment]: value,
+        fee_mode: adjustment === 'fee_minor' ? (deductFee ? 'deducted' : 'added') : financial.fee_mode,
+      },
+    })
+    setAdjustment(null)
+  }
   const categoryValue = form.category_name.trim()
 
   const applyTxType = (nextType: TxForm['tx_type']) => {
@@ -381,6 +400,7 @@ export function TransactionsPanel({
       onFormChange({
         ...form,
         tx_type: nextType,
+        financial_details: nextType === form.tx_type ? form.financial_details : null,
         account_name: '',
         currency: '',
         category_id: '',
@@ -396,6 +416,7 @@ export function TransactionsPanel({
     onFormChange({
       ...form,
       tx_type: nextType,
+      financial_details: nextType === form.tx_type ? form.financial_details : null,
       category_kind: nextType,
       category_id: keepCategoryId,
       category_name: keepCategory,
@@ -450,13 +471,15 @@ export function TransactionsPanel({
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="flex max-h-[85vh] max-w-2xl flex-col gap-0 overflow-hidden p-0">
           <DialogHeader className="border-b border-border/60 px-6 py-4">
-            <DialogTitle>{form.editingId ? t('transactions.button.update') : t('transactions.button.create')}</DialogTitle>
+            <DialogTitle>{linkedReceipt
+              ? t(linkedReceipt === 'refund' ? 'recording.registerRefund' : 'recording.registerReimbursement')
+              : form.editingId ? t('transactions.button.update') : t('transactions.button.create')}</DialogTitle>
           </DialogHeader>
           <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
             <fieldset disabled={saving || selectingImages} className="grid gap-3 md:grid-cols-2">
               <div className="space-y-1">
               <Label>{t('shell.ledger')}</Label>
-              <Select value={writeLedgerId || undefined} onValueChange={onWriteLedgerIdChange} disabled={Boolean(form.editingId) || saving}>
+              <Select value={writeLedgerId || undefined} onValueChange={onWriteLedgerIdChange} disabled={Boolean(form.editingId || linkedReceipt || linkedDebt) || saving}>
                 <SelectTrigger>
                   <SelectValue placeholder={t('shell.ledger')} />
                 </SelectTrigger>
@@ -471,7 +494,7 @@ export function TransactionsPanel({
             </div>
             <div className="space-y-1">
               <Label>{t('transactions.table.type')}</Label>
-              <Select value={form.tx_type} onValueChange={(value) => applyTxType(value as TxForm['tx_type'])}>
+              <Select value={form.tx_type} disabled={Boolean(linkedReceipt) || linkedDebt} onValueChange={(value) => applyTxType(value as TxForm['tx_type'])}>
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
@@ -546,7 +569,7 @@ export function TransactionsPanel({
             </div>
             <div className="space-y-1">
               <Label>{t('transactions.table.category')}</Label>
-              {isTransfer ? (
+              {isTransfer || linkedReceipt ? (
                 <Input disabled value={t('common.none')} />
               ) : (
                 // 跟同行的 SelectTrigger 视觉对齐:h-10 + bg-muted + border-input,
@@ -669,49 +692,56 @@ export function TransactionsPanel({
               </div>
             )}
 
-            <div className="space-y-1">
-              <Label>{t('tags.title')}</Label>
-              {/* tag 多选改用 TagPickerDialog —— mobile 风格的 chip 选择,带搜索
-                  + 颜色块,比 DropdownMenu 直观。trigger 按钮里把已选标签缩略
-                  显示成彩色 chip,空时占位文案。视觉上跟同行的 SelectTrigger 同高。 */}
-              <button
-                type="button"
-                disabled={dictionariesLoading}
-                onClick={() => setTagPickerOpen(true)}
-                className="flex h-10 w-full items-center gap-2 rounded-md border border-input bg-muted px-3 py-2 text-left text-sm shadow-sm transition-colors hover:bg-accent/40 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <span className="flex flex-1 items-center gap-1 overflow-hidden">
-                  {selectedTags.length === 0 ? (
-                    <span className="text-muted-foreground">
-                      {t('common.none')}
-                    </span>
-                  ) : (
-                    <span className="flex flex-wrap items-center gap-1 overflow-hidden">
-                      {selectedTags.slice(0, 3).map((name) => {
-                        const color = tagColorByName.get(name.toLowerCase()) || '#94a3b8'
-                        const fg = tagTextColorOn(color)
-                        return (
-                          <span
-                            key={name}
-                            className="inline-flex h-5 max-w-[120px] items-center rounded-full px-1.5 text-[11px] leading-none"
-                            style={{ background: color, color: fg }}
-                            title={name}
-                          >
-                            <span className="truncate">{name}</span>
-                          </span>
-                        )
-                      })}
-                      {selectedTags.length > 3 ? (
-                        <span className="text-[11px] text-muted-foreground">
-                          +{selectedTags.length - 3}
-                        </span>
-                      ) : null}
-                    </span>
-                  )}
+            <div className="flex flex-wrap items-center gap-2 md:col-span-2">
+              {!hideRecordingTags && (
+                <Button type="button" size="icon" variant={selectedTags.length ? 'default' : 'outline'}
+                  disabled={dictionariesLoading} title={t('transactions.placeholder.tags')}
+                  aria-label={t('transactions.placeholder.tags')} aria-pressed={selectedTags.length > 0}
+                  onClick={() => setTagPickerOpen(true)}><Tag size={18} /></Button>
+              )}
+              {form.tx_type === 'expense' && (
+                <Button type="button" size="icon" variant={financial.reimbursable ? 'default' : 'outline'}
+                  title={t('recording.reimburse')} aria-label={t('recording.reimburse')} aria-pressed={financial.reimbursable}
+                  onClick={() => onFormChange({ ...form, financial_details: { ...financial, reimbursable: !financial.reimbursable, reimbursement_closed: false } })}>
+                  <Receipt size={18} />
+                </Button>
+              )}
+              {isTransfer && (
+                <Button type="button" size="icon" variant={financial.fee_minor ? 'default' : 'outline'}
+                  title={t('recording.fee')} aria-label={t('recording.fee')} aria-pressed={financial.fee_minor > 0}
+                  onClick={() => openAdjustment('fee_minor')}><Coins size={18} /></Button>
+              )}
+              {form.tx_type !== 'income' && (
+                <Button type="button" size="icon" variant={financial.discount_minor ? 'default' : 'outline'}
+                  title={t('recording.discount')} aria-label={t('recording.discount')} aria-pressed={financial.discount_minor > 0}
+                  onClick={() => openAdjustment('discount_minor')}><TicketPercent size={18} /></Button>
+              )}
+              {(financial.discount_minor > 0 || financial.fee_minor > 0) && (
+                <span className="text-sm text-muted-foreground" aria-live="polite">
+                  {amounts
+                    ? `${t('recording.actualDebit')} ${amounts.debit.toFixed(2)}${isTransfer ? ` · ${t('recording.received')} ${amounts.amount.toFixed(2)}` : ''}`
+                    : t('transactions.error.amountInvalid')}
                 </span>
-                <span className="text-xs text-muted-foreground opacity-60">▾</span>
-              </button>
+              )}
             </div>
+            {isTransfer && (
+              <div className="space-y-1 md:col-span-2">
+                <Label>{t('recording.debtType')}</Label>
+                <Select value={financial.debt_kind ?? 'none'} disabled={linkedDebt}
+                  onValueChange={(value) => onFormChange({
+                    ...form,
+                    financial_details: { ...financial, debt_kind: value === 'none' ? undefined : value as DebtKind },
+                  })}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">{t('enum.txType.transfer')}</SelectItem>
+                    {(['borrow', 'lend', 'repay', 'collect'] as const).map((kind) => (
+                      <SelectItem key={kind} value={kind}>{t(`recording.debt.${kind}`)}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
             <div className="space-y-1 md:col-span-2">
               <Label>{t('transactions.table.note')}</Label>
               <Input
@@ -792,7 +822,7 @@ export function TransactionsPanel({
               {t('dialog.cancel')}
             </Button>
             <Button
-              disabled={!canWrite || !canSubmit || saving || selectingImages}
+              disabled={!canWrite || !canSubmit || !amounts || saving || selectingImages}
               onClick={() =>
                 guard(async () => {
                   const refs = await attachmentEditor.current?.prepare()
@@ -806,6 +836,25 @@ export function TransactionsPanel({
             >
               {form.editingId ? t('transactions.button.update') : t('transactions.button.create')}
             </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={adjustment !== null} onOpenChange={(open) => { if (!open) setAdjustment(null) }}>
+        <DialogContent className="max-w-xs">
+          <DialogHeader><DialogTitle>{adjustmentLabel}</DialogTitle></DialogHeader>
+          <Input aria-label={adjustmentLabel} inputMode="decimal" value={adjustmentValue}
+            onChange={(event) => setAdjustmentValue(event.target.value.trim())} />
+          {adjustment === 'fee_minor' && (
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={deductFee} onChange={(event) => setDeductFee(event.target.checked)} />
+              {t('recording.deductFee')}
+            </label>
+          )}
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setAdjustment(null)}>{t('common.cancel')}</Button>
+            <Button variant="outline" onClick={() => saveAdjustment(0)}>{t('recording.clear')}</Button>
+            <Button disabled={!validAdjustment} onClick={() => saveAdjustment(parsedAdjustment)}>{t('recording.confirm')}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

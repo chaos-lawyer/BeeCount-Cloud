@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ..services.financial_details import transfer_debit
+
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
@@ -106,7 +108,8 @@ def history(user, *, ledger_id=None, time_zone=None, tz_offset_minutes=0, base_c
             owner = ledger_owners[tx.ledger_id]
             amount = float(tx.amount or 0)
             effects = (
-                [(tx.from_account_sync_id, -amount), (tx.to_account_sync_id, amount)]
+                [(tx.from_account_sync_id, -transfer_debit(amount, tx.financial_details)),
+                 (tx.to_account_sync_id, amount)]
                 if tx.tx_type == "transfer"
                 else [(tx.account_sync_id, amount if tx.tx_type == "income" else -amount)]
             )

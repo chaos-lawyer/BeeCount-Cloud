@@ -16,6 +16,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -23,7 +24,7 @@ from ... import snapshot_builder
 from ...concurrency import lock_ledger_for_materialize
 from ...database import get_db
 from ...deps import get_current_user
-from ...models import AuditLog, Ledger, User
+from ...models import AuditLog, Ledger, QianJiMigrationRecord, User
 from ...routers.write._shared import (
     _TRANSACTION_WRITE_ROLES,
     _WRITE_SCOPE_DEP,
@@ -42,6 +43,15 @@ from ...services.import_data import (
     parse_excel_bytes,
 )
 from ...services.import_data.cache import save_token_data, update_token
+from ...services.import_data.qianji import (
+    QianJiSummary,
+    plan_qianji_ledger,
+    read_remaining_export,
+    read_review_export,
+    summarize_qianji_plan,
+)
+from ...services.import_data.qianji_commit import QianJiTargetConflict, apply_qianji_ledger
+from ...websocket_manager import broadcast_to_ledger
 from ...services.import_data.stats import build_existing_sets, compute_stats
 from ...snapshot_mutator import (
     create_account,
@@ -150,6 +160,140 @@ class ImportSummary(BaseModel):
 
 
 # ──────────── upload ────────────
+
+
+@router.post("/qianji/preview")
+async def preview_qianji_source(
+    file: UploadFile = File(...),
+    ledger_name: str | None = Form(default=None, min_length=1, max_length=255),
+    _scopes: set[str] = Depends(_WRITE_SCOPE_DEP),
+    _current_user: User = Depends(get_current_user),
+) -> dict[str, dict[str, QianJiSummary]]:
+    """Preview source records only. No import token or ledger state is created."""
+    payload = await file.read(_MAX_FILE_BYTES + 1)
+    if len(payload) > _MAX_FILE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail={"error_code": "IMPORT_FILE_TOO_LARGE", "limit_bytes": _MAX_FILE_BYTES},
+        )
+
+    def build_preview() -> dict[str, QianJiSummary]:
+        ledgers = (
+            {ledger_name: read_remaining_export(payload)}
+            if ledger_name is not None else read_review_export(payload)
+        )
+        if sum(len(records) for records in ledgers.values()) > _MAX_ROW_COUNT:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail={"error_code": "IMPORT_TOO_MANY_ROWS", "limit_rows": _MAX_ROW_COUNT},
+            )
+        return {
+            name: summarize_qianji_plan(plan_qianji_ledger(records))
+            for name, records in ledgers.items()
+        }
+
+    try:
+        return {"ledgers": await run_in_threadpool(build_preview)}
+    except ValueError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"error_code": "IMPORT_QIANJI_INVALID_SOURCE"},
+        ) from error
+
+
+@router.post("/qianji/apply")
+async def apply_qianji_source(
+    request: Request,
+    file: UploadFile = File(...),
+    ledger_name: str | None = Form(default=None, min_length=1, max_length=255),
+    _scopes: set[str] = Depends(_WRITE_SCOPE_DEP),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    payload = await file.read(_MAX_FILE_BYTES + 1)
+    if len(payload) > _MAX_FILE_BYTES:
+        raise HTTPException(413, detail={"error_code": "IMPORT_FILE_TOO_LARGE"})
+    try:
+        sources = await run_in_threadpool(
+            lambda: {ledger_name: read_remaining_export(payload)} if ledger_name
+            else read_review_export(payload),
+        )
+    except ValueError as error:
+        raise HTTPException(400, detail={"error_code": "IMPORT_QIANJI_INVALID_SOURCE"}) from error
+    if sum(map(len, sources.values())) > _MAX_ROW_COUNT:
+        raise HTTPException(413, detail={"error_code": "IMPORT_TOO_MANY_ROWS"})
+
+    from ...routers.read._shared import _is_ledger_deleted
+
+    ledgers = {}
+    for ledger in db.scalars(select(Ledger).where(
+        Ledger.user_id == current_user.id, Ledger.name.in_(sources),
+    ).order_by(Ledger.id)):
+        if _is_ledger_deleted(db, ledger_id=ledger.id):
+            continue
+        if ledger.name in ledgers:
+            raise HTTPException(409, detail={"error_code": "IMPORT_QIANJI_LEDGER_AMBIGUOUS"})
+        ledgers[ledger.name] = ledger
+    if ledgers.keys() != sources.keys():
+        raise HTTPException(404, detail={"error_code": "IMPORT_QIANJI_LEDGER_NOT_FOUND"})
+
+    def write() -> dict:
+        for ledger in ledgers.values():
+            lock_ledger_for_materialize(db, ledger.id)
+        try:
+            result = {name: apply_qianji_ledger(db, ledger, current_user, sources[name])
+                      for name, ledger in ledgers.items()}
+            db.commit()
+            return result
+        except Exception:
+            db.rollback()
+            raise
+
+    try:
+        result = await run_in_threadpool(write)
+    except QianJiTargetConflict as error:
+        raise HTTPException(409, detail={"error_code": "IMPORT_QIANJI_TARGET_CONFLICT", "message": str(error)}) from error
+    except ValueError as error:
+        raise HTTPException(422, detail={"error_code": "IMPORT_QIANJI_UNSUPPORTED_RECORD"}) from error
+    for name, summary in result.items():
+        if summary["created"]:
+            try:
+                await broadcast_to_ledger(
+                    db=db, ws_manager=request.app.state.ws_manager, ledger_id=ledgers[name].id,
+                    payload={"type": "sync_change", "ledgerId": summary["ledger_id"],
+                             "serverCursor": summary["new_change_id"]},
+                )
+            except Exception:
+                logger.exception("qianji migration committed but sync notification failed")
+    return {"ledgers": result}
+
+
+@router.get("/qianji/history/{ledger_id}")
+def list_qianji_history(
+    ledger_id: str,
+    after: str = "",
+    limit: int = 100,
+    _scopes: set[str] = Depends(_WRITE_SCOPE_DEP),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    ledger = _resolve_target_ledger(db, current_user, ledger_id)
+    if ledger.user_id != current_user.id:
+        raise HTTPException(404, detail={"error_code": "IMPORT_LEDGER_NOT_FOUND"})
+    if not 1 <= limit <= 250:
+        raise HTTPException(422, detail={"error_code": "IMPORT_QIANJI_INVALID_LIMIT"})
+    table = QianJiMigrationRecord
+    rows = db.scalars(select(table).where(
+        table.ledger_id == ledger.id, table.source_key > after,
+    ).order_by(table.source_key).limit(limit + 1)).all()
+    return {
+        "next_after": rows[limit - 1].source_key if len(rows) > limit else None,
+        "records": [
+            {"id": row.source_key, "type": row.source_kind, "disposition": row.disposition,
+             "transaction_id": row.tx_id, "raw": row.raw}
+            for row in rows[:limit]
+        ],
+    }
 
 
 @router.post(

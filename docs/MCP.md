@@ -174,6 +174,17 @@ PAT 跟 access token 严格分流:**PAT 只能用在 `/api/v1/mcp`**,所有其�
 
 ### Read tools(需要 `mcp:read`)
 
+`preview_recording_adjustments` 用整数分预览实付、扣款和到账，无写入。
+`list_reimbursable_expenses` 分页查询当前账本中已标记报销的支出。
+
+现有 `create_transaction` 和 `update_transaction` 可带 `financial_details`。
+`get_settlement` 查询退款、报销到账、剩余和差额。`record_settlement` 登记到账，需要收款账户和幂等键。`reimbursement_closed` 随原单的 `financial_details` 更新，用于结清或重新打开报销。
+`get_debt` 查询借贷本金、已还本金和关联还款。新的转账可提交 `debt_kind`（`borrow`、`lend`、`repay`、`collect`）。为一笔借入或借出还款时，同时传 `debt_origin_id` 并使用原借贷账户。利息可作为独立收支录入。
+`get_migration_status` 返回本人账本的钱迹迁移笔数、清算笔数和历史记录数。
+
+优惠和手续费字段为 `discount_minor`、`fee_minor` 和 `fee_mode`（`added` 或 `deducted`）。
+提交时 `amount` 为实际支出金额或转账到账本金。也可先预览，并用返回的 `amount_minor / 100` 提交。修改报销标记可以保留金额。修改优惠或手续费时同时提交重新预览得到的金额。传入各调整字段均为默认值的对象可清除原调整。
+
 | Tool | 用途 | 关键参数 |
 |---|---|---|
 | `list_ledgers` | 列所有账本 | — |

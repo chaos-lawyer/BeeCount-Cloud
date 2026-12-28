@@ -167,7 +167,49 @@ export type ReadLedgerDetail = ReadLedger & {
   source_change_id: number
 }
 
+export type DebtKind = 'borrow' | 'lend' | 'repay' | 'collect'
+
+export type DebtSummary = {
+  id: string
+  kind: 'borrow' | 'lend'
+  principal_minor: number
+  paid_minor: number
+  remaining_minor: number
+  payments: { id: string; amount_minor: number; happened_at: string }[]
+}
+
+export type FinancialDetails = {
+  reimbursable: boolean
+  discount_minor: number
+  fee_minor: number
+  fee_mode: 'added' | 'deducted'
+  settlement_kind?: 'refund' | 'reimbursement_receipt'
+  original_transaction_id?: string
+  reimbursement_closed?: boolean
+  debt_kind?: DebtKind
+  debt_origin_id?: string
+}
+
+export type SettlementSummary = {
+  original_transaction_id: string
+  original_amount_minor: number
+  received_minor: number
+  remaining_minor: number
+  excess_minor: number
+  reimbursable: boolean
+  reimbursement_closed: boolean
+  receipts: {
+    id: string
+    kind: 'refund' | 'reimbursement_receipt'
+    happened_at: string
+    received_minor: number
+    applied_minor: number
+    excess_minor: number
+  }[]
+}
+
 export type ReadTransaction = {
+  financial_details?: FinancialDetails | null
   id: string
   tx_index: number
   tx_type: 'expense' | 'income' | 'transfer'
@@ -586,6 +628,7 @@ export type AdminBackupRestoreResponse = {
 }
 
 export type TxPayload = {
+  financial_details?: FinancialDetails | null
   tx_type: 'expense' | 'income' | 'transfer'
   amount: number
   happened_at: string

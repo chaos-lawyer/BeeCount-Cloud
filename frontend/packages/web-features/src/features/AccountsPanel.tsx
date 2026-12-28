@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import { AlertTriangle } from 'lucide-react'
 
 import {
@@ -16,6 +16,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  useLocale,
   useT
 } from '@beecount/ui'
 
@@ -24,7 +25,7 @@ import type { ReadAccount } from '@beecount/api-client'
 import { Amount } from '../components/Amount'
 import { CurrencySelectorTrigger } from '../components/CurrencySelector'
 import type { AccountForm } from '../forms'
-import { accountDefaults } from '../forms'
+import { accountDefaults, switchAccountFormType } from '../forms'
 import {
   accountBalance,
   creditCardAmounts,
@@ -40,6 +41,7 @@ import {
   type CreditCardStatement
 } from '../lib/creditCardStatement'
 import { useSingleFlight } from '../lib/singleFlight'
+import { accountBanks, accountBrandIconUrl, bankBrandLabel, resolveAccountBrand } from '../lib/accountBrands'
 
 
 type MobileStyleAssetsProps = {
@@ -184,7 +186,7 @@ function MobileStyleAssets({
                             className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
                             style={{ background: `${group.color}18`, border: `1px solid ${group.color}40` }}
                           >
-                            <TypeIcon type={group.type} size={24} />
+                            <AccountIcon type={group.type} size={24} />
                           </div>
                           <div className="min-w-0">
                             <div className="flex items-center gap-2">
@@ -356,7 +358,7 @@ function HiddenAccountsSection({
                 onClick={() => onClickAccount?.(row)}
                 className="flex min-w-0 flex-1 items-center gap-2 text-left"
               >
-                <TypeIcon type={row.account_type || 'other'} size={20} />
+                <AccountIcon type={row.account_type || 'other'} name={row.name} bankName={row.bank_name} size={20} />
                 <span className="truncate text-sm">{row.name}</span>
                 <span className="shrink-0 rounded bg-muted px-1 py-[1px] text-[9px] font-medium uppercase tracking-wide text-muted-foreground">
                   {t('accounts.hidden.badge')}
@@ -674,88 +676,37 @@ function BankCardTile({
 
   return (
     <div
-      className={`group relative overflow-hidden rounded-xl text-white shadow-md transition-all hover:-translate-y-0.5 hover:shadow-lg ${
+      className={`group relative min-h-[144px] rounded-xl border border-border/70 bg-card text-card-foreground shadow-sm transition-colors hover:border-border ${
         onClick ? 'cursor-pointer' : ''
       }`}
-      style={{
-        // 比 16:10 稍高一点，正文能放三列 stats 不挤。
-        aspectRatio: '16 / 11',
-        background: `linear-gradient(135deg, ${color} 0%, ${color}d9 40%, ${color}99 75%, ${color}66 100%)`,
-        boxShadow: `0 4px 12px -4px ${color}66, 0 1px 2px rgba(0,0,0,0.06)`
-      }}
+      style={{ aspectRatio: '16 / 11' }}
       onClick={onClick}
     >
-      {/* 装饰 1：右上大圆（mobile 同款） */}
-      <div
-        className="pointer-events-none absolute -right-8 -top-10 h-24 w-24 rounded-full bg-white/15"
-        aria-hidden
-      />
-      {/* 装饰 2：左下小圆，对角呼应 */}
-      <div
-        className="pointer-events-none absolute -left-6 -bottom-10 h-20 w-20 rounded-full bg-white/10"
-        aria-hidden
-      />
-      {/* 装饰 3：radial highlight */}
-      <div
-        className="pointer-events-none absolute inset-0 opacity-60"
-        style={{
-          background:
-            'radial-gradient(circle at 30% 20%, rgba(255,255,255,0.22) 0%, transparent 55%)'
-        }}
-        aria-hidden
-      />
-      {/* 装饰 4：斜向细纹（激光蚀刻花纹） */}
-      <svg
-        className="pointer-events-none absolute inset-0 h-full w-full opacity-[0.12] mix-blend-overlay"
-        viewBox="0 0 160 110"
-        preserveAspectRatio="none"
-        aria-hidden
-      >
-        <defs>
-          <pattern
-            id={`card-grid-${row.id}`}
-            width="12"
-            height="12"
-            patternUnits="userSpaceOnUse"
-            patternTransform="rotate(25)"
-          >
-            <path d="M0 0 L12 0" stroke="#fff" strokeWidth="0.5" opacity="0.6" />
-          </pattern>
-        </defs>
-        <rect width="160" height="110" fill={`url(#card-grid-${row.id})`} />
-      </svg>
-      {/* 装饰 5：斜向磨砂反光条 */}
-      <div
-        className="pointer-events-none absolute -left-1/4 top-0 h-full w-1/2 opacity-30"
-        style={{
-          background:
-            'linear-gradient(100deg, transparent 0%, rgba(255,255,255,0.25) 50%, transparent 100%)'
-        }}
-        aria-hidden
-      />
-
-      <div className="relative flex h-full flex-col p-2.5">
+      <div className="relative flex h-full flex-col gap-2.5 p-3.5">
         {/* 顶部：类型图标 + 账户名 + 不计入 pill + 币种 pill */}
-        <div className="flex items-center gap-1.5">
-          <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-white/95 shadow-sm ring-1 ring-white/50">
-            <TypeIcon type={accountType} size={16} />
+        <div className="flex items-center gap-2">
+          <div
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
+            style={{ backgroundColor: `${color}1a` }}
+          >
+            <AccountIcon type={accountType} name={row.name} bankName={row.bank_name} size={26} />
           </div>
           <div className="min-w-0 flex-1">
-            <div className="truncate text-[12px] font-semibold leading-tight drop-shadow-sm">
+            <div className="truncate text-sm font-semibold leading-tight">
               {row.name}
             </div>
             {typeof row.tx_count === 'number' ? (
-              <div className="text-[9px] leading-tight text-white/75 tabular-nums">
+              <div className="text-[9px] leading-tight text-muted-foreground tabular-nums">
                 {row.tx_count} {t('home.topAccounts.countUnit')}
               </div>
             ) : null}
           </div>
           {!isCountedInTotal(row) ? (
-            <span className="shrink-0 rounded bg-white/25 px-1 py-[1px] text-[9px] font-semibold">
+            <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-muted-foreground text-[9px] font-semibold">
               {t('accounts.excludeFromTotal.badge')}
             </span>
           ) : null}
-          <span className="shrink-0 rounded bg-white/25 px-1 py-[1px] text-[9px] font-semibold tracking-wider">
+          <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-muted-foreground text-[9px] font-semibold tracking-wider">
             {currency}
           </span>
         </div>
@@ -763,7 +714,7 @@ function BankCardTile({
         {/* 正文：按类型切换布局 */}
         {isLoan ? (
           <div className="mt-auto">
-            <div className="text-[9px] uppercase tracking-[0.15em] text-white/75">
+            <div className="text-[9px] uppercase tracking-[0.15em] text-muted-foreground">
               {loanOverpayment
                 ? t('accounts.loan.overpayment')
                 : t('accounts.bankcard.currentOwed')}
@@ -773,7 +724,7 @@ function BankCardTile({
               currency={currency}
               showCurrency
               bold
-              className="mt-0.5 block text-[18px] leading-tight drop-shadow text-white"
+              className="mt-0.5 block text-[18px] leading-tight text-card-foreground"
             />
           </div>
         ) : isCreditCard ? (
@@ -803,14 +754,14 @@ function BankCardTile({
             ) : creditStatement ? (
               <div className="flex items-end justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1 text-[9px] uppercase tracking-[0.12em] text-white/80">
+                  <div className="flex items-center gap-1 text-[9px] uppercase tracking-[0.12em] text-muted-foreground">
                     <span>{t('accounts.credit.statement.dueTitle')}</span>
-                    <span className="text-white/60">
+                    <span className="text-muted-foreground">
                       {formatCreditCycleRange(creditStatement.cycle)}
                     </span>
                   </div>
                   {creditStatement.isPaidOff ? (
-                    <span className="mt-0.5 inline-block rounded bg-emerald-400/25 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-50 ring-1 ring-emerald-200/40">
+                    <span className="mt-0.5 inline-block rounded bg-emerald-500/10 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
                       {t('accounts.credit.statement.paidOff')}
                     </span>
                   ) : (
@@ -819,7 +770,7 @@ function BankCardTile({
                       currency={currency}
                       showCurrency
                       bold
-                      className="mt-0.5 block text-[15px] leading-tight drop-shadow text-white"
+                      className="mt-0.5 block text-[15px] leading-tight text-card-foreground"
                     />
                   )}
                 </div>
@@ -828,7 +779,7 @@ function BankCardTile({
                     className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-semibold tabular-nums ${
                       creditStatement.cycle.daysUntilDue <= 3 && !creditStatement.isPaidOff
                         ? 'bg-rose-500/80 text-white ring-1 ring-white/40'
-                        : 'bg-white/20 text-white/95'
+                        : 'bg-muted text-muted-foreground'
                     }`}
                   >
                     {creditStatement.cycle.daysUntilDue === 0
@@ -876,7 +827,7 @@ function BankCardTile({
               </div>
             ) : null}
             {ccLimit !== null ? (
-              <div className="grid grid-cols-3 gap-1 rounded-md bg-black/15 px-2 py-1.5 backdrop-blur-[1px]">
+              <div className="grid grid-cols-3 gap-1 rounded-md bg-muted/60 px-2 py-1.5 ">
                 <StatCell
                   label={t('accounts.field.creditLimit')}
                   value={ccLimit}
@@ -895,7 +846,7 @@ function BankCardTile({
               </div>
             ) : !creditStatement ? (
               <div>
-                <div className="text-[9px] uppercase tracking-[0.15em] text-white/75">
+                <div className="text-[9px] uppercase tracking-[0.15em] text-muted-foreground">
                   {t(ccLabel)}
                 </div>
                 <Amount
@@ -903,25 +854,25 @@ function BankCardTile({
                   currency={currency}
                   showCurrency
                   bold
-                  className="mt-0.5 block text-[18px] leading-tight drop-shadow text-white"
+                  className="mt-0.5 block text-[18px] leading-tight text-card-foreground"
                 />
               </div>
             ) : (
-              <div className="flex items-center justify-between rounded-md bg-black/15 px-2 py-1 text-[10px] text-white/85 backdrop-blur-[1px]">
-                <span className="text-white/70">{t(ccLabel)}</span>
+              <div className="flex items-center justify-between rounded-md bg-muted/60 px-2 py-1 text-[10px] text-muted-foreground ">
+                <span className="text-muted-foreground">{t(ccLabel)}</span>
                 <Amount
                   value={ccDisplay}
                   currency={currency}
                   showCurrency={false}
                   bold
                   size="xs"
-                  className="text-white"
+                  className="text-card-foreground"
                 />
               </div>
             )}
           </div>
         ) : hasStats ? (
-          <div className="mt-auto grid grid-cols-3 gap-1 rounded-md bg-black/15 px-2 py-1.5 backdrop-blur-[1px]">
+          <div className="mt-auto grid grid-cols-3 gap-1 rounded-md bg-muted/60 px-2 py-1.5 ">
             <StatCell
               label={t('accounts.bankcard.balance')}
               value={displayBalance}
@@ -941,7 +892,7 @@ function BankCardTile({
           </div>
         ) : (
           <div className="mt-auto">
-            <div className="text-[9px] uppercase tracking-[0.15em] text-white/75">
+            <div className="text-[9px] uppercase tracking-[0.15em] text-muted-foreground">
               {isLiability ? t('accounts.bankcard.owedLabel') : t('accounts.bankcard.balanceLabel')}
             </div>
             <Amount
@@ -949,14 +900,14 @@ function BankCardTile({
               currency={currency}
               showCurrency
               bold
-              className="mt-0.5 block text-[16px] leading-tight drop-shadow text-white"
+              className="mt-0.5 block text-[16px] leading-tight text-card-foreground"
             />
           </div>
         )}
       </div>
 
       {/* hover 操作按钮浮层（右上角，避开正文 stats） */}
-      <div className="absolute right-1.5 top-9 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+      <div className="absolute right-1.5 top-9 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
         {onAdjustBalance ? (
           <button
             type="button"
@@ -965,7 +916,7 @@ function BankCardTile({
               event.stopPropagation()
               onAdjustBalance()
             }}
-            className="rounded bg-black/35 px-1.5 py-0.5 text-[10px] text-white backdrop-blur hover:bg-primary/80"
+            className="rounded border border-border bg-card px-1.5 py-0.5 text-[10px] text-card-foreground shadow-sm hover:bg-muted"
           >
             {t('accounts.button.adjustBalance')}
           </button>
@@ -977,7 +928,7 @@ function BankCardTile({
             event.stopPropagation()
             onEdit()
           }}
-          className="rounded bg-black/35 px-1.5 py-0.5 text-[10px] text-white backdrop-blur hover:bg-primary/80"
+          className="rounded border border-border bg-card px-1.5 py-0.5 text-[10px] text-card-foreground shadow-sm hover:bg-muted"
         >
           {t('common.edit')}
         </button>
@@ -989,7 +940,7 @@ function BankCardTile({
               event.stopPropagation()
               onDelete()
             }}
-            className="rounded bg-black/35 px-1.5 py-0.5 text-[10px] text-white backdrop-blur hover:bg-destructive/60"
+            className="rounded border border-border bg-card px-1.5 py-0.5 text-[10px] text-destructive shadow-sm hover:bg-destructive/10"
           >
             {t('common.delete')}
           </button>
@@ -1012,15 +963,15 @@ function StatCell({
 }) {
   return (
     <div className="flex min-w-0 flex-col items-start gap-[1px]">
-      <span className="text-[9px] uppercase tracking-wider text-white/70">{label}</span>
+      <span className="text-[9px] uppercase tracking-wider text-muted-foreground">{label}</span>
       <Amount
         value={value}
         currency={currency}
         showCurrency={false}
         bold
         size="xs"
-        className={`leading-tight drop-shadow-sm ${
-          tone === 'warn' ? 'text-amber-100' : 'text-white'
+        className={`leading-tight  ${
+          tone === 'warn' ? 'text-amber-700 dark:text-amber-300' : 'text-card-foreground'
         }`}
       />
     </div>
@@ -1085,16 +1036,27 @@ export const ACCOUNT_TYPE_ICON_URL: Record<string, string> = {
   receivable: '/icons/account/receivable.svg',
 }
 
-function TypeIcon({ type, size = 28 }: { type: string; size?: number }) {
-  const src = ACCOUNT_TYPE_ICON_URL[type] || ACCOUNT_TYPE_ICON_URL.other
+export function AccountIcon({
+  type, name, bankName, size = 28
+}: {
+  type: string
+  name?: string
+  bankName?: string | null
+  size?: number
+}) {
+  const generic = ACCOUNT_TYPE_ICON_URL[type] || ACCOUNT_TYPE_ICON_URL.other
+  const brand = resolveAccountBrand(type, name, bankName)
   return (
     <img
-      src={src}
+      src={brand ? accountBrandIconUrl(brand.key) : generic}
       alt=""
       width={size}
       height={size}
-      className="block select-none"
+      className="block shrink-0 select-none rounded-[22%] object-contain"
       draggable={false}
+      onError={brand ? (event) => {
+        if (!event.currentTarget.src.endsWith(generic)) event.currentTarget.src = generic
+      } : undefined}
     />
   )
 }
@@ -1298,6 +1260,9 @@ export function AccountsPanel({
   externalEditTrigger = null
 }: AccountsPanelProps) {
   const t = useT()
+  const { locale } = useLocale()
+  const bankInputId = useId()
+  const bankChoicesId = useId()
   const [open, setOpen] = useState(false)
   // #450 同款:保存请求返回前的连点会重复创建 —— 单飞守卫 + 按钮禁用。
   const { saving, guard } = useSingleFlight()
@@ -1420,65 +1385,33 @@ export function AccountsPanel({
             <div className="grid gap-3 md:grid-cols-2">
               <div className="space-y-1">
                 <Label>{t('accounts.table.type')}</Label>
-                {/* 编辑模式下:12 种资产类型之间可自由切换;禁止资产 ↔ 负债跨方向互改,
-                    防止正负余额语义翻转。新建时无限制。 */}
+                {/* 允许在全部账户类型之间切换（含资产 ↔ 负债），自动换算余额展示与欠款状态 */}
                 <Select
                   value={form.account_type || 'cash'}
                   onValueChange={(value) => {
-                    if (form.editingId) {
-                      const wasLiability = LIABILITY_TYPES.has(form.account_type || '')
-                      const willBeLiability = LIABILITY_TYPES.has(value)
-                      if (wasLiability !== willBeLiability) return
-                    }
-                    const next: AccountForm = { ...form, account_type: value }
-                    if (!form.editingId && value === 'loan' && form.account_type !== 'loan') {
-                      next.credit_balance_state = 'debt'
-                    }
-                    // 离开 credit_card → 清空信用卡专属字段
-                    if (form.account_type === 'credit_card' && value !== 'credit_card') {
-                      next.credit_limit = ''
-                      next.billing_day = ''
-                      next.payment_due_day = ''
-                      next.billing_day_rule = 'next_cycle'
-                    }
-                    // 离开 bank_card / credit_card → 清空银行卡元信息
-                    const wasBankOrCredit = form.account_type === 'bank_card' || form.account_type === 'credit_card'
-                    const isBankOrCredit = value === 'bank_card' || value === 'credit_card'
-                    if (wasBankOrCredit && !isBankOrCredit) {
-                      next.bank_name = ''
-                      next.card_last_four = ''
-                    }
-                    onFormChange(next)
+                    onFormChange(switchAccountFormType(form, value))
                   }}
                 >
                   <SelectTrigger>
                     <SelectValue placeholder={t('accounts.placeholder.type')} />
                   </SelectTrigger>
                   <SelectContent className="max-h-80">
-                    {ACCOUNT_TYPE_GROUPS.map((group, idx) => {
-                      const editingIsLiability = LIABILITY_TYPES.has(form.account_type || '')
-                      return (
-                        <div key={group.id}>
-                          <div
-                            className={`${
-                              idx > 0 ? 'mt-1 border-t border-border/50 ' : ''
-                            }px-2 py-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground`}
-                          >
-                            {t(group.labelKey)}
-                          </div>
-                          {group.types.map((ty) => {
-                            const crossDirection =
-                              Boolean(form.editingId) &&
-                              LIABILITY_TYPES.has(ty) !== editingIsLiability
-                            return (
-                              <SelectItem key={ty} value={ty} disabled={crossDirection}>
-                                {accountTypeLabel(t, ty)}
-                              </SelectItem>
-                            )
-                          })}
+                    {ACCOUNT_TYPE_GROUPS.map((group, idx) => (
+                      <div key={group.id}>
+                        <div
+                          className={`${
+                            idx > 0 ? 'mt-1 border-t border-border/50 ' : ''
+                          }px-2 py-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground`}
+                        >
+                          {t(group.labelKey)}
                         </div>
-                      )
-                    })}
+                        {group.types.map((ty) => (
+                          <SelectItem key={ty} value={ty}>
+                            {accountTypeLabel(t, ty)}
+                          </SelectItem>
+                        ))}
+                      </div>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>
@@ -1648,12 +1581,25 @@ export function AccountsPanel({
             {form.account_type === 'bank_card' || form.account_type === 'credit_card' ? (
               <div className="grid gap-3 md:grid-cols-2">
                 <div className="space-y-1">
-                  <Label>{t('accounts.field.bankName')}</Label>
-                  <Input
-                    placeholder={t('accounts.field.bankNameHint')}
-                    value={form.bank_name}
-                    onChange={(e) => onFormChange({ ...form, bank_name: e.target.value })}
-                  />
+                  <Label htmlFor={bankInputId}>{t('accounts.field.bankName')}</Label>
+                  <div className="relative">
+                    <span className="pointer-events-none absolute inset-y-0 left-2.5 flex items-center">
+                      <AccountIcon type={form.account_type} bankName={form.bank_name} size={20} />
+                    </span>
+                    <Input
+                      id={bankInputId}
+                      list={bankChoicesId}
+                      className="pl-9"
+                      placeholder={t('accounts.field.bankNameHint')}
+                      value={form.bank_name}
+                      onChange={(e) => onFormChange({ ...form, bank_name: e.target.value })}
+                    />
+                    <datalist id={bankChoicesId}>
+                      {accountBanks.map((bank) => (
+                        <option key={bank.key} value={bankBrandLabel(bank, locale)} />
+                      ))}
+                    </datalist>
+                  </div>
                 </div>
                 <div className="space-y-1">
                   <Label>{t('accounts.field.cardLastFour')}</Label>

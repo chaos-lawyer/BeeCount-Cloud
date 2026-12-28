@@ -1,3 +1,4 @@
+import type { DebtSummary } from './types'
 import { API_BASE, authedGet, resolveApiUrl } from './http'
 import { extractApiError } from './errors'
 import type {
@@ -11,6 +12,7 @@ import type {
   ReadLedgerDetail,
   ReadTag,
   ReadTransaction,
+  SettlementSummary,
   SharedResourcesBundle,
   WorkspaceAccount,
   WorkspaceAnalytics,
@@ -20,6 +22,18 @@ import type {
   WorkspaceTransaction,
   WorkspaceTransactionPage
 } from './types'
+
+export function readDebt(token: string, ledgerId: string, originalId: string): Promise<DebtSummary> {
+  return authedGet<DebtSummary>(
+    `/read/ledgers/${encodeURIComponent(ledgerId)}/transactions/${encodeURIComponent(originalId)}/debt`, token,
+  )
+}
+
+export function readSettlement(token: string, ledgerId: string, originalId: string): Promise<SettlementSummary> {
+  return authedGet<SettlementSummary>(
+    `/read/ledgers/${encodeURIComponent(ledgerId)}/transactions/${encodeURIComponent(originalId)}/settlement`, token,
+  )
+}
 
 export async function fetchReadLedgers(token: string): Promise<ReadLedger[]> {
   return authedGet<ReadLedger[]>('/read/ledgers', token)
@@ -277,9 +291,28 @@ export async function fetchSharedResources(
   )
 }
 
+export interface AnnualStory {
+  schema: 1
+  source: 'web'
+  year: number
+  entries: number
+  days: readonly number[]
+  invited?: boolean
+  fullYear?: boolean
+  locale?: string
+}
+
+export function fetchAnnualStory(token: string, ledgerId: string, year: number, signal: AbortSignal) {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const query = new URLSearchParams({ year: String(year), zone })
+  return authedGet<AnnualStory | null>(
+    `/read/ledgers/${encodeURIComponent(ledgerId)}/annual-story?${query}`, token, signal,
+  )
+}
+
 export async function fetchWorkspaceLedgerCounts(
   token: string,
-  options?: { ledgerId?: string; userId?: string }
+  options?: { ledgerId?: string; userId?: string; signal?: AbortSignal }
 ): Promise<WorkspaceLedgerCounts> {
   const query = new URLSearchParams()
   if (options?.ledgerId) query.set('ledger_id', options.ledgerId)
@@ -287,7 +320,7 @@ export async function fetchWorkspaceLedgerCounts(
   const suffix = query.toString() ? `?${query.toString()}` : ''
   return authedGet<WorkspaceLedgerCounts>(
     `/read/workspace/ledger-counts${suffix}`,
-    token
+    token, options?.signal
   )
 }
 

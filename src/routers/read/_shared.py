@@ -449,18 +449,28 @@ def _projection_totals(
     会带分以下尾差,直出到账本卡片/总览会显示科学计数法或 -0.00)。"""
     from sqlalchemy import case as sa_case
     from sqlalchemy import false as sa_false
+    from ...services.financial_details import transfer_fee_column, transfer_debit_column
+    from ...services.settlements import pending_reimbursement_column, settled_expense_column, settlement_excess_column
 
     _native = func.coalesce(ReadTxProjection.native_amount, ReadTxProjection.amount)
-    _counted = ReadTxProjection.exclude_from_stats == sa_false()
+    _details = ReadTxProjection.financial_details
+    _counted = (ReadTxProjection.exclude_from_stats == sa_false()) & ~pending_reimbursement_column()
+    _rate = func.coalesce(_native / func.nullif(ReadTxProjection.amount, 0), 1.0)
+    _fee = transfer_fee_column(_details) * _rate
+    _transfer_cash_delta = (
+        ReadTxProjection.amount - transfer_debit_column(ReadTxProjection.amount, _details)
+    ) * _rate
     row = db.execute(
         select(
             func.count(ReadTxProjection.sync_id),
             func.coalesce(func.sum(
-                sa_case(((ReadTxProjection.tx_type == "income") & _counted, _native),
+                sa_case((ReadTxProjection.settlement_origin_id.is_not(None), settlement_excess_column()),
+                        ((ReadTxProjection.tx_type == "income") & _counted, _native),
                         else_=0.0)
             ), 0.0),
             func.coalesce(func.sum(
-                sa_case(((ReadTxProjection.tx_type == "expense") & _counted, _native),
+                sa_case(((ReadTxProjection.tx_type == "expense") & _counted, settled_expense_column()),
+                        ((ReadTxProjection.tx_type == "transfer") & _counted, _fee),
                         else_=0.0)
             ), 0.0),
             # balance_all:不排除标记笔(D5「余额=钱的位置」)
@@ -468,6 +478,7 @@ def _projection_totals(
                 sa_case(
                     (ReadTxProjection.tx_type == "income", _native),
                     (ReadTxProjection.tx_type == "expense", -_native),
+                    (ReadTxProjection.tx_type == "transfer", _transfer_cash_delta),
                     else_=0.0,
                 )
             ), 0.0),

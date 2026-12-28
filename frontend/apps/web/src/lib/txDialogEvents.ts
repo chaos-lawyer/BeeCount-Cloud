@@ -1,4 +1,5 @@
 import type {
+  FinancialDetails,
   WorkspaceAccount,
   WorkspaceCategory,
   WorkspaceTag,
@@ -39,6 +40,14 @@ let editCategoryHandlerCount = 0
 export type NewTxPrefill = {
   happenedAt?: string
   ledgerId?: string
+  settlement?: Pick<FinancialDetails, 'original_transaction_id' | 'settlement_kind'>
+  debtPayment?: {
+    kind: 'repay' | 'collect'
+    originalId: string
+    fromAccount: string
+    toAccount: string
+  }
+  currency?: string
 }
 
 export function dispatchOpenNewTx(prefill?: NewTxPrefill) {

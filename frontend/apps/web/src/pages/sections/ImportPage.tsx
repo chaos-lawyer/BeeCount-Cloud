@@ -18,6 +18,10 @@ import {
   type ImportFieldMapping,
   type ImportSummary,
   previewImport,
+  previewQianJiImport,
+  applyQianJiImport,
+  type QianJiApplied,
+  type QianJiPreview,
   uploadImport,
 } from '@beecount/api-client'
 
@@ -50,6 +54,9 @@ export function ImportPage() {
 
   const [phase, setPhase] = useState<Phase>('idle')
   const [summary, setSummary] = useState<ImportSummary | null>(null)
+  const [qianJi, setQianJi] = useState<{
+    file: File; ledgerName?: string; preview: QianJiPreview; applied?: QianJiApplied
+  } | null>(null)
   const [executeOpen, setExecuteOpen] = useState(false)
   const [mappingDialogOpen, setMappingDialogOpen] = useState(false)
 
@@ -59,6 +66,23 @@ export function ImportPage() {
     async (file: File) => {
       setPhase('uploading')
       try {
+        const payloadStart = /\.(txt|json)$/i.test(file.name)
+          ? (await file.slice(0, 512).text()).trimStart()[0]
+          : undefined
+        if (payloadStart === '[' || payloadStart === '{') {
+          const ledgerName = payloadStart === '['
+            ? ledgers.find((ledger) => ledger.ledger_id === initialLedger)?.ledger_name
+            : undefined
+          if (payloadStart === '[' && !ledgerName) {
+            toast.error(t('import.exec.needLedger'))
+            setPhase('idle')
+            return
+          }
+          const preview = await previewQianJiImport(token, file, ledgerName)
+          setQianJi({ file, ledgerName, preview })
+          setPhase('preview')
+          return
+        }
         const sum = await uploadImport(token, {
           file,
           targetLedgerId: initialLedger || null,
@@ -70,7 +94,7 @@ export function ImportPage() {
         toast.error(localizeError(err, t))
       }
     },
-    [token, initialLedger, toast, t],
+    [token, initialLedger, ledgers, toast, t],
   )
 
   // PWA Share Target / File Handler 入口:ShareIncomingPage 把 File 暂存到
@@ -107,6 +131,19 @@ export function ImportPage() {
     },
     [summary, token, toast, t],
   )
+
+  const executeQianJi = async () => {
+    if (!qianJi) return
+    setPhase('executing')
+    try {
+      const applied = await applyQianJiImport(token, qianJi.file, qianJi.ledgerName)
+      setQianJi({ ...qianJi, applied })
+    } catch (err) {
+      toast.error(localizeError(err, t))
+    } finally {
+      setPhase('preview')
+    }
+  }
 
   const handleExecute = () => {
     if (!summary) return
@@ -158,12 +195,49 @@ export function ImportPage() {
       {phase === 'idle' || (phase === 'uploading' && !summary) ? (
         <Card className="bc-panel">
           <CardContent className="space-y-3 p-6">
-            <FileDropZone onSelect={handleSelectFile} disabled={phase === 'uploading'} />
+            <FileDropZone accept=".csv,.tsv,.xlsx,.txt,.json"
+              onSelect={handleSelectFile} disabled={phase === 'uploading'} />
             {phase === 'uploading' ? (
               <p className="text-center text-xs text-muted-foreground">
                 {t('import.uploading')}
               </p>
             ) : null}
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {qianJi ? (
+        <Card className="bc-panel">
+          <CardContent className="space-y-4 p-4">
+            <h2 className="font-medium">{t('import.qianji.title')}</h2>
+            {Object.entries(qianJi.preview).map(([name, counts]) => {
+              const applied = qianJi.applied?.[name]
+              return (
+                <div key={name} className="rounded-md border p-3 text-sm">
+                  <span className="font-medium">{name}</span>
+                  <p className="mt-1 text-muted-foreground">
+                    {applied ? t('import.qianji.applied', applied) : t('import.qianji.preview', {
+                      created: counts.by_disposition.ready + counts.by_disposition.clearing,
+                      clearing: counts.by_disposition.clearing,
+                      history: counts.by_disposition.history,
+                    })}
+                  </p>
+                </div>
+              )
+            })}
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" disabled={phase === 'executing'} onClick={() => {
+                setQianJi(null)
+                setPhase('idle')
+              }}>
+                {t(qianJi.applied ? 'common.back' : 'common.cancel')}
+              </Button>
+              {qianJi.applied ? null : (
+                <Button onClick={() => void executeQianJi()} disabled={phase === 'executing'}>
+                  {t(phase === 'executing' ? 'import.uploading' : 'import.qianji.apply')}
+                </Button>
+              )}
+            </div>
           </CardContent>
         </Card>
       ) : null}

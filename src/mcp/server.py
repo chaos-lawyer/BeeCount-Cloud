@@ -11,7 +11,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.fastmcp.server import StreamableHTTPASGIApp
@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 from ..database import SessionLocal
 from ..models import MCPCallLog, User
 from ..security import SCOPE_MCP_READ, SCOPE_MCP_WRITE
+from ..services.financial_details import FinancialDetails, preview_recording
 from . import analysis_tools, capability_tools, file_tools, rule_tools, workflow_tools
 from .auth import (
     PATAuthMiddleware,
@@ -271,6 +272,22 @@ async def get_transaction(ctx: Context, sync_id: str, ledger_id: str | None = No
     )
 
 
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True))
+async def list_reimbursable_expenses(
+    ctx: Context, *, ledger_id: str | None = None,
+    limit: Annotated[int, Field(ge=1, le=100)] = 50, cursor: str | None = None,
+) -> dict[str, Any]:
+    """List expenses marked for reimbursement using the selected ledger's read permissions."""
+    return await _logged_call(
+        ctx, name="list_reimbursable_expenses", scope=SCOPE_MCP_READ,
+        kwargs={"ledger_id": ledger_id, "limit": limit},
+        body=lambda user: asyncio.to_thread(
+            read_tools.list_transactions, user, ledger_id=ledger_id, limit=limit,
+            cursor=cursor, reimbursable_only=True,
+        ),
+    )
+
+
 @mcp.tool()
 async def list_categories(
     ctx: Context, kind: str | None = None, ledger_id: str | None = None
@@ -386,6 +403,87 @@ async def upload_attachment(
     )
 
 
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True))
+async def preview_recording_adjustments(
+    ctx: Context,
+    *,
+    tx_type: Literal["expense", "transfer"],
+    entered_minor: Annotated[int, Field(gt=0, le=9_007_199_254_740_991, strict=True)],
+    financial_details: FinancialDetails,
+) -> dict[str, Any]:
+    """Preview a discount, reimbursement marker or transfer fee without writing. Use amount_minor / 100 as create_transaction amount; its transfer amount is the destination credit."""
+    kwargs = dict(tx_type=tx_type, entered_minor=entered_minor, financial_details=financial_details.model_dump())
+
+    async def body(_user):
+        return preview_recording(tx_type, entered_minor, financial_details)
+
+    return await _logged_call(ctx, name="preview_recording_adjustments", scope=SCOPE_MCP_READ,
+                              kwargs=kwargs, body=body)
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True))
+async def get_settlement(
+    ctx: Context, *, ledger_id: str, original_transaction_id: str,
+) -> dict[str, Any]:
+    """Read an expense's refund and reimbursement allocations, remaining amount and excess in cents."""
+    return await _logged_call(
+        ctx, name="get_settlement", scope=SCOPE_MCP_READ,
+        kwargs={"ledger_id": ledger_id, "original_transaction_id": original_transaction_id},
+        body=lambda user: asyncio.to_thread(read_tools.get_settlement, user, ledger_id, original_transaction_id),
+    )
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True))
+async def get_migration_status(ctx: Context, *, ledger_id: str) -> dict[str, Any]:
+    """Return QianJi migration counts for an owned ledger without disclosing raw source records."""
+    return await _logged_call(
+        ctx, name="get_migration_status", scope=SCOPE_MCP_READ,
+        kwargs={"ledger_id": ledger_id},
+        body=lambda user: asyncio.to_thread(read_tools.get_migration_status, user, ledger_id),
+    )
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True))
+async def get_debt(
+    ctx: Context, *, ledger_id: str, original_transaction_id: str,
+) -> dict[str, Any]:
+    """Read a borrowing or lending principal, its linked payments and outstanding cents."""
+    return await _logged_call(
+        ctx, name="get_debt", scope=SCOPE_MCP_READ,
+        kwargs={"ledger_id": ledger_id, "original_transaction_id": original_transaction_id},
+        body=lambda user: asyncio.to_thread(read_tools.get_debt, user, ledger_id, original_transaction_id),
+    )
+
+
+@mcp.tool()
+async def record_settlement(
+    ctx: Context, *, ledger_id: str, original_transaction_id: str,
+    kind: Literal["refund", "reimbursement_receipt"], amount: PositiveMoney,
+    account_id: str, idempotency_key: str, happened_at: str | None = None,
+) -> dict[str, Any]:
+    """Record cash received for a refund or reimbursement in the original currency. Use a stable idempotency key when retrying."""
+    async def body(user):
+        original = await asyncio.to_thread(
+            read_tools.get_transaction, user, original_transaction_id, ledger_id,
+        )
+        if not original or original["tx_type"] != "expense":
+            raise ValueError("Original expense not found")
+        return await write_tools.create_transaction(
+            user, ledger_id=ledger_id, account_id=account_id, amount=amount,
+            tx_type="income", currency=original.get("currency_code"), happened_at=happened_at,
+            idempotency_key=idempotency_key, exclude_from_stats=True, exclude_from_budget=True,
+            financial_details=FinancialDetails(
+                settlement_kind=kind, original_transaction_id=original_transaction_id,
+            ),
+        )
+
+    return await _logged_call(
+        ctx, name="record_settlement", scope=SCOPE_MCP_WRITE,
+        kwargs={"ledger_id": ledger_id, "original_transaction_id": original_transaction_id, "kind": kind},
+        body=body,
+    )
+
+
 @mcp.tool()
 async def create_transaction(
     ctx: Context, *, amount: PositiveMoney, tx_type: str = "expense", category: str | None = None,
@@ -397,6 +495,7 @@ async def create_transaction(
     from_account: str | None = None, to_account: str | None = None,
     native_amount: PositiveMoney | None = None, exclude_from_stats: bool = False,
     exclude_from_budget: bool = False, idempotency_key: str | None = None,
+    financial_details: FinancialDetails | None = None,
 ) -> dict[str, Any]:
     """Create one expense, income or complete transfer. Supply both from/to accounts for transfers. Prefer stable IDs. Use the same idempotency_key on retries; original times and exchange-rate snapshots are retained. native_amount is the actual settlement in ledger currency. Offset-free timestamps follow Cloud timezone; never append Z to local time. Upload attachments first, then pass ordered file IDs. Multiple ledgers require an explicit ledger_id."""
     kwargs = locals().copy()
@@ -431,6 +530,7 @@ async def update_transaction(
     currency: str | None = None, native_amount: PositiveMoney | None = None,
     exclude_from_stats: bool | None = None, exclude_from_budget: bool | None = None,
     expected_revision: int | None = None,
+    financial_details: FinancialDetails | None = None,
 ) -> dict[str, Any]:
     """Update only supplied transaction fields. Use expected_revision from get_transaction to reject conflicting changes. Complete transfers require both accounts; use ledger_id if sync_id is ambiguous. Omitted/null attachments preserve files; [] clears; an ordered file ID list replaces. Amount corrections preserve the recorded settlement ratio unless native_amount/currency is explicitly supplied."""
     kwargs = locals().copy()

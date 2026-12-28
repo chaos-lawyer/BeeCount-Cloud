@@ -5,6 +5,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
 
+from ..services.financial_details import FinancialDetails
+
 
 def reject_boolean_money(value):
     if isinstance(value, bool):
@@ -19,6 +21,7 @@ PositiveMoney = Annotated[Money, Field(gt=0)]
 class BatchTransactionItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    financial_details: FinancialDetails | None = None
     amount: float = Field(gt=0, allow_inf_nan=False, description="Positive finite amount; numeric strings are accepted")
     tx_type: Literal["expense", "income", "transfer"] = "expense"
     happened_at: str | None = None

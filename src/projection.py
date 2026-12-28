@@ -34,6 +34,8 @@ from .models import (
     UserTagProjection,
 )
 from .services.category_icon import ensure_material_category_icon
+from .services.debts import has_debt_payments, validate_debt
+from .services.settlements import SettlementConflict, has_receipts, validate_receipt
 from .transaction_normalization import normalize_transaction_accounts
 
 logger = logging.getLogger(__name__)
@@ -179,6 +181,8 @@ def upsert_tx(
     source_change_id: int,
     payload: dict[str, Any],
 ) -> None:
+    from .services.financial_details import financial_details_for
+
     payload = normalize_transaction_accounts(payload)
     sync_id = _as_str(payload.get("syncId"))
     if sync_id is None:
@@ -207,6 +211,9 @@ def upsert_tx(
         select(
             ReadTxProjection.created_by_user_id, ReadTxProjection.attachments_json,
             ReadTxProjection.pending_attachment_gc_json, ReadTxProjection.attachment_gc_after,
+            ReadTxProjection.tx_type, ReadTxProjection.financial_details,
+            ReadTxProjection.settlement_origin_id, ReadTxProjection.currency_code,
+            ReadTxProjection.from_account_sync_id, ReadTxProjection.to_account_sync_id,
         ).where(
             ReadTxProjection.ledger_id == ledger_id,
             ReadTxProjection.sync_id == sync_id,
@@ -229,6 +236,8 @@ def upsert_tx(
             deadline = datetime.now(timezone.utc) + timedelta(days=1)
     payload_creator = _as_str(payload.get("createdByUserId"))
 
+    details = financial_details_for(tx_type, payload.get("financialDetails"), payload.get("amount"))
+    origin_id = details.get("original_transaction_id") if details else None
     values = {
         "ledger_id": ledger_id,
         "sync_id": sync_id,
@@ -251,6 +260,8 @@ def upsert_tx(
         "tags_csv": tags_csv,
         "tag_sync_ids_json": tag_sync_ids_json,
         "attachments_json": attachments_json,
+        "financial_details": details,
+        "settlement_origin_id": origin_id,
         "pending_attachment_gc_json": json.dumps(hold) if hold else None,
         "attachment_gc_after": deadline,
         "tx_index": _as_int(payload.get("txIndex") or payload.get("tx_index"), default=0),
@@ -284,6 +295,24 @@ def upsert_tx(
             values[id_key] = _resolve_account_sync_id_by_name(
                 db, user_id=user_id, name=values[name_key]
             )
+    validate_debt(db, ledger_id, sync_id, existing, values)
+    if origin_id:
+        validate_receipt(db, ledger_id, sync_id, values)
+    if existing and existing.settlement_origin_id and (
+        existing.settlement_origin_id != origin_id
+        or (existing.financial_details or {}).get("settlement_kind") != (details or {}).get("settlement_kind")
+    ):
+        raise SettlementConflict("reverse the receipt before changing its link")
+    if existing and existing.tx_type == "expense":
+        if (tx_type != "expense" or (
+            (existing.currency_code or db.get(Ledger, ledger_id).currency or "CNY").upper()
+            != (values["currency_code"] or db.get(Ledger, ledger_id).currency or "CNY").upper()
+        )) and has_receipts(db, ledger_id, sync_id):
+            raise SettlementConflict("reverse linked receipts before changing the original type or currency")
+        if ((existing.financial_details or {}).get("reimbursable")
+                and not (details or {}).get("reimbursable")
+                and has_receipts(db, ledger_id, sync_id, reimbursement_only=True)):
+            raise SettlementConflict("reverse reimbursement receipts before unmarking the original")
 
     _upsert(db, ReadTxProjection, ("ledger_id", "sync_id"), values)
 
@@ -490,6 +519,8 @@ def delete_entity(
 
 
 def delete_tx(db: Session, *, ledger_id: str, sync_id: str) -> None:
+    if has_receipts(db, ledger_id, sync_id) or has_debt_payments(db, ledger_id, sync_id):
+        raise SettlementConflict("reverse linked receipts before removing the original")
     delete_entity(db, ReadTxProjection, ledger_id=ledger_id, sync_id=sync_id)
 
 
@@ -721,15 +752,6 @@ def rebuild_from_snapshot(
     """
     _truncate_ledger(db, ledger_id)
 
-    for item in snapshot.get("items") or []:
-        if isinstance(item, dict):
-            upsert_tx(
-                db,
-                ledger_id=ledger_id,
-                user_id=user_id,
-                source_change_id=source_change_id,
-                payload=item,
-            )
     existing_exclude_by_sync_id: dict[str, bool] = {
         sync_id: bool(exclude_flag)
         for sync_id, exclude_flag in db.execute(
@@ -761,6 +783,19 @@ def rebuild_from_snapshot(
                 source_change_id=source_change_id,
                 payload=account_payload,
             )
+    # Restore accounts and originating expenses before validating linked receipts.
+    items = [item for item in snapshot.get("items") or [] if isinstance(item, dict)]
+    for item in sorted(items, key=lambda row: bool(
+        isinstance(row.get("financialDetails"), dict)
+        and (row["financialDetails"].get("original_transaction_id") or row["financialDetails"].get("debt_origin_id"))
+    )):
+        upsert_tx(
+            db,
+            ledger_id=ledger_id,
+            user_id=user_id,
+            source_change_id=source_change_id,
+            payload=item,
+        )
     for item in snapshot.get("categories") or []:
         if isinstance(item, dict):
             upsert_category(

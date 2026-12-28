@@ -321,6 +321,21 @@ class Ledger(Base):
     )
 
 
+class QianJiMigrationRecord(Base):
+    """Retain the source even when it did not produce a cash posting."""
+
+    __tablename__ = "qianji_migration_records"
+
+    ledger_id: Mapped[str] = mapped_column(
+        ForeignKey("ledgers.id", ondelete="CASCADE"), primary_key=True,
+    )
+    source_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    source_kind: Mapped[str] = mapped_column(String(32))
+    disposition: Mapped[str] = mapped_column(String(16))
+    tx_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    raw: Mapped[dict] = mapped_column(JSON)
+
+
 class LedgerMember(Base):
     __tablename__ = "ledger_members"
 
@@ -608,6 +623,8 @@ class ReadTxProjection(Base):
     tags_csv: Mapped[str | None] = mapped_column(Text, nullable=True)
     tag_sync_ids_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     attachments_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    financial_details: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    settlement_origin_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # Files temporarily absent while a device is still uploading the rest of this transaction.
     pending_attachment_gc_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     attachment_gc_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
@@ -646,6 +663,11 @@ Index(
     "ix_read_tx_ledger_account",
     ReadTxProjection.ledger_id,
     ReadTxProjection.account_sync_id,
+)
+Index(
+    "ix_read_tx_settlement_origin",
+    ReadTxProjection.ledger_id,
+    ReadTxProjection.settlement_origin_id,
 )
 # workspace/transactions 跨账本查询 —— 只按 user_id 过滤
 Index(
@@ -938,3 +960,14 @@ class WebSocketFrame(Base):
     user_id: Mapped[str] = mapped_column(String(36))
     payload: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class AnnualReminder(Base):
+    """Only the latest year is needed. No ledger identifiers or financial data."""
+    __tablename__ = "annual_reminders"
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    muted: Mapped[bool] = mapped_column(Boolean, server_default=false())
+    shown_year: Mapped[int] = mapped_column(Integer, server_default="0")
+    shown_at: Mapped[int] = mapped_column(BigInteger, server_default="0")
+    viewed_year: Mapped[int] = mapped_column(Integer, server_default="0")
+    hidden_year: Mapped[int] = mapped_column(Integer, server_default="0")

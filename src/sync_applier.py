@@ -201,6 +201,7 @@ _LEDGER_MERGE_SPECS: dict[str, _MergeSpec] = {
         ("tags", "tags_csv"),
         ("tagIds", "tag_sync_ids_json", _json_loads_safe),
         ("attachments", "attachments_json", _json_loads_safe),
+        ("financialDetails", "financial_details"),
         ("txIndex", "tx_index"),
         ("createdByUserId", "created_by_user_id"),
         # 共享账本 Phase 1:updatedByUserId 也回写到 projection,作为
@@ -505,6 +506,8 @@ def merge_with_existing(
         # one relationship: a names-only client must not retain obsolete IDs.
         if "note" in payload:
             merged["note"] = payload["note"]
+        if "financialDetails" in payload:
+            merged["financialDetails"] = payload["financialDetails"]
         if "tags" in payload or "tagIds" in payload:
             merged["tags"] = payload.get("tags")
             merged["tagIds"] = payload.get("tagIds")

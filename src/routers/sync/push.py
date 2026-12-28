@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
+
 from starlette.concurrency import run_in_threadpool
 
 from ...concurrency import lock_sync_writer
@@ -13,6 +15,8 @@ from ...models import SyncOperationReceipt, TransactionMoveRetirement
 from ...recurring_handoff import check_mobile_push
 from ...schemas import SyncChangeOut, SyncPushItemResult
 from ...services.category_icon import ensure_material_category_icon
+from ...services.financial_details import financial_details_for
+from ...services.settlements import SettlementConflict
 from ...services.sync_health import observe_server_errors, record_failure, record_recovery
 from ...sync_applier import (
     CategoryIntegrityError,
@@ -430,6 +434,26 @@ async def _push_for_device(
             else:
                 change.payload = {**_winner(db, latest_entity_change, ledger).payload, **patch}
 
+        if ledger is not None and change.entity_type == "transaction" and change.action == "upsert":
+            candidate = merge_with_existing(
+                db, "transaction", ledger.id, change.entity_sync_id, change.payload,
+            )
+            if "financialDetails" in candidate:
+                try:
+                    detail = financial_details_for(
+                        candidate.get("txType") or candidate.get("tx_type") or candidate.get("type", "expense"),
+                        candidate["financialDetails"], candidate.get("amount"),
+                    )
+                except ValueError:
+                    receipt.reason = "invalid_financial_details"
+                    rejected += 1
+                    continue
+                if "financialDetails" in change.payload or (detail and detail.get("settlement_kind")):
+                    change.payload["financialDetails"] = detail
+                if detail and detail.get("settlement_kind"):
+                    change.payload["excludeFromStats"] = True
+                    change.payload["excludeFromBudget"] = True
+
         if is_user_global:
             # issue #126: 分类 upsert 完整性校验与默认 Material 图标兜底。
             # 必须在幂等回放（previous）、删除冲突（entity_deleted）、LWW 与
@@ -558,31 +582,33 @@ async def _push_for_device(
                 updated_by_device_id=req.device_id,
                 updated_by_user_id=current_user.id,
             )
-            db.add(row_change)
-            db.flush()
-            # 方案 B:projection 随 push 同事务刷新。不再写 ledger_snapshot 行。
-            if change.entity_type in INDIVIDUAL_ENTITY_TYPES:
-                try:
-                    apply_change_to_projection(
-                        db,
-                        ledger_id=ledger.id,
-                        ledger_owner_id=ledger.user_id,
-                        change=row_change,
-                    )
-                except Exception:
-                    # 批量 push 里一条坏 change 炸了要看得到是哪一条;不然 500 只见
-                    # generic Internal server error,得上生产日志面板才能查。
-                    logger.exception(
-                        "sync.push.apply_failed entity=%s action=%s ledger=%s sync_id=%s "
-                        "change_id=%d payload=%s",
-                        change.entity_type,
-                        change.action,
-                        change.ledger_id,
-                        change.entity_sync_id,
-                        row_change.change_id,
-                        change.payload,
-                    )
-                    raise
+            try:
+                transaction_savepoint = db.begin_nested() if change.entity_type == "transaction" else nullcontext()
+                with transaction_savepoint:
+                    db.add(row_change)
+                    db.flush()
+                    if change.entity_type in INDIVIDUAL_ENTITY_TYPES:
+                        apply_change_to_projection(
+                            db,
+                            ledger_id=ledger.id,
+                            ledger_owner_id=ledger.user_id,
+                            change=row_change,
+                        )
+            except SettlementConflict:
+                rejected += 1
+                conflict_count += 1
+                receipt.status = "conflict"
+                receipt.reason = "settlement_conflict"
+                if req.return_results and latest_entity_change is not None:
+                    receipt.change_id = latest_entity_change.change_id
+                    receipt.winner = _winner(db, latest_entity_change, ledger)
+                continue
+            except Exception:
+                logger.exception(
+                    "sync.push.apply_failed entity=%s action=%s ledger=%s sync_id=%s",
+                    change.entity_type, change.action, change.ledger_id, change.entity_sync_id,
+                )
+                raise
             touched_ledgers[ledger.external_id] = ledger.id
 
         if change.operation_id:

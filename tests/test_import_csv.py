@@ -93,6 +93,341 @@ def _clear_cache():
     clear_all()
 
 
+def test_qianji_preview_authenticates_and_does_not_add_ledger_transactions():
+    client = _make_client()
+    token = _login(client)
+    ledger_id = _make_ledger(client, token)
+    source = [
+        {"key": "original", "type": "Spend", "money": 100, "currency": "CNY",
+         "date": "2026-03-01 12:00:00", "asset": 1},
+        {"key": "refund", "type": "Refund", "money": 30, "currency": "CNY",
+         "date": "2026-04-01 12:00:00", "asset": 2, "sourceid": "original"},
+    ]
+    path = "/api/v1/import/qianji/preview"
+    files = {"file": ("book.txt", json.dumps(source).encode(), "application/json")}
+    assert client.post(path, files=files, data={"ledger_name": "Test"}).status_code == 401
+
+    headers = {"Authorization": f"Bearer {token}"}
+    preview = client.post(path, headers=headers, files=files, data={"ledger_name": "Test"})
+    assert preview.status_code == 200
+    assert preview.json() == {"ledgers": {"Test": {
+        "source_records": 2,
+        "by_source_type": {"Refund": 1, "Spend": 1},
+        "by_disposition": {"ready": 2, "clearing": 0, "history": 0},
+        "linked_adjustments": 1,
+        "unlinked_adjustments": 0,
+        "excess_adjustment_groups": 0,
+    }}}
+    transactions = client.get(f"/api/v1/read/ledgers/{ledger_id}/transactions", headers=headers)
+    assert transactions.status_code == 200
+    assert transactions.json() == []
+
+
+def test_recording_financial_details_survive_web_reads_and_full_sync():
+    client = _make_client()
+    token = _login(client)
+    ledger_id = _make_ledger(client, token)
+    headers = {"Authorization": f"Bearer {token}"}
+    path = f"/api/v1/write/ledgers/{ledger_id}/transactions"
+    original = client.post(path, headers=headers, json={
+        "base_change_id": 0, "tx_type": "expense", "amount": 95,
+        "happened_at": "2026-03-01T04:00:00Z",
+        "financial_details": {"reimbursable": True, "discount_minor": 500},
+    })
+    assert original.status_code == 200
+    tx_id = original.json()["entity_id"]
+    updated = client.patch(f"{path}/{tx_id}", headers=headers, json={
+        "base_change_id": original.json()["new_change_id"], "note": "older editor",
+    })
+    assert updated.status_code == 200
+    read = client.get(f"/api/v1/read/ledgers/{ledger_id}/transactions", headers=headers)
+    assert read.json()[0]["amount"] == 95
+    assert read.json()[0]["financial_details"]["discount_minor"] == 500
+    assert read.json()[0]["financial_details"]["reimbursable"] is True
+    full = client.get("/api/v1/sync/full", params={"ledger_id": ledger_id}, headers=headers)
+    assert full.status_code == 200
+    snapshot = json.loads(full.json()["snapshot"]["payload"]["content"])
+    assert snapshot["items"][0]["financialDetails"]["discount_minor"] == 500
+
+    cleared = client.patch(f"{path}/{tx_id}", headers=headers, json={
+        "base_change_id": updated.json()["new_change_id"], "financial_details": None,
+    })
+    assert cleared.status_code == 200
+    final = client.get(f"/api/v1/read/ledgers/{ledger_id}/transactions", headers=headers)
+    assert final.json()[0]["financial_details"] is None
+
+
+def test_adjusted_transfer_keeps_distinct_debit_and_credit():
+    client = _make_client()
+    token = _login(client)
+    ledger_id = _make_ledger(client, token)
+    headers = {"Authorization": f"Bearer {token}"}
+    account_ids = {}
+    for name in ("Cash", "Credit"):
+        result = client.post(
+            f"/api/v1/write/ledgers/{ledger_id}/accounts", headers=headers,
+            json={"base_change_id": 0, "name": name, "currency": "CNY", "account_type": "cash"},
+        )
+        assert result.status_code == 200
+        account_ids[name] = result.json()["entity_id"]
+
+    tx = {
+        "base_change_id": 0, "tx_type": "transfer", "amount": 1000,
+        "happened_at": "2026-03-01T04:00:00Z",
+        "from_account_id": account_ids["Cash"], "to_account_id": account_ids["Credit"],
+        "financial_details": {"fee_minor": 100, "discount_minor": 400},
+    }
+    endpoint = f"/api/v1/write/ledgers/{ledger_id}/transactions"
+    assert client.post(endpoint, headers=headers, json=tx).status_code == 200
+    invalid = {**tx, "financial_details": {"discount_minor": 100001}}
+    assert client.post(endpoint, headers=headers, json=invalid).status_code == 422
+    result = client.get("/api/v1/read/workspace/accounts", headers=headers)
+    assert result.status_code == 200
+    balances = {item["name"]: item["balance"] for item in result.json()}
+    assert balances == {"Cash": -997.0, "Credit": 1000.0}
+
+
+def test_linked_receipts_record_actual_cash_and_allocate_once():
+    client = _make_client()
+    token = _login(client)
+    ledger_id = _make_ledger(client, token)
+    headers = {"Authorization": f"Bearer {token}"}
+    write_path = f"/api/v1/write/ledgers/{ledger_id}"
+    read_path = f"/api/v1/read/ledgers/{ledger_id}"
+    account = client.post(f"{write_path}/accounts", headers=headers, json={
+        "base_change_id": 0, "name": "Cash", "currency": "CNY", "account_type": "cash",
+    })
+    assert account.status_code == 200
+    cash_id = account.json()["entity_id"]
+    expense = client.post(f"{write_path}/transactions", headers=headers, json={
+        "base_change_id": 0, "tx_type": "expense", "amount": 100,
+        "happened_at": "2026-03-01T04:00:00Z", "account_id": cash_id,
+        "financial_details": {"reimbursable": True},
+    })
+    assert expense.status_code == 200, expense.text
+    original_id = expense.json()["entity_id"]
+
+    def receipt(kind, amount, when, account_id=cash_id):
+        return client.post(f"{write_path}/transactions", headers=headers, json={
+            "base_change_id": 0, "tx_type": "income", "amount": amount,
+            "happened_at": when, "account_id": account_id,
+            "financial_details": {"settlement_kind": kind, "original_transaction_id": original_id},
+        })
+
+    assert receipt("refund", 30, "2026-04-01T04:00:00Z", None).status_code == 409
+    assert receipt("refund", 30, "2026-04-01T04:00:00Z").status_code == 200
+    assert receipt("reimbursement_receipt", 40, "2026-05-01T04:00:00Z").status_code == 200
+    summary_url = f"{read_path}/transactions/{original_id}/settlement"
+    summary = client.get(summary_url, headers=headers).json()
+    assert (summary["received_minor"], summary["remaining_minor"], summary["excess_minor"]) == (7000, 3000, 0)
+    assert client.get(read_path, headers=headers).json()["expense_total"] == 0
+
+    expense_url = f"{write_path}/transactions/{original_id}"
+    closed = client.patch(expense_url, headers=headers, json={
+        "base_change_id": expense.json()["new_change_id"],
+        "financial_details": {"reimbursable": True, "reimbursement_closed": True},
+    })
+    assert closed.status_code == 200, closed.text
+    assert client.get(read_path, headers=headers).json()["expense_total"] == 30
+    assert receipt("refund", 45, "2026-06-01T04:00:00Z").status_code == 200
+    summary = client.get(summary_url, headers=headers).json()
+    assert [r["applied_minor"] for r in summary["receipts"]] == [3000, 4000, 3000]
+    assert summary["excess_minor"] == 1500
+    totals = client.get(read_path, headers=headers).json()
+    assert (totals["income_total"], totals["expense_total"]) == (15, 0)
+    assert client.get("/api/v1/read/workspace/accounts", headers=headers).json()[0]["balance"] == 15
+    assert client.request("DELETE", expense_url, headers=headers, json={
+        "base_change_id": closed.json()["new_change_id"],
+    }).status_code == 409
+
+
+def test_reimbursement_views_follow_app_push_and_keep_refunds_separate():
+    client = _make_client()
+    token = _login(client)
+    ledger_id = _make_ledger(client, token)
+    headers = {"Authorization": f"Bearer {token}"}
+    write = f"/api/v1/write/ledgers/{ledger_id}"
+    read = f"/api/v1/read/ledgers/{ledger_id}/transactions"
+    account = client.post(f"{write}/accounts", headers=headers, json={
+        "base_change_id": 0, "name": "Cash", "currency": "CNY", "account_type": "cash",
+    }).json()["entity_id"]
+    mobile = client.post("/api/v1/auth/login", json={
+        "email": "imp@test.com", "password": "Pa$$word1!",
+        "device_id": "d-reimbursement", "client_type": "app", "platform": "android",
+    })
+    assert mobile.status_code == 200, mobile.text
+    mobile_headers = {"Authorization": f"Bearer {mobile.json()['access_token']}"}
+
+    def push(sync_id, kind, amount, when, details, action="upsert"):
+        result = client.post("/api/v1/sync/push", headers=mobile_headers, json={
+            "device_id": "d-reimbursement", "return_results": True,
+            "changes": [{
+                "ledger_id": ledger_id, "entity_type": "transaction", "action": action,
+                "entity_sync_id": sync_id, "updated_at": when,
+                "payload": {"syncId": sync_id, "type": kind, "amount": amount,
+                            "happenedAt": when, "accountId": account, "financialDetails": details},
+            }],
+        })
+        assert result.status_code == 200 and result.json()["accepted"] == 1, result.text
+
+    def ids(view=None):
+        response = client.get(read, params={"reimbursement": view} if view else {}, headers=headers)
+        assert response.status_code == 200, response.text
+        return [row["id"] for row in response.json()]
+
+    origin = {"reimbursable": True}
+    receipt = {"settlement_kind": "reimbursement_receipt", "original_transaction_id": "advance"}
+    refund = {**receipt, "settlement_kind": "refund"}
+    push("advance", "expense", 100, "2026-03-01T04:00:00Z", origin)
+    push("refund", "income", 30, "2026-04-01T04:00:00Z", refund)
+    push("partial", "income", 60, "2026-04-02T04:00:00Z", receipt)
+    assert ids("pending") == ["advance"]
+    assert ids("closed") == []
+    assert ids("receipts") == ["partial"]
+    assert ids() == ["partial", "refund", "advance"]
+
+    pulled = client.get("/api/v1/sync/pull", params={"since": 0}, headers=mobile_headers)
+    assert pulled.status_code == 200, pulled.text
+    details = {
+        change["entity_sync_id"]: change["payload"].get("financialDetails")
+        for change in pulled.json()["changes"] if change["entity_type"] == "transaction"
+    }
+    assert details["advance"]["reimbursable"] is True
+    assert details["partial"]["original_transaction_id"] == "advance"
+    assert details["partial"]["settlement_kind"] == "reimbursement_receipt"
+
+    push("rest", "income", 10, "2026-05-01T04:00:00Z", receipt)
+    assert ids("pending") == []
+    assert ids("closed") == ["advance"]
+    assert ids("receipts") == ["rest", "partial"]
+    push("rest", "income", 10, "2026-05-02T04:00:00Z", receipt, action="delete")
+    assert ids("pending") == ["advance"]
+
+
+def test_qianji_apply_posts_receipts_and_clearing_once_and_archives_zero_amount():
+    client = _make_client()
+    token = _login(client)
+    ledger_id = _make_ledger(client, token)
+    headers = {"Authorization": f"Bearer {token}"}
+    base = {"currency": "CNY", "date": "2026-03-01 12:00:00", "category": "餐饮"}
+    source = [
+        {**base, "key": "paid", "type": "Reimburse record", "money": 40,
+         "asset": 2, "sourceid": "original"},
+        {**base, "key": "original", "type": "Reimburse", "money": 100, "asset": 1},
+        {**base, "key": "zero", "type": "Reimburse record", "money": 0,
+         "asset": 2, "sourceid": "original"},
+        {**base, "key": "clearing", "type": "Repayment", "money": 20, "from": 1},
+    ]
+    review = {"imp": {"此轮暂缓笔数": len(source), "暂缓交易": [
+        {"钱迹原始记录": row} for row in source
+    ]}}
+
+    def apply():
+        return client.post("/api/v1/import/qianji/apply", headers=headers,
+                           files={"file": ("review.json", json.dumps(review), "application/json")})
+
+    result = apply()
+    assert result.status_code == 200, (result.status_code, result.json())
+    outcome = result.json()["ledgers"]["imp"]
+    assert (outcome["created"], outcome["clearing"], outcome["history"]) == (3, 1, 1)
+    retry = apply()
+    assert retry.status_code == 200
+    assert retry.json()["ledgers"]["imp"]["already_processed"] == 4
+    assert retry.json()["ledgers"]["imp"]["new_change_id"] == outcome["new_change_id"]
+    archive = client.get(f"/api/v1/import/qianji/history/{ledger_id}", headers=headers).json()["records"]
+    archived = {row["id"]: row for row in archive}
+    assert archived["zero"]["disposition"] == "history"
+    assert archived["zero"]["transaction_id"] is None
+    original = archived["original"]["transaction_id"]
+    totals = client.get(f"/api/v1/read/ledgers/{ledger_id}/transactions/{original}/settlement",
+                        headers=headers).json()
+    assert (totals["received_minor"], totals["remaining_minor"]) == (4000, 6000)
+    accounts = client.get("/api/v1/read/workspace/accounts", headers=headers).json()
+    clearing = next(row for row in accounts if row["name"] == "钱迹迁移清算")
+    assert clearing["balance"] == 20
+    assert clearing["exclude_from_total"] is True
+
+
+def test_linked_debt_transfers_cap_principal_and_keep_fees_separate():
+    client = _make_client()
+    token = _login(client)
+    ledger_id = _make_ledger(client, token)
+    headers = {"Authorization": f"Bearer {token}"}
+    write = f"/api/v1/write/ledgers/{ledger_id}"
+    read = f"/api/v1/read/ledgers/{ledger_id}"
+    ids = {}
+    for name, kind in [("Cash", "cash"), ("Personal loan", "loan")]:
+        account = client.post(f"{write}/accounts", headers=headers, json={
+            "base_change_id": 0, "name": name, "currency": "CNY", "account_type": kind,
+        })
+        assert account.status_code == 200
+        ids[kind] = account.json()["entity_id"]
+
+    def transfer(amount, kind, source, destination, **fields):
+        return client.post(f"{write}/transactions", headers=headers, json={
+            "base_change_id": 0, "tx_type": "transfer", "amount": amount,
+            "happened_at": "2026-03-01T04:00:00Z",
+            "from_account_id": ids[source], "to_account_id": ids[destination],
+            "financial_details": {"debt_kind": kind, **fields},
+        })
+
+    loan = transfer(100, "borrow", "loan", "cash")
+    assert loan.status_code == 200, loan.json()
+    loan_id = loan.json()["entity_id"]
+    payment = transfer(40, "repay", "cash", "loan", debt_origin_id=loan_id, fee_minor=100)
+    assert payment.status_code == 200, payment.json()
+    assert transfer(61, "repay", "cash", "loan", debt_origin_id=loan_id).status_code == 409
+    assert transfer(10, "repay", "loan", "cash", debt_origin_id=loan_id).status_code == 409
+    assert transfer(10, "collect", "loan", "cash", debt_origin_id=loan_id).status_code == 409
+    result = client.get(f"{read}/transactions/{loan_id}/debt", headers=headers).json()
+    assert (result["principal_minor"], result["paid_minor"], result["remaining_minor"]) == (10000, 4000, 6000)
+    assert client.get(read, headers=headers).json()["expense_total"] == 1
+    balances = client.get("/api/v1/read/workspace/accounts", headers=headers).json()
+    assert {row["name"]: row["balance"] for row in balances} == {"Cash": 59, "Personal loan": -60}
+
+
+def test_mobile_settlement_conflict_does_not_rollback_valid_push_rows():
+    client = _make_client()
+    token = _login(client)
+    ledger_id = _make_ledger(client, token)
+    headers = {"Authorization": f"Bearer {token}"}
+    write = f"/api/v1/write/ledgers/{ledger_id}"
+    account = client.post(f"{write}/accounts", headers=headers, json={
+        "base_change_id": 0, "name": "Cash", "currency": "CNY", "account_type": "cash",
+    }).json()["entity_id"]
+    origin = client.post(f"{write}/transactions", headers=headers, json={
+        "base_change_id": 0, "tx_type": "expense", "amount": 100, "account_id": account,
+        "happened_at": "2026-03-01T04:00:00Z",
+    }).json()["entity_id"]
+    now = "2026-04-01T04:00:00Z"
+    common = {"ledger_id": ledger_id, "entity_type": "transaction", "action": "upsert", "updated_at": now}
+    mobile = client.post("/api/v1/auth/login", json={
+        "email": "imp@test.com", "password": "Pa$$word1!",
+        "device_id": "d-mobile-test", "client_type": "app",
+    })
+    assert mobile.status_code == 200
+    mobile_headers = {"Authorization": f"Bearer {mobile.json()['access_token']}"}
+    response = client.post("/api/v1/sync/push", headers=mobile_headers, json={
+        "device_id": "d-mobile-test",
+        "return_results": True,
+        "changes": [
+            {**common, "entity_sync_id": sync_id, "payload": {
+                "syncId": sync_id, "type": "income", "amount": 20,
+                "accountId": account, "happenedAt": now,
+                "financialDetails": {"settlement_kind": "refund", "original_transaction_id": original},
+            }}
+            for sync_id, original in [("orphan", "missing"), ("receipt", origin)]
+        ],
+    })
+    assert response.status_code == 200, response.json()
+    result = response.json()
+    assert result["accepted"] == 1
+    assert result["rejected"] == 1
+    assert result["results"][0]["reason"] == "settlement_conflict"
+    read = f"/api/v1/read/ledgers/{ledger_id}/transactions/{origin}/settlement"
+    assert client.get(read, headers=headers).json()["remaining_minor"] == 8000
+
+
 # ──────────────────── unit: parsers ────────────────────
 
 

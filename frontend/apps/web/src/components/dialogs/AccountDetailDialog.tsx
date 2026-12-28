@@ -15,7 +15,7 @@ import {
 } from '@beecount/ui'
 import {
   ACCOUNT_TYPE_COLORS,
-  ACCOUNT_TYPE_ICON_URL,
+  AccountIcon,
   TransactionList,
   creditCardAmounts,
   formatCreditCycleRange,
@@ -101,7 +101,6 @@ export function AccountDetailDialog({
 
   const isCreditCard = (account?.account_type || '') === 'credit_card'
   const accountType = account?.account_type || ''
-  const accountIconUrl = ACCOUNT_TYPE_ICON_URL[accountType] || ACCOUNT_TYPE_ICON_URL.other
   const accountColor = ACCOUNT_TYPE_COLORS[accountType] || '#64748b'
   const accountTypeKey = accountType ? `accountType.${accountType}` : ''
   const translatedType = accountTypeKey ? t(accountTypeKey) : ''
@@ -121,14 +120,7 @@ export function AccountDetailDialog({
                   border: `1px solid ${accountColor}40`,
                 }}
               >
-                <img
-                  src={accountIconUrl}
-                  alt=""
-                  width={18}
-                  height={18}
-                  className="block select-none"
-                  draggable={false}
-                />
+                <AccountIcon type={accountType} name={account.name} bankName={account.bank_name} size={20} />
               </span>
             ) : null}
             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
