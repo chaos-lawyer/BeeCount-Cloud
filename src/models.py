@@ -669,6 +669,13 @@ Index(
     ReadTxProjection.ledger_id,
     ReadTxProjection.settlement_origin_id,
 )
+Index(
+    "ix_read_tx_settlement_origin_time",
+    ReadTxProjection.ledger_id,
+    ReadTxProjection.settlement_origin_id,
+    ReadTxProjection.happened_at,
+    ReadTxProjection.sync_id,
+)
 # workspace/transactions 跨账本查询 —— 只按 user_id 过滤
 Index(
     "ix_read_tx_user_time",

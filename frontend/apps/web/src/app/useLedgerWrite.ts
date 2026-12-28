@@ -1,6 +1,6 @@
 import { useCallback } from 'react'
 
-import { ApiError, fetchReadLedgerDetail } from '@beecount/api-client'
+import { ApiError, fetchLedgerChangeId } from '@beecount/api-client'
 
 import { useAuth } from '../context/AuthContext'
 
@@ -16,16 +16,13 @@ import { useAuth } from '../context/AuthContext'
  *
  * 为什么不缓存 baseChangeId 到 context:
  *   服务端 change_id 是单调递增 u64,WS 推送 / 另一个标签页的写入都会让它变。
- *   每次写前现抓一次比同步一份 stale state 简单,fetchReadLedgerDetail 轻量。
+ *   每次写前只读取最新变更 ID，避免查询账本收支汇总。
  */
 export function useLedgerWrite() {
   const { token } = useAuth()
 
   const fetchBase = useCallback(
-    async (ledgerId: string): Promise<number> => {
-      const detail = await fetchReadLedgerDetail(token, ledgerId)
-      return detail.source_change_id
-    },
+    (ledgerId: string) => fetchLedgerChangeId(token, ledgerId),
     [token]
   )
 

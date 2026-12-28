@@ -222,7 +222,7 @@ def test_alembic_0029_upgrade_downgrade(monkeypatch, tmp_path):
     cfg.set_main_option("sqlalchemy.url", db_url)
 
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["0031_merge_finance_and_reminders"]
+    assert script.get_heads() == ["0032_settlement_receipt_index"]
     rev_0029 = script.get_revision("0029_account_exclude_from_total")
     assert rev_0029 is not None
     assert rev_0029.down_revision == "0028_account_billing_day_rule"
@@ -292,6 +292,17 @@ def test_alembic_0029_upgrade_downgrade(monkeypatch, tmp_path):
         tx_columns = {c["name"] for c in sa.inspect(engine).get_columns("read_tx_projection")}
         assert "financial_details" in tx_columns
         assert sa.inspect(engine).has_table("annual_reminders")
+        index_name = "ix_read_tx_settlement_origin_time"
+        indexes = {
+            index["name"]: index["column_names"]
+            for index in sa.inspect(engine).get_indexes("read_tx_projection")
+        }
+        assert indexes[index_name] == ["ledger_id", "settlement_origin_id", "happened_at", "sync_id"]
+
+        alembic_command.downgrade(cfg, "0031_merge_finance_and_reminders")
+        prior_indexes = {index["name"] for index in sa.inspect(engine).get_indexes("read_tx_projection")}
+        assert index_name not in prior_indexes
+        assert "ix_read_tx_settlement_origin" in prior_indexes
     finally:
         engine.dispose()
 
@@ -308,7 +319,7 @@ def test_alembic_merges_released_finance_and_reminders(monkeypatch, tmp_path, st
     reminders = "0030_annual_reminders"
     starting_revision = reminders if starting_schema == "reminders" else finance
     if starting_schema == "former_linear":
-        alembic_command.upgrade(cfg, "heads")
+        alembic_command.upgrade(cfg, "0031_merge_finance_and_reminders")
         # The previous build installed both schemas and recorded only finance.
         alembic_command.stamp(cfg, finance, purge=True)
     else:
@@ -333,7 +344,7 @@ def test_alembic_merges_released_finance_and_reminders(monkeypatch, tmp_path, st
         assert "financial_details" in {column["name"] for column in schema.get_columns("read_tx_projection")}
         with engine.connect() as conn:
             assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-                "0031_merge_finance_and_reminders"
+                "0032_settlement_receipt_index"
             )
             if starting_schema != "finance":
                 assert conn.execute(text("SELECT shown_year FROM annual_reminders")).scalar_one() == 2026

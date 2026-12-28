@@ -43,6 +43,14 @@ export async function fetchReadLedgerDetail(token: string, ledgerId: string): Pr
   return authedGet<ReadLedgerDetail>(`/read/ledgers/${encodeURIComponent(ledgerId)}`, token)
 }
 
+export async function fetchLedgerChangeId(token: string, ledgerId: string): Promise<number> {
+  const result = await authedGet<{ source_change_id: number }>(
+    `/read/ledgers/${encodeURIComponent(ledgerId)}/change-id`,
+    token
+  )
+  return result.source_change_id
+}
+
 export async function fetchReadTransactions(
   token: string,
   ledgerId: string,

@@ -19,9 +19,11 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from src.config import get_settings
 from src.database import Base, get_db
 from src.main import app
 from src.models import SyncChange, User, UserAccountProjection
+from src.routers.read import ledgers as read_ledgers
 
 
 def _make_client():
@@ -351,7 +353,7 @@ def test_web_create_account_with_hidden():
         app.dependency_overrides.clear()
 
 
-def test_web_update_account_toggles_hidden_and_syncs_to_app():
+def test_web_update_account_toggles_hidden_and_syncs_to_app(monkeypatch):
     """PATCH hidden=true → snapshot 变更落投影 + 反向发射 SyncChange(payload 带
     hidden,键名跟 App serializeAccount 对齐)→ App 端正常 /sync/pull 收敛。"""
     client, TS = _make_client()
@@ -367,12 +369,33 @@ def test_web_update_account_toggles_hidden_and_syncs_to_app():
               {"syncId": "acc-w2", "name": "旧卡", "type": "cash", "currency": "CNY"},
               device_id="d-app")
 
+        ledger_path = "/api/v1/read/ledgers/lgw2"
+        detail = client.get(ledger_path, headers=hdr_web)
+        assert detail.status_code == 200, detail.text
+
+        def fail_if_aggregated(*args, **kwargs):
+            raise AssertionError("Reading the change ID must not aggregate the ledger")
+
+        monkeypatch.setattr(read_ledgers, "_projection_totals", fail_if_aggregated)
+        monkeypatch.setattr(get_settings(), "strict_base_change_id", True)
+        change_id_response = client.get(f"{ledger_path}/change-id", headers=hdr_web)
+        assert change_id_response.status_code == 200, change_id_response.text
+        base_change_id = detail.json()["source_change_id"]
+        assert change_id_response.json() == {"source_change_id": base_change_id}
+        outsider = _login(client, "hiddenw2-outsider@t.com", client_type="web")
+        denied = client.get(f"{ledger_path}/change-id", headers={"Authorization": f"Bearer {outsider}"})
+        assert denied.status_code == 404, denied.text
+
         r = client.patch(
             "/api/v1/write/ledgers/lgw2/accounts/acc-w2",
             headers=hdr_web,
-            json={"base_change_id": 0, "hidden": True},
+            json={"base_change_id": base_change_id, "hidden": True},
         )
         assert r.status_code == 200, r.text
+        after = client.get(f"{ledger_path}/change-id", headers=hdr_web)
+        assert after.status_code == 200, after.text
+        # Editing an account emits a user-global change, so the ledger cursor stays put.
+        assert after.json() == {"source_change_id": base_change_id}
 
         row = _account_row(TS, "hiddenw2@t.com", "acc-w2")
         assert row.hidden is True

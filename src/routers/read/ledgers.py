@@ -213,6 +213,22 @@ def get_ledger_stats(
     }
 
 
+@router.get("/ledgers/{ledger_external_id}/change-id")
+def get_ledger_change_id(
+    ledger_external_id: str,
+    _scopes: set[str] = Depends(_READ_SCOPE_DEP),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, int]:
+    ledger, _ = _require_ledger(
+        db,
+        user_id=current_user.id,
+        ledger_external_id=ledger_external_id,
+        is_admin=_is_admin(current_user),
+    )
+    return {"source_change_id": _get_latest_change_id(db, ledger_id=ledger.id)}
+
+
 @router.get("/ledgers/{ledger_external_id}", response_model=ReadLedgerDetailOut)
 def get_ledger(
     ledger_external_id: str,
