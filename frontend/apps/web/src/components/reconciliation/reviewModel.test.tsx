@@ -1,0 +1,162 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { renderToStaticMarkup } from 'react-dom/server'
+import {
+  ApiError, reconciliation, type StatementDetail, type StatementDrafts,
+  type StatementLine, type StatementTx,
+} from '@beecount/api-client'
+import { LocaleProvider } from '@beecount/ui'
+import { dictionaries } from '../../i18n'
+import { ReviewRow } from './ReviewRow'
+import {
+  bulkEligible, claimedByOther, DraftWriter, errorKey, linkDraft, minor, noteOf, onlyNote,
+  onTab, reviewDifferences, selectedIds, withDrafts,
+} from './reviewModel'
+
+const candidate: StatementTx = {
+  id: 'tx', revision: 4, amount_minor: 3200, date: '2026-01-02', type: 'expense',
+  note: 'Afternoon', account_id: 'card', account_name: 'Travel', category_name: 'Lunch',
+  category_id: 'food', editable: true, reason: 'exact',
+}
+
+function row(id: string, partial: Partial<StatementLine> = {}): StatementLine {
+  return {
+    id, date: '2026-01-02', posted: '2026-01-04', kind: 'expense', amount_minor: 3200,
+    last4: '0000', note: 'Cafe', description: 'Cafe & Co', included: true, match: 'exact',
+    candidates: [candidate], current_tx: null, draft: null, result: null, stale: false, ...partial,
+  }
+}
+
+function detail(lines: StatementLine[]): StatementDetail {
+  return {
+    id: 'item', bank: 'Test Bank', bank_code: 'bank', currency: 'CNY',
+    period_start: '2026-01-01', period_end: '2026-01-31', opening_minor: 0,
+    closing_minor: 3200, computed_minor: 3200, verified: true, status: 'pending',
+    total: lines.length, processed: 0, version: 2, ledger_id: 'test', bindings: { '0000': 'card' },
+    uploaded_at: '', accounts: [], categories: [], ledgers: [], ledger_only: [], lines,
+  }
+}
+
+afterEach(() => { vi.unstubAllGlobals() })
+
+describe('personal statement decisions', () => {
+  it('counts ignored entries and kept differences without counting stale or pending rows', () => {
+    const lines = [
+      row('one', { result: { action: 'ignore' }, amount_minor: -100 }),
+      row('two', { result: { action: 'link' }, amount_minor: 3300, current_tx: candidate }),
+      row('three', { result: { action: 'link' }, stale: true, amount_minor: 123 }),
+      row('four'),
+    ]
+    expect(reviewDifferences(lines)).toEqual({ count: 2, amount: 0 })
+  })
+
+  it('keeps the original text and match when clearing a note and withdrawing a decision', () => {
+    const line = row('one')
+    const data = withDrafts(detail([line]), { one: { action: 'update', write_note: true, draft_note: '' } })
+    const [first] = data.lines
+    expect(noteOf(first)).toBe('')
+    expect([first.description, first.note, first.candidates, first.amount_minor])
+      .toEqual([line.description, line.note, line.candidates, line.amount_minor])
+    const undone = withDrafts(data, { one: onlyNote(first) })
+    expect(undone.lines[0].draft).toEqual({ draft_note: '' })
+    expect(selectedIds(undone.lines)).toEqual([])
+    expect(linkDraft(undone.lines[0], candidate)).toEqual({
+      action: 'link', tx_id: 'tx', revision: 4, draft_note: '',
+    })
+    expect(noteOf(withDrafts(data, { one: { draft_note: null } }).lines[0])).toBe('Cafe')
+    expect(noteOf(line)).toBe('Cafe')
+  })
+
+  it('excludes stale, duplicate, non-unique and out-of-filter candidates from batch linking', () => {
+    const eligible = row('one')
+    const other = row('two', { candidates: [{ ...candidate, id: 'another' }] })
+    const disputed = row('three', { match: 'multiple' })
+    const processed = row('four', { result: { action: 'link', tx_id: candidate.id }, stale: true })
+    const reference = row('five', { included: false })
+    const staged = row('six', { draft: { action: 'link', tx_id: candidate.id } })
+    expect(bulkEligible([eligible, other], [eligible])).toEqual([eligible])
+    expect(bulkEligible([eligible, disputed], [eligible])).toEqual([])
+    expect(bulkEligible([eligible, processed], [eligible])).toEqual([])
+    expect(bulkEligible([eligible, staged], [eligible])).toEqual([])
+    expect(claimedByOther([eligible, staged], eligible, 'tx')).toBe(true)
+    expect(selectedIds([eligible, staged, reference, processed])).toEqual(['six'])
+    expect(onTab(reference, 'reference')).toBe(true)
+    expect(onTab(processed, 'processed')).toBe(true)
+    expect(onTab(disputed, 'attention')).toBe(true)
+  })
+
+  it('escapes statement text and reflects the imported note without creating a decision', () => {
+    const line = row('one', { description: '<script>1</script>', draft: { draft_note: 'Tea & cake' } })
+    const html = renderToStaticMarkup(<LocaleProvider dictionaries={dictionaries}>
+      <ReviewRow line={line} blocked={false} flush={() => {}} note={() => {}} select={() => {}}/>
+    </LocaleProvider>)
+    expect(html).toContain('&lt;script&gt;1&lt;/script&gt;')
+    expect(html).not.toContain('<script>')
+    expect(html).toContain('Tea &amp; cake')
+    expect(html).toContain('Afternoon')
+    expect(html).not.toContain('recon.')
+    expect(selectedIds([line])).toEqual([])
+    expect(minor(-3200)).toBe('−¥32.00')
+    expect(minor(1, 'CNY', true)).toBe('+¥0.01')
+  })
+})
+
+describe('draft serialization', () => {
+  it('coalesces edits while a save is pending and previews only after all versions are known', async () => {
+    const saves: [number, StatementDrafts][] = []
+    const writer = new DraftWriter(2, async (version, fields) => {
+      saves.push([version, fields])
+      return { version: version + 1 }
+    })
+    writer.put({ item: { draft_note: 'Tea' } })
+    const one = writer.flush()
+    writer.put({ item: { draft_note: 'Tea for two' }, other: null })
+    writer.put({ item: { draft_note: '' } })
+    expect(writer.flush()).toBe(one)
+    await one
+    expect(saves).toEqual([[2, { item: { draft_note: 'Tea' } }], [3, { item: { draft_note: '' }, other: null }]])
+    expect(writer.version).toBe(4)
+    expect(writer.dirty).toBe(false)
+  })
+
+  it('does not replay old writes on 409 or restore notes over already processed rows', async () => {
+    const conflict = new ApiError('STALE_VERSION', { status: 409 })
+    const save = vi.fn().mockRejectedValue(conflict)
+    const writer = new DraftWriter(2, save)
+    writer.put({ one: { action: 'update', revision: 4, draft_note: 'Tea' }, two: { draft_note: 'Water' },
+      three: { action: 'link', tx_id: 'tx' } }, ['one', 'two'])
+    await expect(writer.flush()).rejects.toBe(conflict)
+    await expect(writer.flush()).rejects.toBe(conflict)
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(writer.dirty).toBe(true)
+    const changes = writer.recoverNotes(detail([
+      row('one', { draft: { action: 'link', tx_id: 'new' } }),
+      row('two', { result: { action: 'ignore' } }),
+      row('three', { draft: { draft_note: 'Saved in another tab' } }),
+    ]))
+    expect(changes).toEqual({ one: { draft_note: 'Tea', action: 'link', tx_id: 'new' } })
+    expect(errorKey(conflict)).toBe('recon.error.conflict')
+  })
+})
+
+describe('statement client', () => {
+  it('uploads multipart, searches privately and reuses the preview key on retries', async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => new Response('{}'))
+    vi.stubGlobal('fetch', fetchMock)
+    const file = new File(['test'], 'example.eml')
+    await reconciliation.upload('token', file)
+    const [upload, init] = fetchMock.mock.calls[0]
+    expect(upload).toMatch(/\/reconciliation\/uploads$/)
+    expect(init.body.get('file').name).toBe('example.eml')
+    expect(init.headers['Content-Type']).toBeUndefined()
+    await reconciliation.search('token', '1', 'sensitive', true)
+    const [url, req] = fetchMock.mock.calls[1]
+    expect(url).toMatch(/\/1\/transactions\/search$/)
+    expect(JSON.parse(req.body)).toEqual({ q: 'sensitive', original: true })
+    await reconciliation.commit('token', '1', 12, ['one'], 'preview', 'same-key')
+    await reconciliation.commit('token', '1', 12, ['one'], 'preview', 'same-key')
+    for (const [, call] of fetchMock.mock.calls.slice(2)) {
+      expect(call.headers['Idempotency-Key']).toBe('same-key')
+      expect(JSON.parse(call.body)).toEqual({ version: 12, line_ids: ['one'], preview_id: 'preview' })
+    }
+  })
+})

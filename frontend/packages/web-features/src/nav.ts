@@ -2,6 +2,7 @@ export type AppSection =
   | 'overview'
   | 'transactions'
   | 'recurring'
+  | 'reconciliation'
   | 'calendar'
   | 'attachments'
   | 'accounts'

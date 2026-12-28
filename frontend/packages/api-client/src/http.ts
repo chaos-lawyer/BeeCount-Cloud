@@ -214,11 +214,21 @@ export async function authedPatch<T>(path: string, token: string, body: unknown)
   return parseResponse<T>(res)
 }
 
-export async function authedPut<T>(path: string, token: string, body: unknown): Promise<T> {
+export async function authedPostForm<T>(path: string, token: string, body: FormData, signal?: AbortSignal): Promise<T> {
+  // Let the browser set the multipart boundary, including on a refreshed token.
+  const res = await authedFetch(
+    (tok) => fetch(`${API_BASE}${path}`, { method: 'POST', headers: authHeaders(tok), body, signal }),
+    token
+  )
+  return parseResponse<T>(res)
+}
+
+export async function authedPut<T>(path: string, token: string, body: unknown, signal?: AbortSignal): Promise<T> {
   const res = await authedFetch(
     (tok) =>
       fetch(`${API_BASE}${path}`, {
         method: 'PUT',
+        signal,
         headers: {
           ...authHeaders(tok),
           'Content-Type': 'application/json'

@@ -86,6 +86,7 @@ Use an HTTPS URL for access over the public internet. See the [self-hosting guid
 - **Offline bookkeeping and two-way sync.** Log transactions offline in the mobile app. When you reconnect, transactions, accounts, categories, tags, budgets, and related preferences sync across devices and the Web app.
 - **Shared ledgers.** Invite family members or teammates and see who created or edited each transaction.
 - **Web bookkeeping.** Manage multiple ledgers, transactions, budgets, and receipts, view charts, and install the Web app as a PWA.
+- **[Credit card reconciliation](./docs/STATEMENT_RECONCILIATION.md)** (guide in Chinese). Upload a supported statement email, edit notes, and confirm which entries to link, correct, or add.
 - **Automatic backups.** Create encrypted archives on a schedule and send them to multiple destinations such as S3, R2, and WebDAV.
 - **MCP integration.** Query ledgers, record transactions, and manage budgets from clients such as Claude Desktop or Cursor. [Connect an MCP client](./docs/MCP.en.md)
 

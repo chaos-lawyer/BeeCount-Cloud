@@ -27,6 +27,7 @@ from .routers import admin, attachments, auth, devices, pats, profile, read, rec
 from .routers import admin_backup, mcp_calls, mcp_oauth, notifications, two_factor
 from .routers import ai as ai_router
 from .routers import import_data as import_router
+from .routers import reconciliation
 from .routers import invites as invites_router
 from .routers import members as members_router
 from .routers import member_stats as member_stats_router
@@ -86,7 +87,7 @@ def public_version() -> dict:
         "min_app_version": _beecount_cloud_version_mod.MIN_APP_VERSION,
         "recommended_app_version": _beecount_cloud_version_mod.RECOMMENDED_APP_VERSION,
         "capabilities": [
-            "transaction_move_v1", "recurring_rules_v1", "recording_financial_details_v1",
+            "transaction_move_v1", "recurring_rules_v1", "recording_financial_details_v1", "statement_reconciliation_v1",
         ],
     }
 
@@ -195,6 +196,7 @@ app.include_router(write.router, prefix=f"{settings.api_prefix}/write", tags=["w
 app.include_router(attachments.router, prefix=f"{settings.api_prefix}/attachments", tags=["attachments"])
 app.include_router(profile.router, prefix=f"{settings.api_prefix}/profile", tags=["profile"])
 app.include_router(recurring.router, prefix=settings.api_prefix, tags=["recurring-rules"])
+app.include_router(reconciliation.router, prefix=f"{settings.api_prefix}/reconciliation", tags=["reconciliation"])
 app.include_router(notifications.router, prefix=f"{settings.api_prefix}/notifications", tags=["notifications"])
 app.include_router(pats.router, prefix=f"{settings.api_prefix}/profile/pats", tags=["pats"])
 app.include_router(
