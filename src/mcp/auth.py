@@ -19,8 +19,9 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from ..database import SessionLocal
-from ..models import PersonalAccessToken, User
-from ..security import looks_like_pat, verify_pat_hash
+from ..models import OAuthClient, OAuthToken, PersonalAccessToken, User
+from ..routers.mcp_oauth import public_base_url
+from ..security import hash_token, looks_like_oauth_access_token, looks_like_pat, verify_pat_hash
 
 logger = logging.getLogger(__name__)
 
@@ -44,16 +45,20 @@ class PATAuthMiddleware:
         request = Request(scope)
         token = self._extract_bearer(request)
         if token is None:
-            await self._reject(send, 401, "Missing Authorization header")
+            await self._reject(send, 401, "Missing Authorization header", request=request)
             return
-        if not looks_like_pat(token):
-            await self._reject(send, 403, "MCP endpoint requires a PAT")
+        if looks_like_pat(token):
+            resolver = _resolve_pat_sync
+        elif looks_like_oauth_access_token(token):
+            resolver = _resolve_oauth_token_sync
+        else:
+            await self._reject(send, 403, "MCP endpoint requires a PAT or OAuth access token")
             return
 
         try:
-            user, scopes, pat_meta = _resolve_pat_sync(token, request)
+            user, scopes, pat_meta = resolver(token, request)
         except _AuthError as exc:
-            await self._reject(send, exc.code, exc.detail)
+            await self._reject(send, exc.code, exc.detail, request=request if exc.code == 401 else None)
             return
 
         scope["bc_mcp_user"] = user
@@ -72,8 +77,20 @@ class PATAuthMiddleware:
         return header[7:].strip() or None
 
     @staticmethod
-    async def _reject(send: Send, code: int, detail: str) -> None:
-        resp = JSONResponse({"error": {"code": code, "message": detail}}, status_code=code)
+    async def _reject(
+        send: Send, code: int, detail: str, *, request: Request | None = None
+    ) -> None:
+        headers: dict[str, str] = {}
+        if code == 401 and request is not None:
+            base = public_base_url(request)
+            headers["WWW-Authenticate"] = (
+                f'Bearer resource_metadata="{base}/.well-known/oauth-protected-resource"'
+            )
+        resp = JSONResponse(
+            {"error": {"code": code, "message": detail}},
+            status_code=code,
+            headers=headers,
+        )
         await resp(scope={"type": "http"}, receive=None, send=send)  # type: ignore[arg-type]
 
 
@@ -142,6 +159,55 @@ def _resolve_pat_sync(
             "id": row.id,
             "prefix": row.prefix,
             "name": row.name,
+            "client_ip": client_ip,
+        }
+        return user, scopes, pat_meta
+
+
+def _resolve_oauth_token_sync(
+    token: str, request: Request
+) -> tuple[User, set[str], dict[str, Any]]:
+    """校验 MCP OAuth 2.1 access token (`bcoauth_...`)，返回与 PAT 相同格式的元数据。"""
+    import hmac
+
+    token_hash = hash_token(token)
+    with SessionLocal() as db:
+        row = db.scalar(
+            select(OAuthToken).where(OAuthToken.access_token_hash == token_hash)
+        )
+        if row is None or not hmac.compare_digest(token_hash, row.access_token_hash):
+            raise _AuthError(401, "Invalid OAuth token")
+        if row.revoked_at is not None:
+            raise _AuthError(401, "OAuth token revoked")
+        exp = row.expires_at
+        if exp.tzinfo is None:
+            exp = exp.replace(tzinfo=timezone.utc)
+        if exp < datetime.now(timezone.utc):
+            raise _AuthError(401, "OAuth token expired")
+
+        user = db.scalar(select(User).where(User.id == row.user_id))
+        if user is None or not user.is_enabled:
+            raise _AuthError(403, "User disabled")
+
+        client = db.scalar(select(OAuthClient).where(OAuthClient.client_id == row.client_id))
+        client_name = client.client_name if client else row.client_id
+
+        try:
+            scopes = set(json.loads(row.scopes_json or "[]"))
+        except Exception:
+            scopes = set()
+
+        client_ip = request.client.host if request.client else None
+        row.last_used_at = datetime.now(timezone.utc)
+        row.last_used_ip = client_ip
+        db.commit()
+
+        db.refresh(user)
+        db.expunge(user)
+        pat_meta = {
+            "id": None,
+            "prefix": row.access_token_prefix,
+            "name": f"OAuth: {client_name}"[:120],
             "client_ip": client_ip,
         }
         return user, scopes, pat_meta

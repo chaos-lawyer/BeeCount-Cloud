@@ -146,11 +146,20 @@ LLM 客户端连上之后:
 | | |
 |---|---|
 | MCP 端点(Streamable HTTP) | `https://your-domain.com/api/v1/mcp` |
-| 鉴权 | `Authorization: Bearer bcmcp_…`(PAT) |
+| 鉴权方式 1（静态 PAT） | `Authorization: Bearer bcmcp_…`（适合 Claude Code / Cursor / Cline 等本地客户端） |
+| 鉴权方式 2（OAuth 2.1 + PKCE） | `Authorization: Bearer bcoauth_…`（适合 ChatGPT / Gemini / Claude.ai 等远程连接器） |
+| OAuth 发现元数据 | `/.well-known/oauth-protected-resource`、`/.well-known/oauth-authorization-server` |
+| OAuth 端点 | `/oauth/register`（RFC 7591 动态注册）、`/oauth/authorize`、`/oauth/token`、`/oauth/revoke` |
+
+### 在 ChatGPT / Gemini / Claude.ai 中通过 OAuth 连接
+
+1. 确保 BeeCount Cloud 已通过 **HTTPS** 公网地址部署（反向代理需透传 `X-Forwarded-Proto` 与 `X-Forwarded-Host`）。
+2. 在 ChatGPT（Connectors / Custom MCP）、Gemini 或 Claude.ai 的远程 MCP 配置中，直接填写 MCP Server URL：`https://your-domain.com/api/v1/mcp`，认证方式选择 **OAuth**（无需手动填 Client ID/Secret，服务端支持 RFC 7591 动态客户端注册）。
+3. 浏览器跳转到 BeeCount 授权页后，输入你的 BeeCount 邮箱、密码（如开启了 2FA 再输入 6 位验证码），勾选所需权限（`mcp:read` / `mcp:write`）并点击「登录并授权」即可完成连接。
 
 > 早期版本用的老式 SSE 端点(`/api/v1/mcp/sse` + `/api/v1/mcp/messages/`)已被 Streamable HTTP 取代,不再提供。
 
-PAT 跟 access token 严格分流:**PAT 只能用在 `/api/v1/mcp`**,所有其他 API 接收 PAT 都返回 403。同理 access token 不能用来调 MCP endpoint。
+PAT 和 OAuth MCP token 均与普通登录 access token 严格分流:**`bcmcp_` 与 `bcoauth_` 只能用在 `/api/v1/mcp`**,所有其他 API 都会拒绝。同理普通登录 access token 不能用来调 MCP endpoint。
 
 ---
 

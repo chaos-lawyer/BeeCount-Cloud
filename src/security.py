@@ -25,6 +25,10 @@ SCOPE_MCP_WRITE = "mcp:write"
 # PAT token 明文前缀,识别"这是 BeeCount MCP token"。跟 GitHub PAT `ghp_` /
 # OpenAI `sk-` 同惯例,方便用户和 secret scanner 识别。
 PAT_PREFIX = "bcmcp_"
+# MCP OAuth 2.1 token 明文前缀 — 与 PAT(`bcmcp_`)、JWT access token 严格区分,
+# 仅允许用于 /api/v1/mcp 端点。
+OAUTH_ACCESS_PREFIX = "bcoauth_"
+OAUTH_REFRESH_PREFIX = "bcoauthr_"
 # Token 主体随机字节数。32 字节 base64url 后约 43 字符,加 PAT_PREFIX 共 ~49,
 # 熵 256 bit 远超暴力破解。
 PAT_RANDOM_BYTES = 32
@@ -181,6 +185,20 @@ def looks_like_pat(token: str) -> bool:
     两遍解码。
     """
     return token.startswith(PAT_PREFIX)
+
+
+def generate_oauth_token(prefix: str = OAUTH_ACCESS_PREFIX) -> tuple[str, str, str]:
+    """生成 MCP OAuth 2.1 access / refresh token，返回 `(plaintext, token_hash, display_prefix)`。"""
+    raw = secrets.token_urlsafe(PAT_RANDOM_BYTES)
+    plaintext = f"{prefix}{raw}"
+    token_hash = hash_token(plaintext)
+    display_prefix = plaintext[: min(len(plaintext), 18)]
+    return plaintext, token_hash, display_prefix
+
+
+def looks_like_oauth_access_token(token: str) -> bool:
+    """判断一个 Bearer token 是否为 MCP OAuth 2.1 access token。"""
+    return token.startswith(OAUTH_ACCESS_PREFIX)
 
 
 def verify_pat_hash(provided_token: str, stored_hash: str) -> bool:
