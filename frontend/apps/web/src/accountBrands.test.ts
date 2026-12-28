@@ -13,6 +13,47 @@ it('matches bank names by bank field, simplified and traditional aliases, and ab
   expect(resolveAccountBrand('credit_card', '京东白条')?.key).toBe('jdfinance')
 })
 
+it.each([
+  ['vip', '贵宾卡', '會員卡', 'VIP card'],
+  ['meal', '食堂饭卡', '飯卡', 'Canteen card'],
+  ['haircut', '理发', '美髮', 'Hair salon'],
+  ['transit', '公交卡', '悠遊卡', 'Transit pass'],
+  ['topup', '充值卡', '儲值卡', 'Top-up card'],
+  ['gift', '礼品卡', '禮券', 'Gift card'],
+  ['shopping', '超市卡', '購物卡', 'Store card'],
+  ['fuel', '加油卡', '油費卡', 'Fuel card'],
+  ['fitness', '健身会员卡', '健身會員卡', 'Gym pass'],
+  ['parking', '停车卡', '停車月卡', 'Parking pass'],
+])('recognizes %s in simplified Chinese, traditional Chinese and English', (key, cn, tw, en) => {
+  expect(resolveAccountBrand('cash', cn)?.key).toBe(key)
+  expect(resolveAccountBrand('other', tw)?.key).toBe(key)
+  expect(resolveAccountBrand('other', en.toUpperCase())?.key).toBe(key)
+  expect(renderToStaticMarkup(createElement(AccountIcon, { type: 'cash', name: cn })))
+    .toContain(`/icons/account/brands/${key}.webp`)
+})
+
+it('prefers haircut membership cards over generic membership cards', () => {
+  expect(resolveAccountBrand('cash', '理发会员卡')?.key).toBe('haircut')
+  expect(resolveAccountBrand('other', '美髮會員卡')?.key).toBe('haircut')
+})
+
+it('keeps banks, merchants and payment types ahead of general icons', () => {
+  expect(resolveAccountBrand('bank_card', '购物卡', '建设银行')?.key).toBe('ccb')
+  expect(resolveAccountBrand('other', '京東禮品卡')?.key).toBe('jd')
+  expect(resolveAccountBrand('other', '山姆会员卡')?.key).toBe('sams')
+  expect(resolveAccountBrand('other', 'Starbucks gift card')?.key).toBe('starbucks')
+  expect(resolveAccountBrand('alipay', '公交卡')?.key).toBe('alipay')
+  expect(resolveAccountBrand('wechat', '充值卡')?.key).toBe('wechat')
+})
+
+it('limits cash to general icons and preserves vehicle, property and unknown fallbacks', () => {
+  expect(resolveAccountBrand('cash', '京东礼品卡')?.key).toBe('gift')
+  expect(resolveAccountBrand('cash', '微信')).toBeUndefined()
+  expect(resolveAccountBrand('other', 'VIPER')).toBeUndefined()
+  expect(resolveAccountBrand('vehicle', '加油卡')).toBeUndefined()
+  expect(resolveAccountBrand('real_estate', '停车场')).toBeUndefined()
+})
+
 it('uses the local bank and account artwork in actual rendered icons', () => {
   const branded = renderToStaticMarkup(createElement(AccountIcon, {
     type: 'bank_card', name: '日常账户', bankName: '中国邮政储蓄银行',
