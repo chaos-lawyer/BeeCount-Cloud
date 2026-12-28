@@ -38,7 +38,8 @@ def _one(values: Iterable[Any]) -> Any:
     return results[0]
 
 
-def _body(raw: bytes) -> str:
+def _mime_parts(raw: bytes) -> Iterable[tuple[Message, bool]]:
+    """Yield bounded leaf parts and whether they are inside a forwarded original."""
     if not raw or len(raw) > MAX_STATEMENT_BYTES:
         raise ParseError("INVALID_EMAIL_SIZE")
     count = 0
@@ -52,8 +53,6 @@ def _body(raw: bytes) -> str:
 
     root = BytesParser(_class=part_factory, policy=policy.default).parsebytes(raw)
     pending: list[tuple[Message, int, bool]] = [(root, 0, False)]
-    bodies: list[Message] = []
-    originals: list[Message] = []
     while pending:
         part, depth, forwarded = pending.pop()
         if depth > 8:
@@ -69,7 +68,16 @@ def _body(raw: bytes) -> str:
                 if not isinstance(child, Message):
                     raise ParseError("INVALID_MIME")
                 pending.append((child, depth + 1, forwarded or content_type == "message/rfc822"))
-        elif content_type == "text/html" and part.get_content_disposition() != "attachment":
+        else:
+            yield part, forwarded
+
+
+def _body(raw: bytes) -> str:
+    bodies: list[Message] = []
+    originals: list[Message] = []
+    for part, forwarded in _mime_parts(raw):
+        content_type = part.get_content_type()
+        if content_type == "text/html" and part.get_content_disposition() != "attachment":
             (originals if forwarded else bodies).append(part)
         elif content_type not in {"text/plain", "text/html"} and not content_type.startswith(
             "image/"

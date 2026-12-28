@@ -4,7 +4,7 @@ import { useT } from '@beecount/ui'
 import type { StatementDetail, StatementLine, StatementPreview, StatementDrafts } from '@beecount/api-client'
 
 import { Bank, Hint, LineInfo, Modal, NoteDiff, TxInfo } from './Shared'
-import { linkDraft, minor, noteOf } from './reviewModel'
+import { bindingOptions, linkDraft, minor, noteOf } from './reviewModel'
 
 export type ModalProps = { close: () => void; busy: boolean; error?: string }
 
@@ -14,14 +14,14 @@ export function BindDialog({ data, submit, ...modal }: ModalProps & {
   const t = useT()
   const [ledger, setLedger] = useState(data.ledger_id || (data.ledgers.length === 1 ? data.ledgers[0].id : ''))
   const [mapping, setMapping] = useState(data.bindings)
-  const tails = Array.from(new Set(data.lines.filter(line => line.included).map(line => line.last4)))
-  const cards = data.accounts.filter(a => a.account_type === 'credit_card' && a.currency === data.currency)
+  const { keys, accounts } = bindingOptions(data)
+  const table = data.format === 'table'
   const locked = data.processed > 0 || !data.verified || data.status === 'conflict'
-  const ready = data.ledgers.some(l => l.id === ledger) && tails.length > 0 &&
-    tails.every(tail => cards.some(a => a.id === mapping[tail]))
-  return <Modal title={t('recon.binding')} {...modal} footer={!locked &&
+  const ready = data.ledgers.some(l => l.id === ledger) && keys.length > 0 &&
+    keys.every(key => accounts.some(a => a.id === mapping[key]))
+  return <Modal title={t(table ? 'recon.table.bindNow' : 'recon.binding')} {...modal} footer={!locked &&
     <button className="rc-btn rc-primary" disabled={!ready || modal.busy}
-      onClick={() => submit(ledger, Object.fromEntries(tails.map(tail => [tail, mapping[tail]])))}>
+      onClick={() => submit(ledger, Object.fromEntries(keys.map(key => [key, mapping[key]])))}>
       {t('recon.bind')}
     </button>}>
     <Bank data={data}/>
@@ -32,22 +32,22 @@ export function BindDialog({ data, submit, ...modal }: ModalProps & {
       </select>
     </label>
     {!data.ledgers.length && <Link className="rc-link" to="/app/ledgers">{t('recon.needLedger')}</Link>}
-    {tails.map(tail => <label className="rc-field" key={tail}>{t('recon.card', { n: tail })}
-      <select value={mapping[tail] || ''} disabled={locked}
-        onChange={e => setMapping({ ...mapping, [tail]: e.target.value })}>
+    {keys.map(key => <label className="rc-field" key={key}>{t(table ? 'recon.table.method' : 'recon.card', { n: key })}
+      <select value={Object.prototype.hasOwnProperty.call(mapping, key) ? mapping[key] : ''} disabled={locked}
+        onChange={e => setMapping({ ...mapping, [key]: e.target.value })}>
         <option value="">{t('recon.select')}</option>
-        {cards.map(a => <option value={a.id} key={a.id}>
+        {accounts.map(a => <option value={a.id} key={a.id}>
           {[a.name, a.bank_name, a.card_last_four && '•• ' + a.card_last_four].filter(Boolean).join(' · ')}
         </option>)}
       </select>
     </label>)}
-    {!cards.length && <Link className="rc-link" to="/app/accounts">{t('recon.needCard')}</Link>}
-    <Hint>{t(locked ? 'recon.locked' : 'recon.bindHint')}</Hint>
+    {!accounts.length && <Link className="rc-link" to="/app/accounts">{t(table ? 'recon.table.needAccount' : 'recon.needCard')}</Link>}
+    <Hint>{t(locked ? 'recon.locked' : table ? 'recon.table.bindHint' : 'recon.bindHint')}</Hint>
   </Modal>
 }
 
-export function BulkDialog({ lines, submit, ...modal }: ModalProps & {
-  lines: StatementLine[]; submit: (changes: StatementDrafts) => void
+export function BulkDialog({ lines, table, submit, ...modal }: ModalProps & {
+  lines: StatementLine[]; table: boolean; submit: (changes: StatementDrafts) => void
 }) {
   const t = useT()
   const [selected, setSelected] = useState<string[]>([])
@@ -63,7 +63,7 @@ export function BulkDialog({ lines, submit, ...modal }: ModalProps & {
     {lines.map(line => <label key={line.id} className="rc-choice">
       <input type="checkbox" checked={selected.includes(line.id)}
         onChange={e => setSelected(e.target.checked ? [...selected, line.id] : selected.filter(id => id !== line.id))}/>
-      <div className="min-w-0 flex-1"><LineInfo line={line}/><TxInfo tx={line.candidates[0]}/></div>
+      <div className="min-w-0 flex-1"><LineInfo line={line} table={table}/><TxInfo tx={line.candidates[0]}/></div>
     </label>)}
   </Modal>
 }
@@ -95,7 +95,9 @@ export function PreviewDialog({ data, preview, submit, ...modal }: ModalProps & 
       const line = lines.get(line_id)!
       return <div key={line.id} className="space-y-1 border-b pb-3">
         <span className="rc-tag rc-amber">{t('recon.action.' + action)}</span>
-        <LineInfo line={line}/>
+        <LineInfo line={line} table={data.format === 'table'}/>
+        {action === 'link' && line.candidates.some(tx => tx.id === before?.id && tx.reason === 'reconciled') &&
+          <Hint>{t('recon.reason.reconciled')}</Hint>}
         {before && <div className="text-muted-foreground">{t('recon.before')}<TxInfo tx={before}/></div>}
         {after && (action === 'update' || action === 'create') &&
           <div>{t('recon.after')}<TxInfo tx={after}/></div>}
@@ -110,14 +112,16 @@ export function PreviewDialog({ data, preview, submit, ...modal }: ModalProps & 
   </Modal>
 }
 
-export function ResultDialog({ line, reopen, ...modal }: ModalProps & { line: StatementLine; reopen: () => void }) {
+export function ResultDialog({ line, table, reopen, ...modal }: ModalProps & {
+  line: StatementLine; table: boolean; reopen: () => void
+}) {
   const t = useT()
   const [confirm, ask] = useState(false)
   return <Modal title={t('recon.receipt')} {...modal}
     footer={<button className="rc-btn" disabled={modal.busy} onClick={() => confirm ? reopen() : ask(true)}>
       {t(confirm ? 'recon.confirmReopen' : 'recon.reopen')}
     </button>}>
-    <LineInfo line={line}/>
+    <LineInfo line={line} table={table}/>
     <div className="rc-tag rc-green">{t('recon.action.' + line.result?.action)}</div>
     {line.result?.reason && <div>{line.result.action === 'ignore' ? line.result.reason :
       t(line.result.action === 'create' ? 'recon.distinct' : 'recon.keep')}</div>}
@@ -130,19 +134,24 @@ export function ResultDialog({ line, reopen, ...modal }: ModalProps & { line: St
 
 export function SummaryDialog({ data, ...modal }: ModalProps & { data: StatementDetail }) {
   const t = useT()
-  const values = {
+  const table = data.format === 'table'
+  const values = table ? {
+    'table.income': data.income_minor,
+    'table.expense': data.expense_minor,
+    'table.net': data.income_minor == null || data.expense_minor == null ? null : data.income_minor - data.expense_minor,
+  } : {
     opening: data.opening_minor,
     debit: data.lines.reduce((n, l) => n + (l.included ? Math.max(0, l.amount_minor) : 0), 0),
     credit: data.lines.reduce((n, l) => n + (l.included ? Math.min(0, l.amount_minor) : 0), 0),
     computed: data.computed_minor,
     closing: data.closing_minor,
-    difference: data.computed_minor - data.closing_minor,
+    difference: data.computed_minor == null || data.closing_minor == null ? null : data.computed_minor - data.closing_minor,
   }
-  return <Modal title={t('recon.math')} {...modal}>
+  return <Modal title={t(table ? 'recon.table.math' : 'recon.math')} {...modal}>
     <Bank data={data}/>
     {Object.entries(values).map(([key, value]) => <div className="rc-line border-b pb-2" key={key}>
-      <span>{t('recon.' + key)}</span><strong>{minor(value, data.currency)}</strong>
+      <span>{t('recon.' + key)}</span><strong>{value == null ? '—' : minor(value, data.currency)}</strong>
     </div>)}
-    <Hint warn={!data.verified}>{t(data.verified ? 'recon.verifiedHint' : 'recon.unverified')}</Hint>
+    <Hint warn={!data.verified}>{t((table ? 'recon.table.' : 'recon.') + (data.verified ? 'verifiedHint' : 'unverified'))}</Hint>
   </Modal>
 }

@@ -7,10 +7,12 @@ import { useT } from '@beecount/ui'
 import type { StatementDraft, StatementLine } from '@beecount/api-client'
 
 import type { LineDate } from './dateFilter'
-import { minor, noteOf } from './reviewModel'
+import { minor, noteOf, restricted } from './reviewModel'
+import { SourceLabel } from './Shared'
 
 type RowProps = {
   line: StatementLine
+  table: boolean
   dateField?: LineDate
   blocked: boolean
   note: (note: string) => void
@@ -52,7 +54,7 @@ function NoteEditor({ line, note, select, flush, blocked }: RowProps) {
         <button onClick={() => restore(before.current)}>{t('common.cancel')}</button>
       </div>
       {changed && <span className="rc-edited-label">{t('recon.edited')}</span>}
-      {changed && !blocked && !line.draft?.action && line.candidates.length > 0 &&
+      {changed && !blocked && !line.draft?.action && !line.duplicate_order && line.candidates.some(tx => !restricted(tx)) &&
         <button className="rc-link ml-auto" onClick={() => select('existing')}>{t('recon.changeNote')}</button>}
     </div>
   </div>
@@ -66,6 +68,8 @@ function Badge({ line, decision }: { line: StatementLine; decision?: StatementDr
     {line.result ? <CircleCheck/> : <PencilLine/>}
     {!line.result && t('recon.staged')}{t('recon.action.' + decision.action)}
   </span>
+  const risk = line.duplicate_order ? 'order' : line.candidates.find(restricted)?.reason
+  if (risk && match !== 'unbound') return <span className="rc-tag rc-amber"><Copy/>{t('recon.risk.' + risk)}</span>
   const [tone, Icon] = ({
     unbound: ['rc-amber', CircleAlert], exact: ['rc-green', Link2], different: ['rc-red', CircleAlert],
     multiple: ['rc-amber', Copy], missing: ['rc-blue', FilePlus2], special: ['rc-amber', Info],
@@ -77,7 +81,7 @@ function Badge({ line, decision }: { line: StatementLine; decision?: StatementDr
 }
 
 export function ReviewRow(props: RowProps) {
-  const { line, blocked, select, dateField = 'date' } = props
+  const { line, blocked, select, dateField = 'date', table } = props
   const day = line[dateField] || line.posted
   const altField = dateField === 'date' ? 'posted' : 'date'
   const otherDay = line[altField]
@@ -86,32 +90,34 @@ export function ReviewRow(props: RowProps) {
   const decision = line.result ?? draft
   const reference = !line.included
   const credit = line.amount_minor < 0
-  const Icon = reference ? Info : line.kind === 'repayment' ? ArrowLeftRight : credit ? Undo2 : ReceiptText
+  const Icon = reference ? Info : line.kind === 'repayment' ? ArrowLeftRight : line.kind === 'refund' ? Undo2 : ReceiptText
   const candidate = line.result ? line.current_tx : line.candidates.find(tx => tx.id === draft?.tx_id) ?? line.candidates[0]
   const multi = line.candidates.length > 1 && !draft?.tx_id
   const primary = line.result ? 'result' : reference ? 'reference' : draft ? 'undo' : 'primary'
-  const key = (primary === 'primary' ? line.match : primary)
+  const risk = line.duplicate_order || line.candidates.some(restricted)
+  const key = primary === 'primary' ? (line.match !== 'unbound' && risk ? 'special' : line.match) : primary
   const summary = line.result ? t('recon.action.' + line.result.action) :
     multi ? t('recon.candidates', { n: line.candidates.length }) :
       candidate ? (candidate.note || candidate.category_name || t('recon.kind.' + candidate.type))
         : t(reference ? 'recon.refTitle' : line.match === 'unbound' ? 'recon.binding' : 'recon.noCandidates')
   const secondary = candidate ? [
     candidate.date.slice(5), candidate.time, candidate.from_account_name, candidate.account_name, candidate.category_name,
-  ].filter(Boolean).join(' · ') : t(reference ? 'recon.referenceShort' :
+  ].filter(Boolean).join(' · ') : t(reference ? (table ? 'recon.table.referenceKind' : 'recon.referenceShort') :
       line.result ? 'recon.receipt' : line.match === 'unbound' ? 'recon.needBind' : 'recon.window')
   return <article className={'rc-row rc-grid ' + (draft ? 'rc-selected' : '')}>
     <div className="rc-day">
       <small>{t('recon.dates.' + dateField)}</small>
       <time dateTime={day}>{day}</time>
+      {line.time && dateField === 'date' && <span><time dateTime={line.time}>{line.time}</time></span>}
       {!line.date && dateField === 'date' ? <span>{t('recon.dates.fallback')}</span> :
-        otherDay && otherDay !== day && <span>{t('recon.dates.' + altField)} <time dateTime={otherDay}>
+        otherDay && (otherDay !== day || (line.time && altField === 'date')) && <span>{t('recon.dates.' + altField)} <time dateTime={otherDay}>
           {otherDay.slice(0, 4) === day.slice(0, 4) ? otherDay.slice(5) : otherDay}
-        </time></span>}
+        </time>{altField === 'date' && line.time && ' ' + line.time}</span>}
     </div>
     <div className="rc-line rc-bank-line">
       <span className={'rc-kind ' + (reference ? 'rc-gray' : credit ? 'rc-green' : 'rc-amber')}><Icon size={17}/></span>
-      <div className="min-w-0 flex-1"><small>{t('recon.bank')}</small><strong>{line.description}</strong>
-        <p>{t('recon.kind.' + line.kind)} · {t('recon.tail', { n: line.last4 })}</p>
+      <div className="min-w-0 flex-1"><small>{t(table ? 'recon.table.entry' : 'recon.bank')}</small><strong>{line.description}</strong>
+        <p><SourceLabel line={line} table={table}/></p>
       </div>
       <strong className={'rc-money ' + (reference || line.kind === 'repayment' ? '' : credit ? 'rc-income' : 'rc-expense')}>
         {minor(-line.amount_minor, 'CNY', true)}

@@ -34,7 +34,7 @@ LLM 自动调对应 tool,你不用打开 BeeCount。使用通用记账工具创�
    - **授权范围**:
      - `mcp:read` — LLM 只能查数据,**推荐先用这个**
      - `mcp:read + mcp:write` — LLM 可以新增/修改/删除交易等。**写权限请谨慎授权**
-     - 需要处理银行邮件时，单独勾选「银行账单核对」授权 `mcp:reconciliation`。
+     - 需要核对银行、支付平台或表格账单时，单独勾选「账单核对」授权 `mcp:reconciliation`。
    - **有效期**:30 / 90 / 180 / 365 天 或 永不过期(默认 90)
 4. **立即复制 token**!明文 `bcmcp_…` 只显示一次,关闭弹窗后无法再次查看(只剩前缀)
 
@@ -156,7 +156,7 @@ LLM 客户端连上之后:
 
 1. 确保 BeeCount Cloud 已通过 **HTTPS** 公网地址部署（反向代理需透传 `X-Forwarded-Proto` 与 `X-Forwarded-Host`）。
 2. 在 ChatGPT（Connectors / Custom MCP）、Gemini 或 Claude.ai 的远程 MCP 配置中，直接填写 MCP Server URL：`https://your-domain.com/api/v1/mcp`，认证方式选择 **OAuth**（无需手动填 Client ID/Secret，服务端支持 RFC 7591 动态客户端注册）。
-3. 浏览器跳转到 BeeCount 授权页后，输入你的 BeeCount 邮箱、密码（如开启了 2FA 再输入 6 位验证码），勾选所需权限（读取、写入、可选的银行账单核对）并点击「登录并授权」即可完成连接。
+3. 浏览器跳转到 BeeCount 授权页后，输入你的 BeeCount 邮箱、密码（如开启了 2FA 再输入 6 位验证码），勾选所需权限（读取、写入、可选的账单核对）并点击「登录并授权」即可完成连接。
 
 > 早期版本用的老式 SSE 端点(`/api/v1/mcp/sse` + `/api/v1/mcp/messages/`)已被 Streamable HTTP 取代,不再提供。
 
@@ -241,16 +241,16 @@ PAT 和 OAuth MCP token 均与普通登录 access token 严格分流:**`bcmcp_` 
 | 跨 Agent 协作 | `list_workflow_records`、`get_workflow_record`、`save_review_item`、`save_classification_rule`、`apply_classification_rule`、`execute_classification_preview` |
 | Cloud 周期记账 | `manage_recurring_rule`、`run_due_recurring_rules` |
 
-### 信用卡邮件核对
+### 银行和支付账单核对
 
-在 Web 的「设置 → 开发者」为个人访问令牌勾选「银行账单核对」，或在 OAuth 同意页重新授权。已有令牌默认不具备此权限。若助手仅需查找差异，选择只读和账单权限，最终处理留在 Web。获取明细后，客户端能看到银行交易和备注，请只向可信客户端授权。
+在 Web 的「设置 → 开发者」为个人访问令牌勾选「账单核对」，或在 OAuth 同意页重新授权。未授权的令牌不会自动增加权限，已授权的客户端也能读取新上传的支付平台及通用账单。若助手仅需查找差异，选择只读和账单权限，最终处理留在 Web。获取明细后，客户端能看到个人账单明细和备注，请只向可信客户端授权。
 
 | 权限 | 工具 |
 | --- | --- |
 | `mcp:read` + `mcp:reconciliation` | `get_statement_mailbox`、`list_statements`、`get_statement`、`search_statement_transactions` |
 | 上述权限再加 `mcp:write` | `check_statement_mailbox`、`upload_statement`、`bind_statement_accounts`、`save_statement_drafts`、`preview_statement`、`commit_statement`、`reopen_statement_lines` |
 
-可以调用 `review_bank_statement` 提示词，或直接告诉助手「帮我查最近一期银行账单，列出可能漏记和金额不一致的行，先不要入账」。`reconcile_account` 适用于账户余额检查。银行邮件请用 `upload_statement`，或从已配置的邮箱检查收件。远程传标准 Base64，使用本地文件适配器时传 `file_path`，原始 `.eml` 最大 5 MiB。
+可以调用 `review_bank_statement` 提示词，或直接告诉助手「帮我查最近一期银行账单，列出可能漏记和金额不一致的行，先不要入账」。`reconcile_account` 适用于账户余额检查。银行邮件可从已配置的邮箱收取。支付宝、微信支付和通用收支表使用 `upload_statement`，最大 5 MiB。远程传 `content_base64` 和 `file_type`（默认 `eml`，也支持 `csv`、`xlsx`、`zip`），使用本地文件适配器时传 `file_path`。加密 ZIP 请在 Web 输入密码。用 `get_statement` 获取每个支付方式的 `binding_key`。跨来源核对同一笔交易时选择仅关联。
 
 先核对映射、候选、金额和备注，再预览所选行。仅在用户明确批准后发送 `confirm=true`，提交时携带相同版本、行顺序、预览编号以及稳定的幂等键。重新核对不会撤销交易。[查看 REST 与 MCP 的逐项对应、日期筛选及草稿示例](./STATEMENT_RECONCILIATION.md#通过-api-和-mcp-核对)
 

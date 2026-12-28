@@ -7,14 +7,14 @@ import hmac
 import json
 from collections import Counter
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time
 from typing import Any
 
 from fastapi import HTTPException
 
 from ...config import get_settings
 from ...models import StatementLine
-from .matching import Review, bank_time, instant, review_date, tx_type
+from .matching import Review, bank_time, binding_key, instant, review_date, tx_type
 
 
 def digest(data: Any) -> str:
@@ -36,16 +36,16 @@ def _date(facts: dict, draft: dict) -> date:
     return day
 
 
-def _check_category(review: Review, draft: dict) -> str:
+def _check_category(review: Review, draft: dict, kind: str) -> str:
     category_id = draft.get("category_id")
-    if not category_id or category_id not in review.categories:
+    if not category_id or review.categories.get(category_id, {}).get("kind") != kind:
         raise HTTPException(422, "INVALID_CATEGORY")
     return category_id
 
 
 def _new_fields(review: Review, line: StatementLine, card: str) -> dict:
     f, d = line.facts, line.draft or {}
-    if f["kind"] not in ("repayment", "refund", "expense", "interest"):
+    if f["kind"] not in ("repayment", "refund", "expense", "income", "interest"):
         raise HTTPException(422, "INVALID_ACTION")
     if not (d.get("reason") or "").strip() and any(
         t["account_id"] == card and t["amount_minor"] == abs(f["amount_minor"])
@@ -56,7 +56,9 @@ def _new_fields(review: Review, line: StatementLine, card: str) -> dict:
         "tx_type": tx_type(f),
         "amount": abs(f["amount_minor"]) / 100,
         "currency_code": review.summary["currency"],
-        "happened_at": instant(_date(f, d)).isoformat(),
+        "happened_at": instant(
+            _date(f, d), time.fromisoformat(f["time"]) if f.get("time") else time(12)
+        ).isoformat(),
         "note": _note(f, d),
     }
     if f["kind"] == "repayment":
@@ -75,14 +77,14 @@ def _new_fields(review: Review, line: StatementLine, card: str) -> dict:
                 "original_transaction_id": original["id"],
             }
         else:
-            fields["category_id"] = _check_category(review, d)
+            fields["category_id"] = _check_category(review, d, tx_type(f))
     return fields
 
 
 def _update_fields(review: Review, line: StatementLine, card: str, before: dict) -> dict:
     f, d = line.facts, line.draft or {}
     changed = set(d.get("fields") or [])
-    if changed and (not before["editable"] or f["kind"] not in ("expense", "interest")):
+    if changed and (not before["editable"] or f["kind"] not in ("expense", "income", "interest")):
         raise HTTPException(422, "INVALID_ACTION")
     fields: dict[str, Any] = {}
     if "amount" in changed:
@@ -95,7 +97,7 @@ def _update_fields(review: Review, line: StatementLine, card: str, before: dict)
     if "account" in changed:
         fields["account_id"] = card
     if "category" in changed:
-        fields["category_id"] = _check_category(review, d)
+        fields["category_id"] = _check_category(review, d, tx_type(f))
     if d.get("write_note"):
         fields["note"] = _note(f, d)
     if not fields:
@@ -123,7 +125,10 @@ def _after(review: Review, f: dict, card: str, before: dict | None, fields: dict
         after["amount_minor"] = abs(f["amount_minor"])
     if "happened_at" in fields:
         local = bank_time(datetime.fromisoformat(fields["happened_at"]))
-        after.update(date=local.date().isoformat(), time=local.strftime("%H:%M"))
+        after.update(
+            date=local.date().isoformat(),
+            time=local.strftime("%H:%M:%S" if f.get("time") else "%H:%M"),
+        )
     if "category_id" in fields:
         category = review.categories[fields["category_id"]]
         after.update(category_id=category["id"], category_name=category["name"])
@@ -144,7 +149,7 @@ class Decision:
 
 def _decision(review: Review, line: StatementLine) -> Decision:
     f, d = line.facts, line.draft or {}
-    card = review.statement.bindings[f["last4"]]
+    card = review.statement.bindings[binding_key(f)]
     action = d.get("action")
     if line.result or not f["included"]:
         raise HTTPException(409, "STALE_VERSION")
@@ -152,6 +157,8 @@ def _decision(review: Review, line: StatementLine) -> Decision:
         if not (d.get("reason") or "").strip():
             raise HTTPException(422, "INVALID_ACTION")
         return Decision(line, card, {}, None, None)
+    if line.id in review.duplicate_orders:
+        raise HTTPException(409, "ALREADY_LINKED")
     if action == "create":
         fields = _new_fields(review, line, card)
         return Decision(line, card, fields, None, _after(review, f, card, None, fields))
@@ -163,7 +170,13 @@ def _decision(review: Review, line: StatementLine) -> Decision:
     if before["type"] != tx_type(f):
         raise HTTPException(422, "INVALID_ACTION")
     if before["id"] in review.used:
-        raise HTTPException(409, "ALREADY_LINKED")
+        # Only an explicitly selected, matching payment at another source can
+        # share a transaction. A second confirmation may never edit it.
+        if action != "link" or not any(
+            t["id"] == before["id"] and t["reason"] == "reconciled" for t in review.matches[line.id]
+        ):
+            raise HTTPException(409, "ALREADY_LINKED")
+        before = dict(before, reason="reconciled", editable=False)
     fields = _update_fields(review, line, card, before) if action == "update" else {}
     if (
         before["amount_minor"] != abs(f["amount_minor"])
@@ -198,9 +211,11 @@ def make_plan(review: Review, ids: list[str]) -> tuple[list[Decision], dict]:
         if after and decision.fields:
             if before and before["type"] == "expense":
                 impacts[before["account_id"]] += before["amount_minor"]
+            elif before and before["type"] == "income":
+                impacts[before["account_id"]] -= before["amount_minor"]
             if after["type"] == "expense":
                 impacts[decision.card] -= after["amount_minor"]
-            elif not before:
+            elif after["type"] == "income" or not before:
                 impacts[decision.card] += after["amount_minor"]
                 if after["type"] == "transfer":
                     impacts[after["from_account_id"]] -= after["amount_minor"]
@@ -211,7 +226,7 @@ def make_plan(review: Review, ids: list[str]) -> tuple[list[Decision], dict]:
                 line.id,
                 d,
                 decision.fields,
-                [(t["id"], t["revision"]) for t in review.matches[line.id]],
+                [(t["id"], t["revision"], t["reason"]) for t in review.matches[line.id]],
             )
         )
     if any(

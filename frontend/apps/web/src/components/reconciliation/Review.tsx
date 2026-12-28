@@ -16,7 +16,7 @@ import { ReviewRow } from './ReviewRow'
 import { DateControls, DateHeading, useDates } from './DateControls'
 import { selectLines, type LineDate } from './dateFilter'
 import {
-  bulkEligible, canCreate, claimedByOther, DraftWriter, errorKey, linkDraft, newRequestKey, onTab,
+  bindingKey, bulkEligible, canCreate, candidateAccess, canQuickLink, DraftWriter, errorKey, linkDraft, newRequestKey, onTab,
   minor, onlyNote, reviewDifferences, selectedIds, tabs, withDrafts, type Tab,
 } from './reviewModel'
 
@@ -36,7 +36,8 @@ export function Review({ initial, back }: { initial: StatementDetail; back: () =
   const [panel, show] = useState<Panel | null>(null)
   const [tab, switchTab] = useState<Tab>(initial.status === 'complete' ? 'processed' : 'pending')
   const [query, search] = useState('')
-  const dates = useDates<LineDate>(['date', 'posted'])
+  const table = data.format === 'table'
+  const dates = useDates<LineDate>(['date', 'posted'], table)
   const [busy, setBusy] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -151,8 +152,8 @@ export function Review({ initial, back }: { initial: StatementDetail; back: () =
     if (action === 'result') return show({ kind: 'result', line })
     if (action === 'reference') return show({ kind: 'reference' })
     if (line.match === 'unbound') return show({ kind: 'bind' })
-    if (action === 'primary' && line.match === 'exact' && line.candidates.length === 1 &&
-        !claimedByOther(data.lines, line, line.candidates[0].id)) {
+    if (line.duplicate_order) return show({ kind: 'decision', line, initial: 'ignore' })
+    if (action === 'primary' && canQuickLink(line) && candidateAccess(data, line, line.candidates[0]) !== 'view') {
       return change({ [line.id]: linkDraft(line, line.candidates[0]) })
     }
     const create = action === 'primary' && !line.candidates.length && canCreate(line)
@@ -166,7 +167,7 @@ export function Review({ initial, back }: { initial: StatementDetail; back: () =
   const inRange = selectLines(lines, dates.field, dates.range, dates.order)
   const ids = selectedIds(inRange)
   const outside = dates.active ? selectedIds(lines).length - ids.length : 0
-  const filtered = inRange.filter(l => [l.description, l.last4].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+  const filtered = inRange.filter(l => [l.description, bindingKey(l)].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
   const visible = filtered.filter(line => onTab(line, tab))
   const bulk = bulkEligible(lines, visible)
   const modal = { busy, close, error: error && t(error) }
@@ -191,17 +192,21 @@ export function Review({ initial, back }: { initial: StatementDetail; back: () =
       <div className="space-y-2">
         <div className="flex flex-wrap items-center gap-2">
           {ledger && <strong>{ledger.name}</strong>}
-          {Object.entries(data.bindings).map(([tail, id]) => <span key={tail}>
-            {data.accounts.find(a => a.id === id)?.name} ·· {tail}</span>)}
+          {Object.entries(data.bindings).map(([key, id]) => {
+            const account = data.accounts.find(a => a.id === id)?.name
+            return <span key={key}>{table ? key + ' → ' + account : account + ' ·· ' + key}</span>
+          })}
           <button className={'rc-btn ' + (unbound ? 'rc-primary' : 'rc-soft')} disabled={busy || !!draftError}
-            onClick={() => show({ kind: 'bind' })}>{t(unbound ? 'recon.bindNow' : 'recon.binding')}</button>
+            onClick={() => show({ kind: 'bind' })}>{t(unbound ? table ? 'recon.table.bindNow' : 'recon.bindNow' : 'recon.binding')}</button>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className={'flex items-center gap-1 ' + (data.verified ? 'rc-success' : 'text-destructive')}>
             {data.verified ? <CircleCheck size={15}/> : <CircleAlert size={15}/>}
-            {t(data.verified ? 'recon.verified' : 'recon.unverified')}
+            {t((table ? 'recon.table.' : 'recon.') + (data.verified ? 'verified' : 'unverified'))}
           </span>
-          <button className="rc-link" onClick={() => show({ kind: 'summary' })}>{t('recon.math')}</button>
+          <button className="rc-link" onClick={() => show({ kind: 'summary' })}>
+            {t(table ? 'recon.table.math' : 'recon.math')}
+          </button>
         </div>
       </div>
       <div>
@@ -214,9 +219,10 @@ export function Review({ initial, back }: { initial: StatementDetail; back: () =
         </div>
       </div>
     </section>
-    {blocked && <Hint warn>{t(data.status === 'conflict' ? 'recon.versionConflict' : 'recon.unverified')}</Hint>}
-    {differences.count > 0 && <Hint>{t('recon.differences', {
-      count: differences.count, amount: minor(differences.amount, data.currency, true),
+    {blocked && <Hint warn>{t(data.status === 'conflict' ? 'recon.versionConflict' :
+      table ? 'recon.table.unverified' : 'recon.unverified')}</Hint>}
+    {differences.count > 0 && <Hint>{t(table ? 'recon.table.differences' : 'recon.differences', {
+      count: differences.count, amount: minor(table ? -differences.amount : differences.amount, data.currency, true),
     })}</Hint>}
     {stale && <Hint warn>{t('recon.staleHint')} <button className="rc-link"
       onClick={() => switchTab('processed')}>{t('recon.receipt')}</button></Hint>}
@@ -235,7 +241,8 @@ export function Review({ initial, back }: { initial: StatementDetail; back: () =
           <label className="rc-search relative flex min-w-0 flex-1 items-center gap-1 md:max-w-44">
             <Search size={14} className="absolute left-2 text-muted-foreground"/>
             <input className="rc-input" style={{ paddingLeft: 28 }} type="search" autoComplete="off"
-              placeholder={t('recon.filter')} aria-label={t('recon.filter')} value={query}
+              placeholder={t(table ? 'recon.table.filter' : 'recon.filter')}
+              aria-label={t(table ? 'recon.table.filter' : 'recon.filter')} value={query}
               onChange={e => search(e.target.value)}/>
           </label>
           {(tab === 'pending' || tab === 'exact') &&
@@ -246,12 +253,12 @@ export function Review({ initial, back }: { initial: StatementDetail; back: () =
         {visible.length > 0 ? <>
           <div className="rc-grid rc-head">
             <DateHeading dates={dates} field={dates.field}/>
-            <span>{t('recon.bank')}</span>
+            <span>{t(table ? 'recon.table.entry' : 'recon.bank')}</span>
             <span className="flex items-center gap-1">{t(tab === 'processed' ? 'recon.reviewNote' : 'recon.importNote')}<PencilLine size={14}/></span>
             <span>{t(tab === 'processed' ? 'recon.receipt' : 'recon.record')}</span>
             <span>{t('recon.state')}</span><span className="text-right">{t('recon.operation')}</span>
           </div>
-          {visible.map(line => <ReviewRow line={line} dateField={dates.field} key={line.id} blocked={blocked}
+          {visible.map(line => <ReviewRow line={line} table={table} dateField={dates.field} key={line.id} blocked={blocked}
             select={mode => choose(line, mode)} flush={() => { void flush() }}
             note={value => change({ [line.id]: { ...line.draft, draft_note: value === line.note ? null : value } }, true)}/>)}
         </> : <div className="space-y-3 border-t p-10 text-center text-muted-foreground">
@@ -301,15 +308,15 @@ export function Review({ initial, back }: { initial: StatementDetail; back: () =
     </Modal>}
     {panel?.kind === 'summary' && <SummaryDialog data={data} {...modal}/>}
     {panel?.kind === 'reference' && <Modal title={t('recon.refTitle')} {...modal}>
-      <Hint>{t('recon.reference')}</Hint>
+      <Hint>{t(table ? 'recon.table.reference' : 'recon.reference')}</Hint>
     </Modal>}
-    {panel?.kind === 'result' && <ResultDialog {...modal} line={panel.line} reopen={() => {
+    {panel?.kind === 'result' && <ResultDialog {...modal} line={panel.line} table={table} reopen={() => {
       void task(async () => {
         replace(await reconciliation.reopen(tokenRef.current, data.id, writer.version, [panel.line.id]))
         switchTab('pending')
       })
     }}/>}
-    {panel?.kind === 'bulk' && <BulkDialog {...modal} lines={bulk} submit={changes => change(changes)}/>}
+    {panel?.kind === 'bulk' && <BulkDialog {...modal} lines={bulk} table={table} submit={changes => change(changes)}/>}
     {panel?.kind === 'decision' && <DecisionDialog data={data} {...modal} line={panel.line}
       initial={panel.initial} submit={draft => change({ [panel.line.id]: draft }, false,
         draft.action === 'create' && (draft.draft_note ?? null) !== (panel.line.draft?.draft_note ?? null) ? [panel.line.id] : [])}/>}

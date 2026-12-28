@@ -108,8 +108,8 @@ def apply_transaction(
         # Ordinary expenses may carry a discount; their amount is already net.
         details = previous.get("financialDetails") or {}
         if fields.keys() - {"note"} and (
-            previous["type"] != "expense"
-            or payload.get("tx_type", "expense") != "expense"
+            previous["type"] not in ("expense", "income")
+            or payload.get("tx_type", previous["type"]) != previous["type"]
             or details.get("reimbursable")
             or details.get("settlement_kind")
             or details.get("debt_kind")

@@ -258,7 +258,7 @@ def _render_authorize_page(
         </label>
         <label class="scope-item">
           <input type="checkbox" name="granted_scope" value="{SCOPE_MCP_RECONCILIATION}" autocomplete="off" {reconciliation_checked}>
-          <span><strong>mcp:reconciliation</strong> — 勾选 mcp:read 后可查看个人银行账单明细。再勾选 mcp:write，还可检查已配置的邮箱、上传单封账单、预览并确认入账。</span>
+          <span><strong>mcp:reconciliation</strong> — 勾选 mcp:read 后可查看个人银行账单、支付平台及表格账单明细。再勾选 mcp:write，还可检查已配置的邮箱、上传账单文件、预览并确认入账。</span>
         </label>
       </div>
       <div class="actions">

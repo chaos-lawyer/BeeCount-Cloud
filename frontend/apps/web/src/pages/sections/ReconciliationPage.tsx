@@ -1,11 +1,12 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
-import { ChevronRight, LoaderCircle, RefreshCw, ShieldCheck, Upload } from 'lucide-react'
+import { ChevronRight, LoaderCircle, RefreshCw } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import { ApiError, reconciliation, type StatementDetail, type StatementMailbox, type StatementSummary } from '@beecount/api-client'
 import { useT, useToast } from '@beecount/ui'
 
 import { useAuth } from '../../context/AuthContext'
 import { Bank, Hint, MailboxLine } from '../../components/reconciliation/Shared'
+import { StatementUpload } from '../../components/reconciliation/StatementUpload'
 import { Review } from '../../components/reconciliation/Review'
 import { DateControls, DateHeading, useDates } from '../../components/reconciliation/DateControls'
 import { importMinute, selectStatements, type InboxDate } from '../../components/reconciliation/dateFilter'
@@ -62,10 +63,6 @@ function Inbox({ open, dates }: {
   const { token } = useAuth()
   const t = useT()
   const toast = useToast()
-  const fileRef = useRef<HTMLInputElement>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [dragging, drag] = useState(false)
   const [reload, refresh] = useState(0)
   const [mailbox, setMailbox] = useState<StatementMailbox>()
   const [checking, setChecking] = useState(false)
@@ -113,47 +110,9 @@ function Inbox({ open, dates }: {
     }
   }
 
-  async function upload(file?: File) {
-    if (busy || !file) return
-    if (!/\.eml$/i.test(file.name) || file.size === 0) return setError('recon.error.INVALID_STATEMENT')
-    if (file.size > 5 * 1024 * 1024) return setError('recon.error.size')
-    setError('')
-    setBusy(true)
-    try {
-      const result = await reconciliation.upload(token, file)
-      if (!active.current) return
-      if (result.duplicate) toast.info(t('recon.duplicate'))
-      open(result.id)
-    } catch (err) {
-      setError(errorKey(err))
-    } finally {
-      setBusy(false)
-    }
-  }
-
   return <div className="mx-auto max-w-5xl space-y-4">
     <div className="rc-title"><h1>{t('nav.reconciliation')}</h1></div>
-    <section className="card p-4 md:p-6">
-      <input hidden ref={fileRef} type="file" accept=".eml,message/rfc822" disabled={busy}
-        onChange={event => { void upload(event.target.files?.[0]); event.target.value = '' }}/>
-      <button type="button" disabled={busy} onClick={() => fileRef.current?.click()}
-        onDragOver={e => { e.preventDefault(); drag(true) }} onDragLeave={() => drag(false)}
-        onDrop={e => {
-          e.preventDefault()
-          drag(false)
-          if (e.dataTransfer.files.length !== 1) return setError('recon.error.INVALID_STATEMENT')
-          void upload(e.dataTransfer.files[0])
-        }}
-        className={'rc-drop ' + (dragging ? 'rc-active' : '')}>
-        {busy ? <LoaderCircle size={28} className="animate-spin"/> : <Upload size={28}/>}
-        <strong className="text-base">{t(busy ? 'recon.parsing' : 'recon.upload')}</strong>
-        <span className="text-muted-foreground">{t('recon.formats')}</span>
-      </button>
-      <div className="mt-4 flex items-start gap-2 text-xs text-muted-foreground">
-        <ShieldCheck size={16}/>{t('recon.privacy')}
-      </div>
-      {error && <div className="mt-3"><Hint warn>{t(error)}</Hint></div>}
-    </section>
+    <StatementUpload open={open}/>
     <section className="card p-4 md:p-6">
       <div className="rc-list-toolbar mb-3 flex flex-wrap items-center gap-3">
         <h2 className="mr-auto text-base font-semibold">{t('recon.inbox')}</h2>

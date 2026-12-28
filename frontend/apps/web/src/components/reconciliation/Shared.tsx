@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react'
-import { CircleAlert, CreditCard, Info, Mail } from 'lucide-react'
+import { CircleAlert, CreditCard, FileSpreadsheet, Info, Mail } from 'lucide-react'
 import { Dialog, DialogContent, DialogTitle, useLocale, useT } from '@beecount/ui'
 import { accountBrandIconUrl, bankBrandLabel, resolveAccountBrand } from '@beecount/web-features'
 import type { StatementSummary, StatementLine, StatementMailbox, StatementTx } from '@beecount/api-client'
-import { minor } from './reviewModel'
+import { bindingKey, minor } from './reviewModel'
 
 export function MailboxLine({ mailbox, busy, check }: {
   mailbox?: StatementMailbox; busy: boolean; check: () => void
@@ -53,28 +53,39 @@ export function Hint({ children, warn }: { children: ReactNode; warn?: boolean }
 
 export function Bank({ data }: { data: StatementSummary }) {
   const { locale, t } = useLocale()
-  const bank = resolveAccountBrand('credit_card', data.bank, data.bank_code)
+  const table = data.format === 'table'
+  const bank = resolveAccountBrand(table ? data.bank_code : 'credit_card', data.bank, data.bank_code)
+  const name = table && data.bank_code === 'generic' ? t('recon.table.generic') :
+    bank ? bankBrandLabel(bank, locale) : data.bank
   return <div className="flex min-w-0 items-center gap-3">
     <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full border bg-white text-zinc-600">
-      {bank ? <img width="32" height="32" alt="" src={accountBrandIconUrl(bank.key)}/> : <CreditCard/>}
+      {bank ? <img width="32" height="32" alt="" src={accountBrandIconUrl(bank.key)}/> :
+        table ? <FileSpreadsheet/> : <CreditCard/>}
     </span>
-    <div className="text-left">
-      <h2 className="text-base font-semibold">{bank ? bankBrandLabel(bank, locale) : data.bank}
-        {' · '}{t('recon.month', { month: data.period_end.slice(0, 7) })}</h2>
+    <div className="min-w-0 text-left">
+      <h2 className="text-base font-semibold">{name}
+        {!table && ' · ' + t('recon.month', { month: data.period_end.slice(0, 7) })}</h2>
       <div className="mt-1 text-xs text-muted-foreground">{data.period_start} – {data.period_end} · {data.currency}</div>
     </div>
   </div>
 }
 
-export function LineInfo({ line }: { line: StatementLine }) {
+export function SourceLabel({ line, table }: { line: StatementLine; table: boolean }) {
+  const t = useT()
+  const binding = bindingKey(line)
+  const kind = table && !line.included ? 'recon.table.referenceKind' : 'recon.kind.' + line.kind
+  return <>{t(kind)}{binding && ' · ' + (table ? binding : t('recon.tail', { n: binding }))}</>
+}
+
+export function LineInfo({ line, table }: { line: StatementLine; table: boolean }) {
   const t = useT()
   const dates = [
-    line.date && t('recon.dates.date') + ' ' + line.date,
+    line.date && [t('recon.dates.date'), line.date, line.time].filter(Boolean).join(' '),
     line.posted !== line.date && t('recon.posted', { date: line.posted }),
   ].filter(Boolean).join(' · ')
   return <div className="rc-line">
     <div><strong>{line.description}</strong>
-      <p>{dates} · {t('recon.kind.' + line.kind)} · {t('recon.tail', { n: line.last4 })}</p>
+      <p>{dates} · <SourceLabel line={line} table={table}/></p>
     </div>
     <strong className="rc-money">{minor(-line.amount_minor, 'CNY', true)}</strong>
   </div>

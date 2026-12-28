@@ -7,7 +7,7 @@ import {
 } from '@beecount/api-client'
 import { useAuth } from '../../context/AuthContext'
 
-import { canCreate, claimedByOther, errorKey, linkDraft, minor, noteOf, onlyNote } from './reviewModel'
+import { bindingKey, canCreate, candidateAccess, errorKey, linkDraft, minor, noteOf, onlyNote, restricted } from './reviewModel'
 import { Hint, LineInfo, Modal, NoteDiff, TxInfo } from './Shared'
 import type { ModalProps } from './Dialogs'
 
@@ -60,15 +60,15 @@ function SearchTransactions({ data, line, original, select, selected }: {
       !items.length ? <p className="text-muted-foreground">{t('recon.noCandidates')}</p> :
       <div className="max-h-56 space-y-2 overflow-y-auto">
         {items.map(tx => {
-          const disabled = !original && (claimedByOther(data.lines, line, tx.id) ||
-            (tx.account_id !== data.bindings[line.last4] && !tx.editable))
+          const disabled = !original && candidateAccess(data, line, tx) === 'view'
+          const reason = original ? 'recon.original' : disabled && tx.reason !== 'claimed' ?
+            'recon.unavailable' : 'recon.reason.' + tx.reason
           return <label key={tx.id} className="rc-choice">
             <input type="radio" name="ledgerTx" checked={selected?.id === tx.id} disabled={disabled}
               onChange={() => select(tx)}/>
             <div className="min-w-0 flex-1">
               <TxInfo tx={tx}/>
-              <p className="text-xs text-muted-foreground">{t(disabled ? 'recon.unavailable' :
-                original ? 'recon.original' : 'recon.reason.' + tx.reason)}</p>
+              <p className={'text-xs ' + (restricted(tx) && !original ? 'rc-warning' : 'text-muted-foreground')}>{t(reason)}</p>
             </div>
           </label>
         })}
@@ -78,10 +78,11 @@ function SearchTransactions({ data, line, original, select, selected }: {
 
 export function DecisionDialog({ data, line, submit, initial, ...modal }: Props & { initial: Choice }) {
   const t = useT()
-  const [choice, choose] = useState(initial)
+  const [choice, choose] = useState<Choice>(line.duplicate_order ? 'ignore' : initial)
   const [tx, chooseTx] = useState<StatementTx | undefined>(() => {
     const candidate = line.candidates[0]
-    return line.candidates.length === 1 && !claimedByOther(data.lines, line, candidate.id) ? candidate : undefined
+    return line.candidates.length === 1 && !restricted(candidate) &&
+      candidateAccess(data, line, candidate) !== 'view' ? candidate : undefined
   })
   const [original, chooseOriginal] = useState<StatementTx>()
   const [fields, setFields] = useState<ReconciliationField[]>([])
@@ -93,23 +94,27 @@ export function DecisionDialog({ data, line, submit, initial, ...modal }: Props 
   const [distinct, setDistinct] = useState(false)
   const [keep, setKeep] = useState(false)
   const [why, setWhy] = useState('')
-  const cardId = data.bindings[line.last4]
+  const cardId = data.bindings[bindingKey(line)]
   const card = data.accounts.find(a => a.id === cardId)?.name
   const create = choice === 'create'
   const refund = line.kind === 'refund'
   const repayment = line.kind === 'repayment'
+  const income = line.kind === 'income'
   const mismatch = !!tx && tx.amount_minor !== Math.abs(line.amount_minor)
   const wrongAccount = !!tx && tx.account_id !== cardId
-  const editable = !!tx?.editable && (line.kind === 'expense' || line.kind === 'interest')
-  const canUpdate = editable || repayment || refund || line.kind === 'expense' || line.kind === 'interest'
+  const access = tx ? candidateAccess(data, line, tx) : 'view'
+  const editable = access === 'edit'
+  const canUpdate = editable || access === 'note'
   const changed = fields.length > 0 || writeNote
   const needCategory = create ? !refund && !repayment : choice === 'existing' && fields.includes('category')
   const needDate = create || (choice === 'existing' && fields.includes('date'))
-  const choices: Choice[] = canCreate(line) ? ['existing', 'create', 'ignore'] : ['existing', 'ignore']
+  const choices: Choice[] = line.duplicate_order ? ['ignore'] :
+    canCreate(line) ? ['existing', 'create', 'ignore'] : ['existing', 'ignore']
   const valid = choice === 'ignore' ? !!why.trim() : (
     (!needCategory || !!category) && (!needDate || !!date) &&
-    (create ? (!repayment || !!account) && (!refund || !!original) && (!line.candidates.length || distinct) :
-      !!tx && (!wrongAccount || fields.includes('account')) && (!mismatch || fields.includes('amount') || keep))
+    (create ? canCreate(line) && (!repayment || !!account) && (!refund || !!original) && (!line.candidates.length || distinct) :
+      !!tx && access !== 'view' && (!changed || canUpdate) && (!wrongAccount || fields.includes('account')) &&
+        (!mismatch || fields.includes('amount') || keep))
   )
 
   function submitChoice() {
@@ -140,26 +145,29 @@ export function DecisionDialog({ data, line, submit, initial, ...modal }: Props 
     <button className="rc-btn rc-primary" disabled={!valid || modal.busy} onClick={submitChoice}>
       {t('recon.stage.' + (choice === 'existing' ? changed ? 'update' : 'link' : choice))}
     </button>}>
-    <LineInfo line={line}/>
+    <LineInfo line={line} table={data.format === 'table'}/>
     <p className="text-xs text-muted-foreground">{card}</p>
-    <div className="rc-tabs">
+    {line.duplicate_order ? <>
+      <Hint warn>{t('recon.duplicateOrder')}</Hint>
+      {line.candidates.map(item => <TxInfo tx={item} key={item.id}/>)}
+    </> : <div className="rc-tabs">
       {choices.map(key => <button key={key} className="rc-btn" aria-pressed={choice === key}
         onClick={() => { choose(key); setWriteNote(false); setFields([]); setKeep(false) }}>
         {t('recon.choice.' + key)}
       </button>)}
-    </div>
+    </div>}
     {choice === 'existing' && <>
       <SearchTransactions {...{ data, line }} selected={tx} original={false} select={next => {
         chooseTx(next); setWriteNote(false); setFields([]); setKeep(false); setCategory('')
       }}/>
       {tx && <>
         {editable && <>
-          {mismatch && correction('amount', t('recon.fixAmount', {
+          {mismatch && correction('amount', t(income ? 'recon.table.fixAmount' : 'recon.fixAmount', {
             before: minor(tx.amount_minor), after: minor(Math.abs(line.amount_minor)),
           }))}
           {wrongAccount && correction('account', t('recon.fixAccount', { name: card || '' }))}
           {correction('date', t('recon.fixDate', { date: tx.date }))}
-          {correction('category', t('recon.fixCategory'))}
+          {correction('category', t(income ? 'recon.table.fixCategory' : 'recon.fixCategory'))}
         </>}
         {canUpdate && <div className="rounded-lg border bg-muted/40 p-3">
           <Check checked={writeNote} change={setWriteNote}
@@ -171,6 +179,7 @@ export function DecisionDialog({ data, line, submit, initial, ...modal }: Props 
       </>}
     </>}
     {create && <>
+      {line.candidates.some(restricted) && <Hint warn>{t('recon.duplicateRisk')}</Hint>}
       {line.candidates.length > 0 && <Check checked={distinct} change={setDistinct}>{t('recon.distinct')}</Check>}
       {repayment && <label className="rc-field">{t('recon.payFrom')}
         <select value={account} onChange={e => setAccount(e.target.value)}>
@@ -186,10 +195,11 @@ export function DecisionDialog({ data, line, submit, initial, ...modal }: Props 
     {needDate && <label className="rc-field">{t('recon.date')}
       <input type="date" value={date} onChange={e => setDate(e.target.value)}/>
     </label>}
-    {needCategory && <label className="rc-field">{t('recon.category')}
+    {needCategory && <label className="rc-field">{t(income ? 'recon.table.category' : 'recon.category')}
       <select value={category} onChange={e => setCategory(e.target.value)}>
         <option value="">{t('recon.select')}</option>
-        {data.categories.filter(c => c.kind === 'expense').map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+        {data.categories.filter(c => c.kind === (income ? 'income' : 'expense'))
+          .map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
       </select>
     </label>}
     {create && <label className="rc-field">{t('recon.note')}

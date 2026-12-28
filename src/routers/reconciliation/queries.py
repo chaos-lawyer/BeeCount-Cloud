@@ -30,6 +30,7 @@ def _utc(value: datetime) -> datetime:
         raise ValueError("Timestamp outside UTC range") from exc
 
 
+Clock = Annotated[str, Query(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$")]
 Day = Annotated[str, AfterValidator(_day)]
 ImportedAt = Annotated[AwareDatetime, BeforeValidator(_require_iso), AfterValidator(_utc)]
 Offset = Annotated[int | None, Query(ge=0, le=2**63 - 1)]

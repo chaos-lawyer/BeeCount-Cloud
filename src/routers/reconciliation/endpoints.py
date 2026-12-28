@@ -7,6 +7,7 @@ from fastapi import (
     APIRouter,
     BackgroundTasks,
     Depends,
+    Form,
     Header,
     HTTPException,
     Request,
@@ -28,15 +29,17 @@ from ...services.reconciliation.intake import stage_statement
 from ...services.reconciliation.matching import (
     Review,
     accounts,
+    binding_key,
     personal_ledgers,
     search,
     statement_summary,
-    valid_cards,
+    valid_bindings,
 )
-from ...services.reconciliation.parser import MAX_STATEMENT_BYTES, ParseError, parse_statement
+from ...services.reconciliation.parser import MAX_STATEMENT_BYTES, ParseError
 from ...services.reconciliation.plan import digest, make_plan
+from ...services.reconciliation.uploads import parse_upload
 from ..write.reconciliation import apply_transaction
-from .queries import Day, ImportedAt, Limit, Offset, check_range
+from .queries import Clock, Day, ImportedAt, Limit, Offset, check_range
 from .requests import BindingRequest, CommitRequest, DraftRequest, SearchRequest, Selection
 
 
@@ -154,17 +157,23 @@ def statements(
 
 @router.post("/uploads", dependencies=_WRITE)
 def upload(
-    file: UploadFile, db: Db, user: Owner, request: Request, background: BackgroundTasks
+    file: UploadFile,
+    db: Db,
+    user: Owner,
+    request: Request,
+    background: BackgroundTasks,
+    password: Annotated[str | None, Form()] = None,
 ) -> dict:
-    if not (file.filename or "").lower().endswith(".eml"):
-        raise HTTPException(422, "INVALID_STATEMENT")
     raw = file.file.read(MAX_STATEMENT_BYTES + 1)
     if len(raw) > MAX_STATEMENT_BYTES:
         raise HTTPException(413, "STATEMENT_TOO_LARGE")
     try:
-        meta = parse_statement(raw)
+        meta = parse_upload(raw, file.filename or "", password)
     except ParseError as exc:
-        raise HTTPException(422, "INVALID_STATEMENT") from exc
+        code = str(exc)
+        if code not in ("STATEMENT_PASSWORD_REQUIRED", "INVALID_STATEMENT_PASSWORD"):
+            code = "INVALID_STATEMENT"
+        raise HTTPException(422, code) from None
     owner = user.id
     result = stage_statement(db, owner, meta)
     db.commit()
@@ -180,12 +189,23 @@ def detail(
     user: Owner,
     date_from: Day | None = None,
     date_to: Day | None = None,
+    time_from: Clock | None = None,
+    time_to: Clock | None = None,
     date_field: Literal["transaction", "posted"] = "transaction",
     order: Literal["asc", "desc"] | None = None,
     offset: Offset = None,
     limit: Limit = None,
 ) -> dict:
     check_range(date_from, date_to)
+    if time_from or time_to:
+        if (
+            date_field != "transaction"
+            or (time_from and not date_from)
+            or (time_to and not date_to)
+        ):
+            raise HTTPException(422, "INVALID_DATE_RANGE")
+        if date_from == date_to:
+            check_range(time_from, time_to)
     s = _get(db, user.id, sid)
     # Candidate competition and ledger-only entries depend on every line, even
     # when an overlapping charge falls on another page or outside the range.
@@ -201,9 +221,22 @@ def detail(
             for line in lines
             if (date_from is None or day(line) >= date_from)
             and (date_to is None or day(line) <= date_to)
+            # A date-only statement could have occurred anywhere on this day.
+            and (
+                not time_from
+                or day(line) != date_from
+                or (line.get("time") or "23:59:59") >= time_from
+            )
+            and (not time_to or day(line) != date_to or (line.get("time") or "00:00:00") <= time_to)
         ]
     if order is not None:
-        lines.sort(key=day, reverse=order == "desc")
+        lines.sort(
+            key=lambda line: (
+                day(line),
+                (line.get("time") or "00:00:00") if date_field == "transaction" else "",
+            ),
+            reverse=order == "desc",
+        )
     if any(value is not None for value in (date_from, date_to, offset, limit)):
         result["filtered_total"] = len(lines)
         start = offset or 0
@@ -229,8 +262,8 @@ def bind(sid: str, body: BindingRequest, db: Db, user: Owner) -> dict:
     )
     if (
         not ledger
-        or set(body.bindings) != {x.facts["last4"] for x in lines if x.facts["included"]}
-        or not valid_cards(body.bindings, accounts(db, user.id, currency))
+        or set(body.bindings) != {binding_key(x.facts) for x in lines if x.facts["included"]}
+        or not valid_bindings(s.summary, body.bindings, accounts(db, user.id, currency))
     ):
         raise HTTPException(422, "INVALID_BINDINGS")
     if (s.ledger_id, s.bindings) != (ledger.id, body.bindings):
@@ -323,6 +356,7 @@ def commit(
                 line.draft or {}, tx_id=tx_id, revision=revision, reviewed_cursor=review.cursor
             )
             line.ledger_id, line.card_id, line.tx_id = ledger.id, plan.card, tx_id
+            line.order_claim = line.facts.get("external_id") if tx_id else None
             line.result, line.draft = result, None
             audit.append(
                 {
@@ -389,6 +423,7 @@ def reopen(
             raise HTTPException(409, "STALE_VERSION")
         note = line.result.get("draft_note")
         line.draft = {"draft_note": note} if note is not None else None
+        line.order_claim = None
         line.result = line.card_id = line.tx_id = line.ledger_id = None
         s.processed -= 1
     db.add(

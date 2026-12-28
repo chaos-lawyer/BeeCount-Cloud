@@ -1072,11 +1072,15 @@ class StatementLine(Base):
     __tablename__ = "statement_lines"
     __table_args__ = (
         UniqueConstraint("statement_id", "position", name="uq_statement_position"),
-        UniqueConstraint("ledger_id", "tx_id", name="uq_statement_transaction"),
+        UniqueConstraint("ledger_id", "tx_id", "channel", name="uq_statement_channel_tx"),
+        UniqueConstraint("order_claim", name="uq_statement_order_claim"),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
     statement_id: Mapped[str] = mapped_column(ForeignKey("bank_statements.id", ondelete="CASCADE"))
     position: Mapped[int] = mapped_column(Integer)
+    channel: Mapped[str] = mapped_column(String(16), nullable=False, server_default="bank")
+    # Populated only when linked/booked. Reopening releases the claim.
+    order_claim: Mapped[str | None] = mapped_column(String(64))
     # Parsed facts are immutable. Edits and decisions live in separate columns.
     facts: Mapped[dict] = mapped_column(JSON)
     draft: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))

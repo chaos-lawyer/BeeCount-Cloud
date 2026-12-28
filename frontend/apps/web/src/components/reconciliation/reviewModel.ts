@@ -6,10 +6,30 @@ import {
 export type Tab = 'pending' | 'attention' | 'exact' | 'reference' | 'processed'
 export const tabs: Tab[] = ['pending', 'attention', 'exact', 'reference', 'processed']
 
+export function bindingKey(line: StatementLine) {
+  return line.binding_key ?? line.last4 ?? ''
+}
+
+export function bindingOptions(data: StatementDetail) {
+  const keys = [...new Set(data.lines.filter(l => l.included).map(bindingKey))]
+  const accounts = data.accounts.filter(a => a.currency === data.currency &&
+    (data.format === 'table' || a.account_type === 'credit_card'))
+  return { keys, accounts }
+}
+
+export function restricted(tx: StatementTx) {
+  return tx.reason === 'claimed' || tx.reason === 'reconciled'
+}
+
+export function canQuickLink(line: StatementLine) {
+  return line.included && !line.result && !line.duplicate_order && line.match === 'exact' &&
+    line.candidates.length === 1 && !restricted(line.candidates[0])
+}
+
 export function onTab(line: StatementLine, tab: Tab) {
   if (!line.included) return tab === 'reference'
   if (line.result) return tab === 'processed'
-  return tab === 'pending' || (line.match === 'exact' ? tab === 'exact' : tab === 'attention')
+  return tab === 'pending' || (canQuickLink(line) ? tab === 'exact' : tab === 'attention')
 }
 
 export function noteOf(line: StatementLine) {
@@ -22,8 +42,8 @@ export function onlyNote(line: StatementLine): StatementDraft | null {
 }
 
 export function canCreate(line: StatementLine) {
-  return line.included && !line.result &&
-    (line.kind === 'repayment' || line.kind === 'refund' || line.kind === 'interest' || line.kind === 'expense')
+  return line.included && !line.result && !line.duplicate_order &&
+    ['repayment', 'refund', 'interest', 'expense', 'income'].includes(line.kind)
 }
 
 export function selectedIds(lines: StatementLine[]) {
@@ -52,6 +72,17 @@ export function claimedByOther(lines: StatementLine[], line: StatementLine, id: 
   return lines.some(l => l.id !== line.id && (l.result ?? l.draft)?.tx_id === id)
 }
 
+export function candidateAccess(data: StatementDetail, line: StatementLine, tx: StatementTx) {
+  if (line.duplicate_order || tx.reason === 'claimed' || claimedByOther(data.lines, line, tx.id)) return 'view'
+  const sameAccount = tx.account_id === data.bindings[bindingKey(line)]
+  if (tx.reason === 'reconciled') {
+    return sameAccount && tx.amount_minor === Math.abs(line.amount_minor) ? 'link' : 'view'
+  }
+  if (tx.editable && ['expense', 'income', 'interest'].includes(line.kind)) return 'edit'
+  if (!sameAccount) return 'view'
+  return canCreate(line) ? 'note' : 'link'
+}
+
 export function bulkEligible(lines: StatementLine[], visible: StatementLine[]) {
   const used = new Set<string>()
   const repeated = new Set<string>()
@@ -64,8 +95,7 @@ export function bulkEligible(lines: StatementLine[], visible: StatementLine[]) {
       used.add(tx.id)
     }
   }
-  return visible.filter(line => line.included && !line.result && !line.draft?.action &&
-    line.match === 'exact' && line.candidates.length === 1 && !repeated.has(line.candidates[0].id))
+  return visible.filter(line => !line.draft?.action && canQuickLink(line) && !repeated.has(line.candidates[0].id))
 }
 
 export function linkDraft(line: StatementLine, tx: StatementTx): StatementDraft {
@@ -102,7 +132,8 @@ export function errorKey(err: unknown) {
   if (err.status === 413) return 'recon.error.size'
   if (err.status === 422 || err.status === 400) {
     if (['INVALID_ACCOUNT', 'INVALID_CATEGORY', 'INVALID_ORIGINAL', 'INVALID_BINDINGS', 'INVALID_DATE',
-      'UNVERIFIED', 'INVALID_STATEMENT', 'INVALID_ACTION'].includes(code)) return 'recon.error.' + code
+      'UNVERIFIED', 'INVALID_STATEMENT', 'INVALID_ACTION', 'STATEMENT_PASSWORD_REQUIRED',
+      'INVALID_STATEMENT_PASSWORD'].includes(code)) return 'recon.error.' + code
     return 'recon.error.invalid'
   }
   return 'recon.error.network'

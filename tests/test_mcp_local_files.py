@@ -156,6 +156,37 @@ def test_local_statement_forwards_only_original_bytes(tmp_path):
     assert upstream.calls == [("upload_statement", {"content_base64": base64.b64encode(data).decode()})]
 
 
+@pytest.mark.parametrize("kind", ["csv", "xlsx", "zip"])
+def test_local_statement_selects_type_and_keeps_paths_and_secrets_local(tmp_path, kind):
+    remote = types.Tool(name="upload_statement", inputSchema={
+        "type": "object", "properties": {
+            "content_base64": {"type": "string"},
+            "file_type": {"type": "string", "default": "eml"},
+        }, "required": ["content_base64"],
+    })
+    local = bridge.local_upload_tool(remote)
+    assert local.inputSchema["required"] == ["file_path"]
+    assert set(local.inputSchema["properties"]) == {"file_path", "file_type"}
+    assert "default" not in local.inputSchema["properties"]["file_type"]
+    path = tmp_path / f"private-statement.{kind.upper()}"
+    path.write_bytes(b"synthetic")
+    upstream = Upstream()
+    for options in ({}, {"file_type": kind}):
+        args = {"file_path": str(path), **options}
+        asyncio.run(bridge.forward_call(upstream, "upload_statement", args, [tmp_path]))
+    payload = {"file_type": kind, "content_base64": base64.b64encode(b"synthetic").decode()}
+    assert upstream.calls == [("upload_statement", payload)] * 2
+    alias = tmp_path / "alias.eml"
+    alias.symlink_to(path)
+    for extra in ({"file_type": "eml"}, {"file_path": str(alias)}, {"password": "sentinel"}):
+        with pytest.raises(ValueError) as caught:
+            asyncio.run(bridge.forward_call(
+                upstream, "upload_statement", {"file_path": str(path), **extra}, [tmp_path]
+            ))
+        assert "sentinel" not in str(caught.value)
+    assert len(upstream.calls) == 2
+
+
 def test_local_statement_rejects_unapproved_and_oversize_mail(tmp_path, monkeypatch):
     allowed = tmp_path / "allowed"
     allowed.mkdir()

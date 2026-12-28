@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""在客户端运行的 stdio MCP，支持从授权目录上传小票原图及银行账单邮件。"""
+"""在客户端运行的 stdio MCP，支持从授权目录上传小票原图、银行账单和支付明细表格。"""
 from __future__ import annotations
 
 import argparse
@@ -23,6 +23,7 @@ from mcp import ClientSession
 MAX_BYTES = 64 * 1024 * 1024
 MAX_STATEMENT_BYTES = 5 * 1024 * 1024
 LOCAL_UPLOADS = {"upload_attachment", "upload_statement"}
+STATEMENT_TYPES = {"eml", "csv", "xlsx", "zip"}
 
 
 def read_receipt(file_path: str, allowed_dirs: list[Path], max_bytes: int = MAX_BYTES) -> tuple[str, bytes]:
@@ -69,10 +70,17 @@ def local_upload_tool(tool: types.Tool) -> types.Tool:
         "file_path",
     ], additionalProperties=False)
     if statement:
+        if "file_type" in props:
+            props["file_type"] = {
+                "type": "string", "enum": sorted(STATEMENT_TYPES),
+                "description": "Optional. Inferred from file_path. Must match the file extension.",
+            }
         return tool.model_copy(update={
             "inputSchema": schema,
-            "description": "Stage a private bank statement from an authorized local .eml (max 5 MiB). "
-            "Pass file_path only. This client sends the original bytes directly to BeeCount Cloud. "
+            "description": "Stage a bank statement, payment export or compatible table from an "
+            "authorized local .eml, .csv, .xlsx or .zip containing one table (max 5 MiB). "
+            "Pass file_path. The client infers file_type and sends unchanged bytes without the path. "
+            "Never request passwords in chat. Extract locally or enter the password in BeeCount Web. "
             "No automatic booking. Requires mcp:read, mcp:write and mcp:reconciliation.",
         })
     return tool.model_copy(update={
@@ -112,16 +120,21 @@ async def forward_call(
         if not isinstance(file_path, str) or not file_path.strip():
             raise ValueError("file_path is required")
         statement = name == "upload_statement"
-        if statement and (payload or Path(file_path).suffix.lower() != ".eml"):
-            raise ValueError("Provide only file_path to an original .eml")
+        if statement:
+            extension = Path(file_path).suffix.lower().removeprefix(".")
+            chosen = payload.pop("file_type", extension)
+            if payload or extension not in STATEMENT_TYPES or chosen != extension:
+                raise ValueError("Use a matching .eml, .csv, .xlsx or .zip file. Enter passwords only in BeeCount Web.")
         name_on_disk, data = await asyncio.to_thread(
             read_receipt, file_path, allowed_dirs, MAX_STATEMENT_BYTES if statement else MAX_BYTES
         )
-        if statement and Path(name_on_disk).suffix.lower() != ".eml":
-            raise ValueError("Statement must be an .eml file")
+        if statement and Path(name_on_disk).suffix.lower() != f".{extension}":
+            raise ValueError("Statement file type does not match the resolved file")
         encoded = await asyncio.to_thread(base64.b64encode, data)
         payload["content_base64"] = encoded.decode("ascii")
         if statement:
+            if extension != "eml":  # Existing Cloud servers accept only content_base64 for EML.
+                payload["file_type"] = extension
             return await upstream.call_tool(name, payload)
         payload["file_name"] = name_on_disk
         if not payload.get("mime_type"):

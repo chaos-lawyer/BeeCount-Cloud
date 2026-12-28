@@ -87,7 +87,7 @@ def public_version() -> dict:
         "recommended_app_version": _beecount_cloud_version_mod.RECOMMENDED_APP_VERSION,
         "capabilities": [
             "transaction_move_v1", "recurring_rules_v1", "recording_financial_details_v1",
-            "statement_reconciliation_v1", "statement_inbox_v1",
+            "statement_reconciliation_v1", "statement_inbox_v1", "statement_files_v1",
         ],
     }
 

@@ -13,12 +13,15 @@ export type StatementSummary = {
   source?: 'imap' | 'upload'
   bank: string
   bank_code: string
+  format?: 'table' | 'bank'
   period_start: string
   period_end: string
   currency: string
-  opening_minor: number
-  closing_minor: number
-  computed_minor: number
+  opening_minor: number | null
+  closing_minor: number | null
+  computed_minor: number | null
+  income_minor?: number
+  expense_minor?: number
   verified: boolean
   status: 'unbound' | 'pending' | 'complete' | 'conflict' | 'invalid'
   total: number
@@ -68,13 +71,16 @@ export type StatementDrafts = Record<string, StatementDraft | null>
 export type StatementLine = {
   id: string
   date: string | null
+  time?: string | null
   posted: string
-  last4: string
+  last4: string | null
+  binding_key?: string | null
+  duplicate_order?: boolean
   description: string
   note: string
-  /** Positive is a charge, negative reduces the credit card debt. */
+  /** Positive is an expense. Income, refunds and repayments are negative. */
   amount_minor: number
-  kind: 'expense' | 'refund' | 'repayment' | 'installment' | 'interest' | 'adjustment' | 'reference' | 'unknown'
+  kind: 'expense' | 'income' | 'refund' | 'repayment' | 'installment' | 'interest' | 'adjustment' | 'reference' | 'unknown'
   included: boolean
   match: 'unbound' | 'exact' | 'different' | 'multiple' | 'missing' | 'reference' | 'special'
   candidates: StatementTx[]
@@ -127,6 +133,9 @@ export type StatementListQuery = Page & {
 export type StatementLineQuery = Page & {
   date_from?: string
   date_to?: string
+  /** HH:MM:SS in Beijing time on the corresponding boundary day (transactions only). */
+  time_from?: string
+  time_to?: string
   date_field?: 'transaction' | 'posted'
   order?: 'asc' | 'desc'
 }
@@ -147,9 +156,10 @@ export const reconciliation = {
     authedGet<StatementSummary[]>(base + query(options), token, timeout()),
   detail: (token: string, id: string, options?: StatementLineQuery) =>
     authedGet<StatementDetail>(path(id) + query(options), token, timeout()),
-  upload(token: string, file: File) {
+  upload(token: string, file: File, password?: string) {
     const body = new FormData()
     body.append('file', file)
+    if (password) body.append('password', password)
     return authedPostForm<StatementSummary & { duplicate: boolean }>('/reconciliation/uploads', token, body, timeout())
   },
   bind: (token: string, id: string, version: number, ledger_id: string, bindings: Record<string, string>) =>

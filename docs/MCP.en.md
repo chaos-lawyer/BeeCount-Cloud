@@ -256,16 +256,16 @@ The following tools cover common workflows.
 | Agent handoff | `list_workflow_records`, `get_workflow_record`, `save_review_item`, `save_classification_rule`, `apply_classification_rule`, `execute_classification_preview` |
 | Cloud schedules | `manage_recurring_rule`, `run_due_recurring_rules` |
 
-### Credit card statement review
+### Bank and payment statement review
 
-Enable **bank statement reconciliation** in the Web developer settings for a PAT or grant it on the OAuth consent page. Existing credentials do not gain access automatically. Only give trusted clients access to private statement data. For review in a client with final decisions in Web, choose read access and the statement permission.
+Enable **statement reconciliation** in the Web developer settings for a PAT or grant it on the OAuth consent page. Clients with read and reconciliation permissions can also access newly uploaded payment statements and tables. Other clients need an explicit grant. Only give trusted clients access to private statement data. For review in a client with final decisions in Web, choose read access and the statement permission.
 
 - `mcp:read` plus `mcp:reconciliation` enables `get_statement_mailbox`, `list_statements`, `get_statement` and `search_statement_transactions`.
 - Also grant `mcp:write` for `check_statement_mailbox`, `upload_statement`, `bind_statement_accounts`, `save_statement_drafts`, `preview_statement`, `commit_statement` and `reopen_statement_lines`.
 
-The `review_bank_statement` prompt guides the workflow. Check the configured mailbox or upload one original `.eml` up to 5 MiB using standard Base64 in `content_base64`. The local stdio adapter accepts `file_path` in an allowed directory instead. Do not save statement mail as a receipt attachment.
+The `review_bank_statement` prompt guides the workflow. Check the configured mailbox for supported bank emails. Upload individual bank, Alipay, WeChat Pay or compatible statements up to 5 MiB using standard Base64 in `content_base64`. Set `file_type` to `eml` (default), `csv`, `xlsx` or `zip`. Use Web for encrypted ZIP files. Never request passwords in chat. The local stdio adapter accepts `file_path` in an allowed directory instead. Do not save statement mail as a receipt attachment.
 
-List statements by closing date, newest first. Use `date_from` and `date_to` on details for inclusive date ranges. Follow `next_offset` to page through results. Bind each card suffix, save complete drafts by line ID and preview the selected lines. Show the user amounts in minor units, edited notes and account impacts. Only after explicit approval, pass `confirm=true`, the same version, ordered line IDs and preview ID. Reuse the same idempotency key if retrying. Reopening a line preserves booked transactions. [REST and MCP reference in Chinese](./STATEMENT_RECONCILIATION.md#通过-api-和-mcp-核对)
+List statements by closing date, newest first. Use `date_from` and `date_to` on details for inclusive date ranges. Add `time_from` or `time_to` (HH:MM:SS in UTC+8) to the corresponding transaction date to narrow a range. Follow `next_offset` to page through results. Bind each included `binding_key` to the actual payment account, save complete drafts by line ID and preview the selected lines. Show the user amounts in minor units, edited notes and account impacts. Only after explicit approval, pass `confirm=true`, the same version, ordered line IDs and preview ID. Reuse the same idempotency key if retrying. Reopening a line preserves booked transactions. [REST and MCP reference in Chinese](./STATEMENT_RECONCILIATION.md#通过-api-和-mcp-核对)
 
 ### Ledger context and complete transactions
 

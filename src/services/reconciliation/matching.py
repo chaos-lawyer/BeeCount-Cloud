@@ -1,4 +1,4 @@
-"""Private, read-only candidate generation. All three templates use China local dates."""
+"""Private, read-only candidate generation. Statement dates use China local time."""
 
 from __future__ import annotations
 
@@ -101,18 +101,25 @@ def accounts(db: Session, uid: str, currency: str) -> dict[str, dict]:
     }
 
 
-def valid_cards(bindings: dict, available: dict) -> bool:
+def binding_key(facts: dict) -> str:
+    return facts.get("binding_key") or facts["last4"]
+
+
+def valid_bindings(summary: dict, bindings: dict, available: dict) -> bool:
+    table = summary.get("format") == "table"
     return bool(bindings) and all(
-        available.get(card, {}).get("account_type") == "credit_card" for card in bindings.values()
+        key in available and (table or available[key]["account_type"] == "credit_card")
+        for key in bindings.values()
     )
 
 
-def categories(db: Session, uid: str) -> dict[str, dict]:
+def categories(db: Session, uid: str, *, include_income: bool) -> dict[str, dict]:
+    kinds = ("expense", "income") if include_income else ("expense",)
     return {
         c.sync_id: {"id": c.sync_id, "name": c.name or c.sync_id, "kind": c.kind}
         for c in db.scalars(
             select(UserCategoryProjection).where(
-                UserCategoryProjection.user_id == uid, UserCategoryProjection.kind == "expense"
+                UserCategoryProjection.user_id == uid, UserCategoryProjection.kind.in_(kinds)
             )
         )
     }
@@ -120,7 +127,7 @@ def categories(db: Session, uid: str) -> dict[str, dict]:
 
 def statement_summary(s: BankStatement, ledgers: dict[str, Ledger], cards: dict) -> dict:
     ledger = ledgers.get(s.ledger_id or "")
-    bound = ledger is not None and valid_cards(s.bindings, cards)
+    bound = ledger is not None and valid_bindings(s.summary, s.bindings, cards)
     if s.conflict:
         state = "conflict"
     elif not s.summary["verified"]:
@@ -166,7 +173,7 @@ def tx_info(tx: ReadTxProjection, settled: set[str], reason: str = "manual") -> 
         "category_name": tx.category_name,
         "reason": reason,
         "editable": (
-            tx.tx_type == "expense"
+            tx.tx_type in ("expense", "income")
             and tx.sync_id not in settled
             and not any(details.get(k) for k in ("reimbursable", "debt_kind", "settlement_kind"))
         ),
@@ -241,18 +248,26 @@ def _rank(f: dict, card: str, t: dict) -> tuple[int, str] | None:
     same_account = t["account_id"] == card
     same_amount = t["amount_minor"] == abs(f["amount_minor"])
     same_date = t["date"] == f["date"]
-    left, right = _merchant(f["description"]), _merchant(t["note"])
-    merchant = min(len(left), len(right)) >= 2 and (left in right or right in left)
+    if not same_date and same_account and same_amount:
+        return 2, "date"
+    if (not same_date and t["date"] != f["posted"]) or not (same_account or same_amount):
+        return None
+    # Payment exports combine merchant and item, but a ledger note often
+    # only names one of them. A note match never authorizes a write.
+    parts = [f["description"]]
+    if f.get("binding_key"):
+        parts.extend(f["description"].split(" / "))
+        parts.append(f["note"])
+    right = _merchant(t["note"])
+    merchant = any(
+        min(len(left), len(right)) >= 2 and (left in right or right in left)
+        for left in map(_merchant, parts)
+    )
     if same_account and same_amount:
-        if same_date and merchant:
-            return 0, "exact"
-        return (1 if same_date else 2), ("similar" if same_date else "date")
-    if (same_date or t["date"] == f["posted"]) and merchant:
-        if same_account:
-            return 3, "amount"
-        if same_amount:
-            return 4, "account"
-    return None
+        return (0, "exact") if merchant else (1, "similar")
+    if not merchant:
+        return None
+    return (3, "amount") if same_account else (4, "account")
 
 
 class Review:
@@ -265,7 +280,27 @@ class Review:
         self.ledgers = personal_ledgers(db, uid, currency)
         self.ledger = self.ledgers.get(statement.ledger_id or "")
         self.accounts = accounts(db, uid, currency)
-        self.categories = categories(db, uid)
+        table = statement.summary.get("format") == "table"
+        self.channel = statement.summary["bank_code"] if table else "bank"
+        self.categories = categories(db, uid, include_income=table)
+        self.local_claims: set[str] = set()
+        pending = {
+            line.id: line.facts["external_id"]
+            for line in lines
+            if not line.result and line.facts.get("external_id")
+        }
+        claimed = (
+            set(
+                db.scalars(
+                    select(StatementLine.order_claim).where(
+                        StatementLine.order_claim.in_(list(pending.values()))
+                    )
+                )
+            )
+            if pending
+            else set()
+        )
+        self.duplicate_orders = {key for key, order in pending.items() if order in claimed}
         self.summary = statement_summary(statement, self.ledgers, self.accounts)
         self.txs: dict[str, ReadTxProjection] = {}
         self.infos: dict[str, dict] = {}
@@ -325,17 +360,18 @@ class Review:
             for item in db.scalars(query_for(ledger).where(or_(*windows))):
                 self.txs[item.sync_id] = item
         self.infos = to_infos(db, ledger, list(self.txs.values()))
-        # A correction can move an expense to another card. An already matched
-        # transaction must remain reserved across every card in the ledger.
-        self.used = {
-            tx_id
-            for tx_id in db.scalars(
-                select(StatementLine.tx_id).where(
-                    StatementLine.ledger_id == ledger.id, StatementLine.tx_id.in_(list(self.infos))
-                )
+        # The same payment can be documented by the bank and a payment
+        # platform. Each channel can confirm it only once.
+        for tx_id, channel in db.execute(
+            select(StatementLine.tx_id, StatementLine.channel).where(
+                StatementLine.ledger_id == ledger.id, StatementLine.tx_id.in_(list(self.infos))
             )
-            if tx_id
-        }
+        ):
+            if tx_id is None:
+                continue
+            self.used.add(tx_id)
+            if channel == self.channel:
+                self.local_claims.add(tx_id)
         self._match(start, end)
 
     def _match(self, start: date, end: date) -> None:
@@ -348,7 +384,7 @@ class Review:
             f = line.facts
             if not f["included"] or (line.result and not line.tx_id):
                 continue
-            card = self.statement.bindings[f["last4"]]
+            card = self.statement.bindings[binding_key(f)]
             days = {date.fromisoformat(f["posted"]), date.fromisoformat(f["date"] or f["posted"])}
             if line.id in self.draft_days:
                 days.add(self.draft_days[line.id])
@@ -356,6 +392,15 @@ class Review:
             for day in {d + n * DAY for d in days for n in range(-3, 4)}:
                 for t in buckets[tx_type(f), day.isoformat()]:
                     if t["id"] in self.used:
+                        local = t["id"] in self.local_claims
+                        if (
+                            not line.result
+                            and (not local or self.channel != "bank")
+                            and t["account_id"] == card
+                            and t["amount_minor"] == abs(f["amount_minor"])
+                        ):
+                            reason = "claimed" if local else "reconciled"
+                            candidates.append((0, t["id"], dict(t, reason=reason, editable=False)))
                         continue
                     if line.result:
                         # Only unclaimed entries arriving after confirmation
@@ -391,7 +436,7 @@ class Review:
             match = "reference"
         elif not self.summary["bindings"]:
             match = "unbound"
-        elif f["kind"] not in ("expense", "interest"):
+        elif f["kind"] not in ("expense", "income", "interest"):
             match = "special"
         elif not options:
             match = "missing"
@@ -403,8 +448,10 @@ class Review:
             match = "different"
         current = self.infos.get(line.tx_id or "")
         return {
-            **f,
+            **{k: v for k, v in f.items() if k != "external_id"},
+            **({"duplicate_order": True} if line.id in self.duplicate_orders else {}),
             "id": line.id,
+            "binding_key": binding_key(f),
             "match": match,
             "candidates": options[:10],
             "draft": line.draft,

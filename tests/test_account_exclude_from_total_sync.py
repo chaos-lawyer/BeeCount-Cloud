@@ -222,7 +222,8 @@ def test_alembic_0029_upgrade_downgrade(monkeypatch, tmp_path):
     cfg.set_main_option("sqlalchemy.url", db_url)
 
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["0035_merge_accounts_statements"]
+    assert script.get_heads() == ["0036_statement_sources"]
+    assert script.get_revision("0036_statement_sources").down_revision == "0035_merge_accounts_statements"
     assert set(script.get_revision("0035_merge_accounts_statements").down_revision) == {
         "0033_account_brand_icon", "0034_statement_mailbox"
     }
@@ -365,6 +366,10 @@ def test_alembic_merges_released_schemas(monkeypatch, tmp_path, starting_schema)
         assert schema.has_table("qianji_migration_records")
         assert schema.has_table("bank_statements")
         assert schema.has_table("statement_lines")
+        assert {"order_claim", "channel"} <= {c["name"] for c in schema.get_columns("statement_lines")}
+        assert {"uq_statement_order_claim", "uq_statement_channel_tx"} <= {
+            c["name"] for c in schema.get_unique_constraints("statement_lines")
+        }
         assert schema.has_table("statement_receipts")
         assert schema.has_table("statement_mailboxes")
         assert schema.has_table("oauth_clients")
@@ -376,7 +381,7 @@ def test_alembic_merges_released_schemas(monkeypatch, tmp_path, starting_schema)
         assert "financial_details" in {column["name"] for column in schema.get_columns("read_tx_projection")}
         with engine.connect() as conn:
             assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-                "0035_merge_accounts_statements"
+                "0036_statement_sources"
             )
             if starting_schema != "finance":
                 assert conn.execute(text("SELECT shown_year FROM annual_reminders")).scalar_one() == 2026

@@ -60,6 +60,21 @@ describe('statement dates in UTC+8', () => {
 })
 
 describe('statement line dates', () => {
+  it('uses transaction seconds for day ties and preserves day-only entries on inclusive boundaries', () => {
+    const morning = { ...line('a', before, before), time: '10:20:01' }
+    const late = { ...morning, id: 'b', time: '10:20:02' }
+    const nextDay = { ...line('c', after, after), time: '00:00:00' }
+    const nextSecond = { ...nextDay, id: 'd', time: '00:00:01' }
+    const dayOnly = line('e', before, before)
+    const items = [morning, late, nextDay, nextSecond, dayOnly]
+    const range = { from: before, fromTime: '10:20:02', to: after, toTime: '00:00:00' }
+    expect(selectLines(items, 'date', range, 'desc')).toEqual([nextDay, late, dayOnly])
+    expect(selectLines(items, 'date', emptyRange, 'asc')).toEqual([dayOnly, morning, late, nextDay, nextSecond])
+    expect(selectLines(items, 'posted', range, 'asc')).toEqual([morning, late, dayOnly, nextDay, nextSecond])
+    expect(selectLines(items, 'date', { ...range, to: before, toTime: range.fromTime }, 'desc'))
+      .toEqual([late, dayOnly])
+  })
+
   it('falls back to posting date and preserves source order within a day in both directions', () => {
     const [a, b, c] = lines
     expect(selectLines(lines, 'date', emptyRange, 'desc')).toEqual([b, a, c])
@@ -80,6 +95,8 @@ it.each([
   { from: before, to: before, fromTime: '10:00', toTime: '09:59' },
   { from: '2025-02-29' },
   { to: after, toTime: '24:00' },
+  { from: after, fromTime: '12:34:60' },
+  { from: before, to: before, fromTime: '10:00:01', toTime: '10:00:00' },
 ])('rejects invalid ranges %o', partial => {
   const range = { ...emptyRange, ...partial }
   expect(invalidRange(range)).toBe(true)

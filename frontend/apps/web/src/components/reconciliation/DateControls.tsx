@@ -6,7 +6,7 @@ import { emptyRange, invalidRange, type DateOrder, type DateRange, type InboxDat
 
 type Field = InboxDate | LineDate
 
-export function useDates<F extends Field>(fields: readonly F[]) {
+export function useDates<F extends Field>(fields: readonly F[], transactionTime = false) {
   const [field, setField] = useState<F>(fields[0])
   const [range, setRange] = useState(emptyRange)
   const [order, setOrder] = useState<DateOrder>('desc')
@@ -19,7 +19,7 @@ export function useDates<F extends Field>(fields: readonly F[]) {
     if (next === field) setOrder(order === 'desc' ? 'asc' : 'desc')
     else apply(next, { ...range, fromTime: '', toTime: '' })
   }
-  return { fields, field, order, range, clear: () => setRange(emptyRange), active: !!(range.from || range.to), apply, sort }
+  return { fields, field, order, range, transactionTime, clear: () => setRange(emptyRange), active: !!(range.from || range.to), apply, sort }
 }
 
 type Dates<F extends Field> = ReturnType<typeof useDates<F>>
@@ -41,7 +41,8 @@ function DateDialog<F extends Field>({ dates, close }: { dates: Dates<F>; close:
   const t = useT()
   const [field, setField] = useState(dates.field)
   const [range, setRange] = useState(dates.range)
-  const timed = field === 'uploaded_at'
+  const withSeconds = field === 'date' && dates.transactionTime
+  const timed = field === 'uploaded_at' || withSeconds
   const invalid = invalidRange(range)
   function boundary(key: 'from' | 'to') {
     const clock = key === 'from' ? 'fromTime' : 'toTime'
@@ -53,8 +54,11 @@ function DateDialog<F extends Field>({ dates, close }: { dates: Dates<F>; close:
         }}/>
       </label>
       {timed && <label className="rc-field">{t('recon.dates.' + clock)}
-        <input type="time" value={range[clock]} disabled={!range[key]}
-          onChange={e => setRange({ ...range, [clock]: e.target.value })}/>
+        <input type="time" value={range[clock]} disabled={!range[key]} step={withSeconds ? 1 : 60}
+          onChange={e => {
+            const value = e.target.value
+            setRange({ ...range, [clock]: withSeconds && value.length === 5 ? value + ':00' : value })
+          }}/>
       </label>}
     </div>
   }
@@ -76,7 +80,7 @@ function DateDialog<F extends Field>({ dates, close }: { dates: Dates<F>; close:
       {boundary('from')}
       {boundary('to')}
     </div>
-    <p className="text-xs text-muted-foreground">{t('recon.dates.hint.' + field)}</p>
+    <p className="text-xs text-muted-foreground">{t('recon.dates.hint.' + (withSeconds ? 'time' : field))}</p>
   </Modal>
 }
 

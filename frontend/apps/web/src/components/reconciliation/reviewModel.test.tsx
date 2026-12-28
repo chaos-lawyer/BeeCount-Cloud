@@ -8,9 +8,10 @@ import { LocaleProvider } from '@beecount/ui'
 import { dictionaries } from '../../i18n'
 import { ReviewRow } from './ReviewRow'
 import { LineInfo, MailboxLine } from './Shared'
+import { csvTemplate, fileError } from './StatementUpload'
 import { emptyRange, selectLines } from './dateFilter'
 import {
-  bulkEligible, claimedByOther, DraftWriter, errorKey, linkDraft, minor, noteOf, onlyNote,
+  bindingOptions, bulkEligible, canCreate, candidateAccess, canQuickLink, claimedByOther, DraftWriter, errorKey, linkDraft, minor, noteOf, onlyNote,
   onTab, reviewDifferences, selectedIds, withDrafts,
 } from './reviewModel'
 
@@ -40,6 +41,73 @@ function detail(lines: StatementLine[]): StatementDetail {
 
 afterEach(() => { vi.unstubAllGlobals() })
 
+describe('payment statements', () => {
+  const income = row('deposit', { kind: 'income', amount_minor: -3200, binding_key: 'Wallet', last4: null,
+    time: '12:34:56', candidates: [{ ...candidate, type: 'income' }] })
+  const reference = row('neutral', { included: false, kind: 'reference', binding_key: 'Other',
+    candidates: [], match: 'reference' })
+  const data: StatementDetail = {
+    ...detail([income, reference]), format: 'table', bank_code: 'wechat', bank: '微信',
+    income_minor: 3200, expense_minor: 0, opening_minor: null, closing_minor: null, computed_minor: null,
+    bindings: { Wallet: 'card' }, accounts: [
+      { id: 'card', currency: 'CNY', account_type: 'credit_card', name: 'Card', bank_name: null, card_last_four: '0000' },
+      { id: 'usd', currency: 'USD', account_type: 'wechat', name: 'Dollar', bank_name: null, card_last_four: null },
+      { id: 'wallet', currency: 'CNY', account_type: 'wechat', name: 'Wallet', bank_name: null, card_last_four: null },
+    ],
+  }
+
+  it('maps only included payment methods, keeping the credit card restriction for bank emails', () => {
+    const [card, , wallet] = data.accounts
+    expect(bindingOptions(data)).toEqual({ keys: ['Wallet'], accounts: [card, wallet] })
+    expect(bindingOptions({ ...detail([row('bank', { binding_key: '0000' })]), accounts: data.accounts }))
+      .toEqual({ keys: ['0000'], accounts: [card] })
+    expect(canCreate(income)).toBe(true)
+    expect(candidateAccess(data, income, income.candidates[0])).toBe('edit')
+    expect(canCreate(reference)).toBe(false)
+    expect(onTab(reference, 'pending')).toBe(false)
+  })
+
+  it('treats a bank binding key as a card suffix in the row and preview', () => {
+    const line = row('bank', { binding_key: '0000' })
+    const statement = detail([line])
+    const table = statement.format === 'table'
+    const html = renderToStaticMarkup(<LocaleProvider dictionaries={dictionaries}>
+      <ReviewRow line={line} table={table} blocked={false} flush={() => {}} note={() => {}} select={() => {}}/>
+      <LineInfo line={line} table={table}/>
+    </LocaleProvider>)
+    expect(html.match(/(?:尾号|尾號|••) 0000/g)).toHaveLength(2)
+  })
+
+  it.each(['reconciled', 'claimed'])('requires explicit review of a %s candidate even on an exact match', reason => {
+    const tx = { ...income.candidates[0], reason }
+    const line = { ...income, candidates: [tx] }
+    expect(candidateAccess(data, line, tx)).toBe(reason === 'reconciled' ? 'link' : 'view')
+    expect(candidateAccess(data, line, { ...tx, account_id: 'other' })).toBe('view')
+    expect(canCreate(line)).toBe(true)
+    expect(canQuickLink(line)).toBe(false)
+    expect(onTab(line, 'attention')).toBe(true)
+    expect(bulkEligible([line], [line])).toEqual([])
+  })
+
+  it('never offers creation or linking for a confirmed platform order', () => {
+    const duplicate = { ...income, duplicate_order: true }
+    expect(canCreate(duplicate)).toBe(false)
+    expect(candidateAccess(data, duplicate, income.candidates[0])).toBe('view')
+    expect(bulkEligible([duplicate], [duplicate])).toEqual([])
+  })
+
+  it('renders payment method, income sign and transaction time without card wording', () => {
+    const html = renderToStaticMarkup(<LocaleProvider dictionaries={dictionaries}>
+      <ReviewRow line={income} table blocked={false} flush={() => {}} note={() => {}} select={() => {}}/>
+      <LineInfo line={reference} table/>
+    </LocaleProvider>)
+    expect(html).toContain('12:34:56')
+    expect(html).toContain('+¥32.00')
+    expect(html).toContain('Wallet')
+    expect(html).not.toMatch(/recon\.|尾号|尾號|原消费|原消費|Original purchase|card ending|••|null/)
+  })
+})
+
 describe('personal statement decisions', () => {
   it('limits the preview and reset to selected dates, preserving notes outside the range', () => {
     const outside = row('old', { date: '2025-12-31', draft: { action: 'ignore', draft_note: 'Tea' } })
@@ -57,10 +125,10 @@ describe('personal statement decisions', () => {
   it('shows the posting day in previews and uses it in the main column when the transaction day is absent', () => {
     const line = row('missing', { date: null })
     const html = renderToStaticMarkup(<LocaleProvider dictionaries={dictionaries}>
-      <ReviewRow line={line} blocked={false} flush={() => {}} note={() => {}} select={() => {}}/>
+      <ReviewRow line={line} table={false} blocked={false} flush={() => {}} note={() => {}} select={() => {}}/>
     </LocaleProvider>)
     const preview = renderToStaticMarkup(<LocaleProvider dictionaries={dictionaries}>
-      <LineInfo line={row('both')}/>
+      <LineInfo line={row('both')} table={false}/>
     </LocaleProvider>)
     expect(html).toMatch(/<time [^>]*>2026-01-04<\/time>/)
     expect(preview).toContain('2026-01-02')
@@ -116,7 +184,7 @@ describe('personal statement decisions', () => {
   it('escapes statement text and reflects the imported note without creating a decision', () => {
     const line = row('one', { description: '<script>1</script>', draft: { draft_note: 'Tea & cake' } })
     const html = renderToStaticMarkup(<LocaleProvider dictionaries={dictionaries}>
-      <ReviewRow line={line} blocked={false} flush={() => {}} note={() => {}} select={() => {}}/>
+      <ReviewRow line={line} table={false} blocked={false} flush={() => {}} note={() => {}} select={() => {}}/>
     </LocaleProvider>)
     expect(html).toContain('&lt;script&gt;1&lt;/script&gt;')
     expect(html).not.toContain('<script>')
@@ -168,6 +236,36 @@ describe('draft serialization', () => {
 })
 
 describe('statement client', () => {
+  it('accepts a single supported file up to 5 MiB and provides an Excel-friendly template', () => {
+    for (const ext of ['eml', 'ZIP', 'csv', 'xLsX']) {
+      expect(fileError({ name: 'example.' + ext, size: 5 * 1024 * 1024 })).toBe('')
+    }
+    expect(fileError({ name: 'data.csv', size: 0 })).toBe('recon.error.INVALID_STATEMENT')
+    expect(fileError({ name: 'data.zip', size: 5 * 1024 * 1024 + 1 })).toBe('recon.error.size')
+    expect(fileError({ name: 'data.xls', size: 1 })).toBe('recon.error.INVALID_STATEMENT')
+    expect(csvTemplate.split('\r\n')[0]).toBe('\uFEFF日期时间,收支,金额,交易对方,商品说明,支付方式,备注,订单号')
+  })
+
+  it('requests passwords only on demand and submits them only in the multipart retry', async () => {
+    const request = vi.fn()
+    for (const detail of ['STATEMENT_PASSWORD_REQUIRED', 'INVALID_STATEMENT_PASSWORD']) {
+      request.mockResolvedValueOnce(new Response(JSON.stringify({ detail }), { status: 422 }))
+    }
+    request.mockResolvedValueOnce(new Response('{"id":"ok"}'))
+    vi.stubGlobal('fetch', request)
+    const file = new File(['archive'], 'example.eml')
+    expect(await reconciliation.upload('token', file).catch(errorKey)).toBe('recon.error.STATEMENT_PASSWORD_REQUIRED')
+    expect(await reconciliation.upload('token', file, 'wrong').catch(errorKey)).toBe('recon.error.INVALID_STATEMENT_PASSWORD')
+    await reconciliation.upload('token', file, ' secret+1 ')
+    const calls = request.mock.calls
+    expect(calls.map(([, init]) => init.body.get('password'))).toEqual([null, 'wrong', ' secret+1 '])
+    for (const [url, init] of calls) {
+      expect(url).toMatch(/\/reconciliation\/uploads$/)
+      expect(init.body.get('file').name).toBe('example.eml')
+      expect(JSON.stringify(init.headers)).not.toMatch(/secret|wrong/)
+    }
+  })
+
   it('preserves unfiltered URLs and encodes inclusive date filters with time zones', async () => {
     const request = vi.fn().mockImplementation(async () => new Response('{}'))
     vi.stubGlobal('fetch', request)
@@ -177,13 +275,13 @@ describe('statement client', () => {
       imported_from: '2031-01-04T18:00+08:00', period_to: undefined, offset: 0,
     })
     await reconciliation.detail('token', 'one', {
-      date_field: 'posted', date_to: '2031-01-28', order: 'desc', limit: 10,
+      date_field: 'transaction', date_to: '2031-01-28', time_to: '10:20:32', order: 'desc', limit: 10,
     })
     const [[base], [detail], [listQuery], [lineQuery]] = request.mock.calls
     expect(base).toMatch(/\/reconciliation\/statements$/)
     expect(detail).toBe(base + '/one')
     expect(listQuery).toBe(base + '?imported_from=2031-01-04T18%3A00%2B08%3A00&offset=0')
-    expect(lineQuery).toBe(detail + '?date_field=posted&date_to=2031-01-28&order=desc&limit=10')
+    expect(lineQuery).toBe(detail + '?date_field=transaction&date_to=2031-01-28&time_to=10%3A20%3A32&order=desc&limit=10')
   })
 
   it('hides optional mailbox controls by default and disables checks in progress', () => {
