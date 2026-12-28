@@ -381,6 +381,7 @@ def list_transactions(
         results.append(
             ReadTransactionOut(
                 id=row.sync_id,
+                revision=row.source_change_id,
                 tx_index=row.tx_index,
                 tx_type=row.tx_type,
                 amount=row.amount,

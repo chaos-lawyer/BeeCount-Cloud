@@ -950,9 +950,12 @@ async def _commit_write(
     device_id: str,
     audit_action: str,
     mutate: Callable[[dict], tuple[dict, str | None]],
+    prepare_snapshot: Callable[[datetime], tuple[dict, list[tuple[str, str, int]]]] | None = None,
 ) -> WriteCommitMeta:
     # DB 工作整段丢 threadpool(issue #31 A2),不阻塞 event loop;两类 WS 广播
     # 在线程返回后于 loop 上做。_core 返回 (response, did_replay, user_global_events)。
+    additional_ledgers: list[tuple[str, str, int]] = []
+
     def _core() -> tuple[WriteCommitMeta, bool, list]:
         # Serialize concurrent writers on the same ledger。方案 B 后不再写 snapshot,
         # 但依然锁 —— 防止 rename cascade 的 SQL UPDATE 和 tx upsert 交叉跑。
@@ -974,7 +977,14 @@ async def _commit_write(
 
         # 从 projection 按需构建当前状态给 mutator 吃。这个 snapshot dict 不写回 DB ——
         # 只是 mutator 内部用来查当前实体、做 duplicate/actor 校验。
-        snapshot = snapshot_builder.build(db, ledger)
+        now = _utcnow()
+        if prepare_snapshot is None:
+            snapshot = snapshot_builder.build(db, ledger)
+        else:
+            # A user-global deletion can stage linked changes in multiple ledgers.
+            # The callback runs inside this lock and transaction, before the main diff.
+            snapshot, related = prepare_snapshot(now)
+            additional_ledgers.extend(related)
         # Shallow-per-entity copy for diffing(mutator 会原地改 items[i] 等)
         prev_snapshot = {**snapshot}
         for _k in ("items", "accounts", "categories", "tags", "budgets"):
@@ -990,7 +1000,6 @@ async def _commit_write(
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
-        now = _utcnow()
         # 不再写 ledger_snapshot 行。emit 个体 SyncChange + 同事务 projection 写入,
         # new_change_id 用 emit 出来的最后一条 SyncChange 的 change_id。
         emitted_change_ids = _emit_entity_diffs(
@@ -1084,17 +1093,20 @@ async def _commit_write(
     # tx/budget/category/...,Editor 端 mobile 收不到 sync_change WS,要重启
     # app 才能看到新数据。
     from ...websocket_manager import broadcast_to_ledger
-    await broadcast_to_ledger(
-        db=db,
-        ws_manager=request.app.state.ws_manager,
-        ledger_id=ledger.id,
-        payload={
-            "type": "sync_change",
-            "ledgerId": ledger.external_id,
-            "serverCursor": response.new_change_id,
-            "serverTimestamp": response.server_timestamp.isoformat(),
-        },
-    )
+    for book_id, external_id, cursor in [
+        *additional_ledgers, (ledger.id, ledger.external_id, response.new_change_id)
+    ]:
+        await broadcast_to_ledger(
+            db=db,
+            ws_manager=request.app.state.ws_manager,
+            ledger_id=book_id,
+            payload={
+                "type": "sync_change",
+                "ledgerId": external_id,
+                "serverCursor": cursor,
+                "serverTimestamp": response.server_timestamp.isoformat(),
+            },
+        )
 
     # Editor 的 /sync/pull 只返回自己 scope=user 的变更,Owner 的 user-global
     # 变更永远拉不到 — 必须靠这条 WS 事件主动推。mobile push 路径早有此逻辑。

@@ -528,6 +528,7 @@ class ReadLedgerDetailOut(ReadLedgerOut):
 
 
 class ReadTransactionOut(BaseModel):
+    revision: int
     financial_details: FinancialDetails | None = None
     id: str
     tx_index: int

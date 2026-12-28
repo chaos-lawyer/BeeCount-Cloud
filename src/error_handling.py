@@ -24,6 +24,7 @@ _DETAIL_ERROR_CODE_RULES: list[tuple[str, str]] = [
     ("ledger name is required", "WRITE_VALIDATION_FAILED"),
     ("viewer cannot push changes", "SYNC_VIEWER_WRITE_FORBIDDEN"),
     ("no write access to ledger", "SYNC_LEDGER_WRITE_FORBIDDEN"),
+    ("revision_conflict", "REVISION_CONFLICT"),
     ("write conflict", "WRITE_CONFLICT"),
     ("write validation failed", "WRITE_VALIDATION_FAILED"),
     ("write role forbidden", "WRITE_ROLE_FORBIDDEN"),

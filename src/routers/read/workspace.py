@@ -207,6 +207,7 @@ def list_workspace_transactions(
         out_items.append(
             WorkspaceTransactionOut(
                 id=row.sync_id,
+                revision=row.source_change_id,
                 tx_index=row.tx_index,
                 tx_type=row.tx_type,
                 amount=row.amount,

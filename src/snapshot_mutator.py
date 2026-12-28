@@ -576,34 +576,22 @@ def delete_account(snapshot: dict, account_id: str, payload: dict | None = None)
     idx, account = _find_by_sync_id(accounts, account_id, expected_prefix="acc")
     _assert_actor_can_modify(account, payload or {})
     old_name = str(account.get("name") or "").strip()
-    # 安全检查:任何关联交易都拒绝删除(用户决定:不要 warn-and-orphan 模式)。
-    # 客户端必须先把交易改/删/迁走,账户的 tx_count 回到 0 才允许删。
-    # mobile 自己走 sync_applier 路径不经过 snapshot_mutator,这条 guard 只对
-    # web write API 生效;mobile 现有行为(orphan)保留不变。
-    if old_name:
-        linked = sum(
-            1
-            for tx in _ensure_list(target, "items")
-            if (
-                tx.get("accountName") == old_name
-                or tx.get("fromAccountName") == old_name
-                or tx.get("toAccountName") == old_name
-            )
+    # The write route resolves all ledgers before reaching this mutator.
+    # Standalone snapshot callers must never silently detach a transaction.
+    def references_account(tx: dict, prefix: str) -> bool:
+        key = tx.get(prefix + "Id")
+        return key == account_id if key else bool(old_name and tx.get(prefix + "Name") == old_name)
+
+    linked = sum(
+        any(references_account(tx, prefix) for prefix in ("account", "fromAccount", "toAccount"))
+        for tx in _ensure_list(target, "items")
+    )
+    if linked:
+        raise ValueError(
+            "write validation failed: account has linked transactions; "
+            f"reassign or delete the {linked} transactions first"
         )
-        if linked > 0:
-            raise ValueError(
-                "write validation failed: account has linked transactions; "
-                f"reassign or delete the {linked} transactions first"
-            )
     accounts.pop(idx)
-    if old_name:
-        for tx in _ensure_list(target, "items"):
-            if tx.get("accountName") == old_name:
-                tx.pop("accountName", None)
-            if tx.get("fromAccountName") == old_name:
-                tx.pop("fromAccountName", None)
-            if tx.get("toAccountName") == old_name:
-                tx.pop("toAccountName", None)
     return target
 
 
