@@ -29,6 +29,32 @@ import { categoryParent, groupCategories } from '../lib/categoryHierarchy'
 
 type CategoryKind = 'expense' | 'income' | 'transfer'
 
+export type CategorySortUpdate = { id: string; sort_order: number }
+
+/**
+ * 将同组分类列表中的 fromIndex 移动到 toIndex，返回全组新的连续 sort_order 列表。
+ * 索引越界或未变化时返回空数组。
+ */
+export function buildCategoryReorderUpdates(
+  list: ReadonlyArray<Pick<WorkspaceCategory, 'id'>>,
+  fromIndex: number,
+  toIndex: number,
+): CategorySortUpdate[] {
+  if (
+    fromIndex < 0 ||
+    fromIndex >= list.length ||
+    toIndex < 0 ||
+    toIndex >= list.length ||
+    fromIndex === toIndex
+  ) {
+    return []
+  }
+  const next = list.slice()
+  const [moved] = next.splice(fromIndex, 1)
+  next.splice(toIndex, 0, moved)
+  return next.map((item, idx) => ({ id: item.id, sort_order: idx }))
+}
+
 /** 用户能新建的分类类型。`transfer` 是虚拟分类(转账自动归类),系统种子,
  *  app 端也不允许用户手动创建,这里同步限制。 */
 const CREATABLE_KINDS: ReadonlyArray<Extract<CategoryKind, 'expense' | 'income'>> = [
@@ -40,6 +66,8 @@ type CardBodyProps = {
   rows: WorkspaceCategory[]
   onEdit: (row: ReadCategory) => void
   onDelete?: (row: ReadCategory) => void
+  onReorder?: (updates: CategorySortUpdate[]) => Promise<void> | void
+  sortMode?: boolean
   /** 整行点击回调 — 不传则行不可点击;传了则点击行(避开 Edit / Delete 按钮)
    *  会派发该事件。外层用来弹分类详情。 */
   onRowClick?: (row: WorkspaceCategory) => void
@@ -95,6 +123,20 @@ function ManageCategoryCell({
   canManage,
   editLabel,
   deleteLabel,
+  draggable = false,
+  isDragging = false,
+  isDropTarget = false,
+  sortMode = false,
+  canMovePrev = false,
+  canMoveNext = false,
+  onMovePrev,
+  onMoveNext,
+  movePrevLabel,
+  moveNextLabel,
+  onDragStart,
+  onDragOver,
+  onDrop,
+  onDragEnd,
 }: {
   category: WorkspaceCategory
   renderIcon: RenderIcon
@@ -112,6 +154,20 @@ function ManageCategoryCell({
   canManage: boolean
   editLabel: string
   deleteLabel: string
+  draggable?: boolean
+  isDragging?: boolean
+  isDropTarget?: boolean
+  sortMode?: boolean
+  canMovePrev?: boolean
+  canMoveNext?: boolean
+  onMovePrev?: () => void
+  onMoveNext?: () => void
+  movePrevLabel?: string
+  moveNextLabel?: string
+  onDragStart?: () => void
+  onDragOver?: (e: React.DragEvent<HTMLDivElement>) => void
+  onDrop?: (e: React.DragEvent<HTMLDivElement>) => void
+  onDragEnd?: () => void
 }) {
   const circleSize = compact ? 'h-12 w-12' : 'h-14 w-14'
   return (
@@ -119,6 +175,19 @@ function ManageCategoryCell({
       role={interactive ? 'button' : undefined}
       tabIndex={interactive ? 0 : undefined}
       aria-expanded={hasChildren ? expanded : undefined}
+      draggable={draggable}
+      onDragStart={
+        draggable
+          ? (e) => {
+              e.dataTransfer.effectAllowed = 'move'
+              e.dataTransfer.setData('text/plain', category.id)
+              onDragStart?.()
+            }
+          : undefined
+      }
+      onDragOver={draggable ? onDragOver : undefined}
+      onDrop={draggable ? onDrop : undefined}
+      onDragEnd={draggable ? onDragEnd : undefined}
       onClick={interactive ? onActivate : undefined}
       onKeyDown={
         interactive
@@ -131,67 +200,75 @@ function ManageCategoryCell({
           : undefined
       }
       className={`group relative flex flex-col items-center gap-1.5 rounded-xl border p-3 text-center transition ${
-        expanded ? 'border-primary/40 bg-primary/5' : 'border-border/50 bg-card/50'
-      } ${interactive ? 'cursor-pointer hover:border-primary/40 hover:bg-accent/30' : ''}`}
+        isDropTarget
+          ? 'border-primary bg-primary/10 ring-2 ring-primary/50'
+          : expanded
+            ? 'border-primary/40 bg-primary/5'
+            : 'border-border/50 bg-card/50'
+      } ${isDragging ? 'opacity-45' : ''} ${
+        sortMode ? 'cursor-grab active:cursor-grabbing' : interactive ? 'cursor-pointer hover:border-primary/40 hover:bg-accent/30' : ''
+      }`}
     >
-      {/* hover 才出现的详情/编辑/删除 —— 绝对定位右上角,不挤占格子布局 */}
-      <div className="absolute right-1 top-1 flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
-        {onDetail ? (
+      {/* 排序模式下隐藏编辑/删除，避免误触；常态下 hover 显示 */}
+      {!sortMode ? (
+        <div className="absolute right-1 top-1 flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+          {onDetail ? (
+            <button
+              type="button"
+              title={detailLabel}
+              aria-label={detailLabel}
+              onClick={(e) => {
+                e.stopPropagation()
+                onDetail()
+              }}
+              className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                   strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+            </button>
+          ) : null}
           <button
             type="button"
-            title={detailLabel}
-            aria-label={detailLabel}
-            onClick={(e) => {
-              e.stopPropagation()
-              onDetail()
-            }}
-            className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
-          >
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                 strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-              <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" />
-              <circle cx="12" cy="12" r="3" />
-            </svg>
-          </button>
-        ) : null}
-        <button
-          type="button"
-          title={editLabel}
-          aria-label={editLabel}
-          disabled={!canManage}
-          onClick={(e) => {
-            e.stopPropagation()
-            onEdit()
-          }}
-          className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-primary disabled:opacity-40"
-        >
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-               strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-            <path d="M12 20h9" />
-            <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
-          </svg>
-        </button>
-        {onDelete ? (
-          <button
-            type="button"
-            title={deleteLabel}
-            aria-label={deleteLabel}
+            title={editLabel}
+            aria-label={editLabel}
             disabled={!canManage}
             onClick={(e) => {
               e.stopPropagation()
-              onDelete()
+              onEdit()
             }}
-            className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-destructive disabled:opacity-40"
+            className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-primary disabled:opacity-40"
           >
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                  strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-              <path d="M3 6h18" />
-              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
-              <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+              <path d="M12 20h9" />
+              <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
             </svg>
           </button>
-        ) : null}
-      </div>
+          {onDelete ? (
+            <button
+              type="button"
+              title={deleteLabel}
+              aria-label={deleteLabel}
+              disabled={!canManage}
+              onClick={(e) => {
+                e.stopPropagation()
+                onDelete()
+              }}
+              className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-destructive disabled:opacity-40"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                   strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M3 6h18" />
+                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+                <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+              </svg>
+            </button>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="relative">
         <div
@@ -216,9 +293,37 @@ function ManageCategoryCell({
       <span className="max-w-full truncate text-xs font-medium" title={category.name}>
         {category.name}
       </span>
-      <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] leading-none text-muted-foreground tabular-nums">
-        {count} {countUnit}
-      </span>
+      {sortMode ? (
+        <div
+          className="mt-0.5 flex items-center gap-1"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            disabled={!canMovePrev}
+            title={movePrevLabel}
+            aria-label={movePrevLabel}
+            onClick={() => onMovePrev?.()}
+            className="rounded-md border border-border/60 bg-background px-1.5 py-0.5 text-xs text-muted-foreground hover:border-primary/50 hover:text-primary disabled:opacity-30"
+          >
+            ←
+          </button>
+          <button
+            type="button"
+            disabled={!canMoveNext}
+            title={moveNextLabel}
+            aria-label={moveNextLabel}
+            onClick={() => onMoveNext?.()}
+            className="rounded-md border border-border/60 bg-background px-1.5 py-0.5 text-xs text-muted-foreground hover:border-primary/50 hover:text-primary disabled:opacity-30"
+          >
+            →
+          </button>
+        </div>
+      ) : (
+        <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] leading-none text-muted-foreground tabular-nums">
+          {count} {countUnit}
+        </span>
+      )}
     </div>
   )
 }
@@ -232,6 +337,8 @@ function CategoriesCardBody({
   rows,
   onEdit,
   onDelete,
+  onReorder,
+  sortMode = false,
   onRowClick,
   canManage,
   txCountById = {},
@@ -241,6 +348,8 @@ function CategoriesCardBody({
   const [activeKind, setActiveKind] = useState<CategoryKind>('expense')
   // 单开手风琴(跟选择器 / mobile 一致):同时只展开一个父级。
   const [expandedParentId, setExpandedParentId] = useState<string | null>(null)
+  const [dragState, setDragState] = useState<{ group: string; id: string } | null>(null)
+  const [dropTargetId, setDropTargetId] = useState<string | null>(null)
   // 网格列数随窗口宽度自适应。
   const [columns, setColumns] = useState<number>(() => pickColumns())
   useEffect(() => {
@@ -304,9 +413,25 @@ function CategoriesCardBody({
   const countUnit = t('tags.count.unit')
   const editLabel = t('common.edit')
   const deleteLabel = t('common.delete')
+  const movePrevLabel = t('categories.sort.movePrev')
+  const moveNextLabel = t('categories.sort.moveNext')
+  const canReorder = canManage && Boolean(onReorder)
+
+  const commitReorder = (list: WorkspaceCategory[], fromIndex: number, toIndex: number) => {
+    if (!onReorder) return
+    const updates = buildCategoryReorderUpdates(list, fromIndex, toIndex)
+    if (updates.length > 0) {
+      void onReorder(updates)
+    }
+  }
 
   return (
     <div className="space-y-4">
+      {sortMode ? (
+        <div className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-xs text-primary">
+          {t('categories.sort.hint')}
+        </div>
+      ) : null}
       {/* tabs — 选中态用主题色背景 + 主题色左边框强化存在感，dark mode 下
           原来的 bg-card 跟 bg-muted 差异太小（基本都是深灰），看不出来。 */}
       <div className="flex gap-1 rounded-xl border border-border/50 bg-muted/30 p-1">
@@ -357,6 +482,7 @@ function CategoriesCardBody({
               <div key={`row-${rowIdx}`} className="space-y-3">
                 <div className={gridClass} style={gridStyle}>
                   {row.map((parent) => {
+                    const parentIndex = parents.findIndex((p) => p.id === parent.id)
                     const children = childrenOf(parent)
                     const hasChildren = children.length > 0
                     const isExpanded = expandedParentId === parent.id && hasChildren
@@ -364,6 +490,7 @@ function CategoriesCardBody({
                     const familyCount = hasChildren
                       ? directCount + children.reduce((sum, c) => sum + (txCountById[c.id] ?? 0), 0)
                       : directCount
+                    const groupKey = `top:${activeKind}`
                     return (
                       <ManageCategoryCell
                         key={parent.id}
@@ -373,11 +500,11 @@ function CategoriesCardBody({
                         countUnit={countUnit}
                         hasChildren={hasChildren}
                         expanded={isExpanded}
-                        interactive={hasChildren || !!onRowClick}
+                        interactive={hasChildren || (!sortMode && !!onRowClick)}
                         onActivate={() => {
                           if (hasChildren) {
                             setExpandedParentId((prev) => (prev === parent.id ? null : parent.id))
-                          } else if (onRowClick) {
+                          } else if (!sortMode && onRowClick) {
                             onRowClick(parent)
                           }
                         }}
@@ -388,6 +515,38 @@ function CategoriesCardBody({
                         canManage={canManage}
                         editLabel={editLabel}
                         deleteLabel={deleteLabel}
+                        draggable={canReorder && parents.length > 1}
+                        isDragging={dragState?.group === groupKey && dragState.id === parent.id}
+                        isDropTarget={dragState?.group === groupKey && dropTargetId === parent.id && dragState.id !== parent.id}
+                        sortMode={sortMode && canReorder}
+                        canMovePrev={parentIndex > 0}
+                        canMoveNext={parentIndex < parents.length - 1}
+                        onMovePrev={() => commitReorder(parents, parentIndex, parentIndex - 1)}
+                        onMoveNext={() => commitReorder(parents, parentIndex, parentIndex + 1)}
+                        movePrevLabel={movePrevLabel}
+                        moveNextLabel={moveNextLabel}
+                        onDragStart={() => setDragState({ group: groupKey, id: parent.id })}
+                        onDragOver={(e) => {
+                          if (dragState?.group !== groupKey) return
+                          e.preventDefault()
+                          e.dataTransfer.dropEffect = 'move'
+                          if (dropTargetId !== parent.id) setDropTargetId(parent.id)
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault()
+                          if (dragState?.group === groupKey) {
+                            const fromIdx = parents.findIndex((p) => p.id === dragState.id)
+                            if (fromIdx >= 0 && parentIndex >= 0) {
+                              commitReorder(parents, fromIdx, parentIndex)
+                            }
+                          }
+                          setDragState(null)
+                          setDropTargetId(null)
+                        }}
+                        onDragEnd={() => {
+                          setDragState(null)
+                          setDropTargetId(null)
+                        }}
                       />
                     )
                   })}
@@ -413,23 +572,58 @@ function CategoriesCardBody({
                       </div>
                     ) : null}
                     <div className={gridClass} style={gridStyle}>
-                      {expandedChildren.map((child) => (
-                        <ManageCategoryCell
-                          key={child.id}
-                          category={child}
-                          renderIcon={renderIcon}
-                          count={txCountById[child.id] ?? 0}
-                          countUnit={countUnit}
-                          compact
-                          interactive={!!onRowClick}
-                          onActivate={() => onRowClick?.(child)}
-                          onEdit={() => onEdit(child)}
-                          onDelete={onDelete ? () => onDelete(child) : undefined}
-                          canManage={canManage}
-                          editLabel={editLabel}
-                          deleteLabel={deleteLabel}
-                        />
-                      ))}
+                      {expandedChildren.map((child, childIdx) => {
+                        const childGroupKey = `child:${expandedInRow.id}`
+                        return (
+                          <ManageCategoryCell
+                            key={child.id}
+                            category={child}
+                            renderIcon={renderIcon}
+                            count={txCountById[child.id] ?? 0}
+                            countUnit={countUnit}
+                            compact
+                            interactive={!sortMode && !!onRowClick}
+                            onActivate={() => !sortMode && onRowClick?.(child)}
+                            onEdit={() => onEdit(child)}
+                            onDelete={onDelete ? () => onDelete(child) : undefined}
+                            canManage={canManage}
+                            editLabel={editLabel}
+                            deleteLabel={deleteLabel}
+                            draggable={canReorder && expandedChildren.length > 1}
+                            isDragging={dragState?.group === childGroupKey && dragState.id === child.id}
+                            isDropTarget={dragState?.group === childGroupKey && dropTargetId === child.id && dragState.id !== child.id}
+                            sortMode={sortMode && canReorder}
+                            canMovePrev={childIdx > 0}
+                            canMoveNext={childIdx < expandedChildren.length - 1}
+                            onMovePrev={() => commitReorder(expandedChildren, childIdx, childIdx - 1)}
+                            onMoveNext={() => commitReorder(expandedChildren, childIdx, childIdx + 1)}
+                            movePrevLabel={movePrevLabel}
+                            moveNextLabel={moveNextLabel}
+                            onDragStart={() => setDragState({ group: childGroupKey, id: child.id })}
+                            onDragOver={(e) => {
+                              if (dragState?.group !== childGroupKey) return
+                              e.preventDefault()
+                              e.dataTransfer.dropEffect = 'move'
+                              if (dropTargetId !== child.id) setDropTargetId(child.id)
+                            }}
+                            onDrop={(e) => {
+                              e.preventDefault()
+                              if (dragState?.group === childGroupKey) {
+                                const fromIdx = expandedChildren.findIndex((c) => c.id === dragState.id)
+                                if (fromIdx >= 0) {
+                                  commitReorder(expandedChildren, fromIdx, childIdx)
+                                }
+                              }
+                              setDragState(null)
+                              setDropTargetId(null)
+                            }}
+                            onDragEnd={() => {
+                              setDragState(null)
+                              setDropTargetId(null)
+                            }}
+                          />
+                        )
+                      })}
                     </div>
                   </div>
                 ) : null}
@@ -614,6 +808,8 @@ type CategoriesPanelProps = {
   onReset: () => void
   onEdit: (row: ReadCategory) => void
   onDelete?: (row: ReadCategory) => void
+  /** 手动排序回调（拖拽或按钮调整后批量持久化 sort_order）。 */
+  onReorder?: (updates: CategorySortUpdate[]) => Promise<void> | void
   /** 点击列表行(整行点击,避开 Edit / Delete 按钮)的回调。不传则行不可点击。 */
   onRowClick?: (row: WorkspaceCategory) => void
   /** Upload a custom icon file to the cloud and return the refs to store in the form. */
@@ -653,6 +849,7 @@ export function CategoriesPanel({
   onReset,
   onEdit,
   onDelete,
+  onReorder,
   onRowClick,
   onUploadIcon,
   dialogOpen,
@@ -668,6 +865,7 @@ export function CategoriesPanel({
   }
   const [iconPickerOpen, setIconPickerOpen] = useState(false)
   const [parentPickerOpen, setParentPickerOpen] = useState(false)
+  const [sortMode, setSortMode] = useState(false)
   const [duplicateError, setDuplicateError] = useState<string | null>(null)
   // #450 同款:保存请求返回前的连点会重复创建 —— 单飞守卫 + 按钮禁用。
   const { saving, guard } = useSingleFlight()
@@ -771,10 +969,20 @@ export function CategoriesPanel({
       {/* dialogOnlyMode: 全局编辑容器复用 Dialog + picker,不渲染列表 */}
       {!dialogOnlyMode && (
         <>
-          {/* 顶部操作条:右上角"新建分类"。即使 rows 为空也保留 */}
-          {onCreate && canManage ? (
-            <div className="mb-4 flex justify-end">
-              <Button onClick={startCreate}>{t('categories.button.create')}</Button>
+          {/* 顶部操作条:右上角"排序" + "新建分类"。即使 rows 为空也保留新建 */}
+          {(onCreate || (onReorder && !isEmpty)) && canManage ? (
+            <div className="mb-4 flex justify-end gap-2">
+              {onReorder && !isEmpty ? (
+                <Button
+                  variant={sortMode ? 'default' : 'outline'}
+                  onClick={() => setSortMode((prev) => !prev)}
+                >
+                  {sortMode ? t('categories.sort.done') : t('categories.sort.start')}
+                </Button>
+              ) : null}
+              {onCreate ? (
+                <Button onClick={startCreate}>{t('categories.button.create')}</Button>
+              ) : null}
             </div>
           ) : null}
 
@@ -802,6 +1010,8 @@ export function CategoriesPanel({
               rows={rows}
               onEdit={startEdit}
               onDelete={onDelete}
+              onReorder={onReorder}
+              sortMode={sortMode}
               onRowClick={onRowClick}
               canManage={canManage}
               showCreatorColumn={showCreatorColumn}

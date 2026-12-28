@@ -985,6 +985,15 @@ class WriteCategoryUpdateRequest(WriteBaseRequest):
     parent_sync_id: str | None = None
 
 
+class CategorySortOrderItem(BaseModel):
+    id: str = Field(min_length=1, max_length=128)
+    sort_order: int = Field(ge=0)
+
+
+class WriteCategoriesReorderRequest(WriteBaseRequest):
+    items: list[CategorySortOrderItem] = Field(min_length=1, max_length=500)
+
+
 class WriteTagCreateRequest(WriteBaseRequest):
     name: str = Field(min_length=1, max_length=255)
     color: str | None = None
