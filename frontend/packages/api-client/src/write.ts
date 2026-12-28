@@ -98,7 +98,7 @@ export type BatchDeleteTxResponse = {
  *
  * 设计:.docs/web-tx-batch-actions.md
  * - 单次最多 200 条(server 上限)
- * - 部分失败不阻断:返回 deleted_tx_ids + failed[]
+ * - 整批校验并原子删除，failed 列出阻塞项
  * - 服务端走 snapshot 锁 + 一次 SyncChange broadcast,跨设备实时更新
  */
 export async function batchDeleteTransactions(
@@ -106,6 +106,7 @@ export async function batchDeleteTransactions(
   options: {
     ledgerId: string
     txIds: string[]
+    expectedRevisions?: Record<string, number>
     baseChangeId?: number
     idempotencyKey?: string
   }
@@ -115,6 +116,7 @@ export async function batchDeleteTransactions(
     token,
     {
       tx_ids: options.txIds,
+      expected_revisions: options.expectedRevisions,
       base_change_id: options.baseChangeId ?? 0,
     },
     options.idempotencyKey
@@ -388,5 +390,20 @@ export function reimburseTransactions(
 ): Promise<WriteCommitMeta> {
   return authedPost<WriteCommitMeta>(
     '/write/ledgers/' + encodeURIComponent(ledgerId) + '/reimbursements', token, payload, requestId
+  )
+}
+
+export type BatchEdit = {
+  mode: 'append' | 'remove' | 'replace' | 'category'
+  tag_ids?: string[]
+  category_id?: string
+}
+
+export function batchEditTransactions(
+  token: string, ledgerId: string, revisions: Record<string, number>, patch: BatchEdit, baseChangeId = 0,
+): Promise<WriteCommitMeta> {
+  return authedPost<WriteCommitMeta>(
+    `/write/ledgers/${encodeURIComponent(ledgerId)}/transactions/batch/edit`, token,
+    { ...patch, expected_revisions: revisions, base_change_id: baseChangeId },
   )
 }

@@ -8,10 +8,8 @@
 """
 from __future__ import annotations
 
-import re
-
 from ..schema import ImportFieldMapping
-
+from .generic import GenericParser
 
 # 表头同义词(按语言)— 跟 web export `_CSV_HEADERS_BY_LANG` 对齐
 _HEADER_ALIASES = {
@@ -72,7 +70,13 @@ class BeeCountParser:
         # 注释里说明合成规则。
         cat_col = _column_for(headers, _HEADER_ALIASES["category"])
         sub_col = _column_for(headers, _HEADER_ALIASES["subcategory"])
+        extra = GenericParser().suggest_mapping(headers)
         return ImportFieldMapping(
+            source=extra.source,
+            order_id=extra.order_id,
+            merchant=extra.merchant,
+            native_amount=extra.native_amount,
+            currency=extra.currency,
             tx_type=type_col,
             amount=amount_col,
             happened_at=time_col,

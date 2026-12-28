@@ -23,7 +23,7 @@ from ...database import get_db
 from ...deps import get_current_user, require_scopes
 from ...models import AuditLog, BankStatement, Ledger, StatementLine, StatementReceipt, User, utcnow
 from ...security import SCOPE_WEB_READ, SCOPE_WEB_WRITE
-from ...services.reconciliation import mailbox
+from ...services.reconciliation import closing, mailbox
 from ...services.reconciliation.events import notify_owner
 from ...services.reconciliation.intake import stage_statement
 from ...services.reconciliation.matching import (
@@ -40,7 +40,14 @@ from ...services.reconciliation.plan import digest, make_plan
 from ...services.reconciliation.uploads import parse_upload
 from ..write.reconciliation import apply_transaction
 from .queries import Clock, Day, ImportedAt, Limit, Offset, check_range
-from .requests import BindingRequest, CommitRequest, DraftRequest, SearchRequest, Selection
+from .requests import (
+    BindingRequest,
+    ClosingRequest,
+    CommitRequest,
+    DraftRequest,
+    SearchRequest,
+    Selection,
+)
 
 
 def _private(response: Response) -> None:
@@ -267,6 +274,7 @@ def bind(sid: str, body: BindingRequest, db: Db, user: Owner) -> dict:
     ):
         raise HTTPException(422, "INVALID_BINDINGS")
     if (s.ledger_id, s.bindings) != (ledger.id, body.bindings):
+        s.summary = {k: v for k, v in s.summary.items() if k != "_work"}
         for line in lines:
             note = (line.draft or {}).get("draft_note")
             line.draft = {"draft_note": note} if note is not None else None
@@ -417,6 +425,8 @@ def reopen(
 ) -> dict:
     s = _get(db, user.id, sid, lock=True)
     _check_version(s, body.version)
+    if s.summary.get("_work", {}).get("snapshot"):
+        raise HTTPException(409, "CLOSED_PERIOD")
     lines = _lines(db, s)
     for line in _selected(lines, body.line_ids):
         if not line.result:
@@ -437,3 +447,24 @@ def reopen(
     detail = _save_detail(db, s, lines)
     background.add_task(notify_owner, getattr(request.app.state, "ws_manager", None), owner)
     return detail
+
+@router.put("/statements/{sid}/closing", dependencies=_WRITE)
+def review_closing(sid: str, body: ClosingRequest, db: Db, user: Owner) -> dict:
+    lock_sync_writer(db)
+    s = _get(db, user.id, sid, lock=True)
+    _check_version(s, body.version)
+    if not s.ledger_id:
+        raise HTTPException(422, "INVALID_BINDINGS")
+    lock_ledger_for_materialize(db, s.ledger_id)
+    db.scalar(select(Ledger.id).where(Ledger.id == s.ledger_id).with_for_update())
+    lines = _lines(db, s)
+    review = Review(db, s, lines)
+    review.require_bound()
+    current = closing.workspace(db, review, [review.line_info(line) for line in lines])
+    work = closing.update(review, current, body)
+    db.add(AuditLog(
+        user_id=user.id, ledger_id=s.ledger_id, action="reconciliation_" + body.action,
+        metadata_json={"statement_id": s.id, "version": s.version, "tx_id": body.tx_id, "state": body.state,
+                       "snapshot": work.get("snapshot") or current["snapshot"]},
+    ))
+    return _save_detail(db, s, lines)

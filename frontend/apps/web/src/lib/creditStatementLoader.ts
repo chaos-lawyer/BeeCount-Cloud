@@ -1,15 +1,20 @@
 import {
   fetchWorkspaceTransactions,
+  fetchCreditAllocations,
+  type CreditAllocation,
   type WorkspaceAccount,
   type WorkspaceTransaction,
 } from '@beecount/api-client'
 import {
+  applyCreditAllocations,
+  creditStatementDate,
   computeCreditCardStatementFromBalanceAndRecentRows,
   normalizeBillingDayRule,
   resolveLatestCreditBillingCycle,
   type CreditCardStatement,
 } from '@beecount/web-features'
 
+export const CREDIT_ALLOCATION_CHANGED = 'beecount:credit-allocation-changed'
 const PAGE_LIMIT = 2000
 const MAX_PAGES = 5
 
@@ -63,6 +68,7 @@ export async function loadCreditCardStatement(
   token: string,
   account: WorkspaceAccount,
   now: Date = new Date(),
+  allocations?: CreditAllocation[],
 ): Promise<CreditCardStatement | null> {
   if (!isEligibleCreditCard(account)) return null
 
@@ -95,7 +101,8 @@ export async function loadCreditCardStatement(
     cycle.start.toISOString(),
   )
 
-  return computeCreditCardStatementFromBalanceAndRecentRows({
+  if (truncated) throw new Error('Incomplete statement history')
+  const statement = computeCreditCardStatementFromBalanceAndRecentRows({
     accountSyncId: account.id,
     currentBalance,
     initialBalance,
@@ -107,6 +114,9 @@ export async function loadCreditCardStatement(
     now,
     truncated,
   })
+  if (!statement?.payments.length) return statement
+  const decisions = allocations ?? await fetchCreditAllocations(token, creditStatementDate(cycle.statementDate))
+  return applyCreditAllocations(statement, decisions)
 }
 
 /**
@@ -120,9 +130,12 @@ export async function loadCreditCardStatementsBatch(
   const candidates = accounts.filter((a) => !a.hidden && isEligibleCreditCard(a))
   if (candidates.length === 0) return {}
 
+  // Batch the private overrides, not one extra request per visible card.
+  const since = creditStatementDate(new Date(now.getFullYear(), now.getMonth() - 1, 1))
+  const allocations = await fetchCreditAllocations(token, since)
   const settled = await Promise.allSettled(
     candidates.map(async (account) => {
-      const statement = await loadCreditCardStatement(token, account, now)
+      const statement = await loadCreditCardStatement(token, account, now, allocations)
       return [account.id, statement] as const
     }),
   )

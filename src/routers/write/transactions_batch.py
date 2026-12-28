@@ -57,7 +57,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-from ...services.financial_details import FinancialDetails
+from ...services.financial_details import FinancialDetails, validate_split_categories
 
 
 class BatchTransactionItem(BaseModel):
@@ -252,6 +252,7 @@ async def create_tx_batch(
                     tag_name_to_sync_id=tag_name_to_sync_id,
                 )
                 detail = tx_payload.get("financial_details")
+                validate_split_categories(db, ledger.user_id, detail)
                 if (
                     detail
                     and detail.get("settlement_kind") == "reimbursement_receipt"

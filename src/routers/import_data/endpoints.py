@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
@@ -24,16 +25,15 @@ from ... import snapshot_builder
 from ...concurrency import lock_ledger_for_materialize
 from ...database import get_db
 from ...deps import get_current_user
-from ...models import AuditLog, Ledger, QianJiMigrationRecord, User
+from ...models import AuditLog, Ledger, LedgerMember, QianJiMigrationRecord, ReadTxProjection, User
 from ...routers.write._shared import (
     _TRANSACTION_WRITE_ROLES,
     _WRITE_SCOPE_DEP,
     _emit_entity_diffs,
     _payload_with_actor,
-    get_accessible_ledger_by_external_id,
+    _load_ledger_for_write,
 )
 from ...services.import_data import (
-    ImportError as ImpError,
     ImportFieldMapping,
     apply_mapping,
     cancel_token,
@@ -43,6 +43,7 @@ from ...services.import_data import (
     parse_excel_bytes,
 )
 from ...services.import_data.cache import save_token_data, update_token
+from ...services.import_data.plan import build_plan
 from ...services.import_data.qianji import (
     QianJiSummary,
     plan_qianji_ledger,
@@ -51,7 +52,6 @@ from ...services.import_data.qianji import (
     summarize_qianji_plan,
 )
 from ...services.import_data.qianji_commit import QianJiTargetConflict, apply_qianji_ledger
-from ...websocket_manager import broadcast_to_ledger
 from ...services.import_data.stats import build_existing_sets, compute_stats
 from ...snapshot_mutator import (
     create_account,
@@ -59,6 +59,7 @@ from ...snapshot_mutator import (
     create_tag,
     create_transaction,
 )
+from ...websocket_manager import broadcast_to_ledger
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -83,7 +84,10 @@ class FieldMappingPayload(BaseModel):
     from_account_name: str | None = None
     to_account_name: str | None = None
     note: str | None = None
-    # v30 多币种:币种列(可选)
+    source: str | None = None
+    order_id: str | None = None
+    merchant: str | None = None
+    native_amount: str | None = None
     currency: str | None = None
     tags: list[str] = Field(default_factory=list)
     datetime_format: str | None = None
@@ -105,6 +109,10 @@ class FieldMappingPayload(BaseModel):
             to_account_name=self.to_account_name,
             note=self.note,
             currency=self.currency,
+            source=self.source,
+            order_id=self.order_id,
+            merchant=self.merchant,
+            native_amount=self.native_amount,
             tags=list(self.tags),
             datetime_format=self.datetime_format,
             strip_currency_symbols=self.strip_currency_symbols,
@@ -125,6 +133,10 @@ def _mapping_to_payload(m: ImportFieldMapping) -> dict:
         "to_account_name": m.to_account_name,
         "note": m.note,
         "currency": m.currency,
+        "source": m.source,
+        "merchant": m.merchant,
+        "order_id": m.order_id,
+        "native_amount": m.native_amount,
         "tags": list(m.tags),
         "datetime_format": m.datetime_format,
         "strip_currency_symbols": m.strip_currency_symbols,
@@ -134,6 +146,8 @@ def _mapping_to_payload(m: ImportFieldMapping) -> dict:
 
 
 class PreviewRequest(BaseModel):
+    decisions: dict[int, Literal["create", "skip"]] | None = None
+    rates: dict[str, Decimal] | None = None
     mapping: FieldMappingPayload | None = None
     target_ledger_id: str | None = None
     dedup_strategy: Literal["skip_duplicates", "insert_all"] | None = None
@@ -157,6 +171,9 @@ class ImportSummary(BaseModel):
     # 解析后的前 10 笔(应用 mapping + transformer 后)— 给用户"长这样"参考,
     # 不满意 → 编辑映射 → 重 preview 这里也跟着变
     sample_transactions: list[dict] = Field(default_factory=list)
+    review_transactions: list[dict] = Field(default_factory=list)
+    preview_id: str
+    rates: dict[str, str]
 
 
 # ──────────── upload ────────────
@@ -339,18 +356,18 @@ async def upload_import(
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={"error_code": "IMPORT_XLSX_PARSE_FAILED", "message": str(exc)},
-            )
+            ) from exc
     else:
         try:
             text = payload.decode("utf-8-sig")
         except UnicodeDecodeError:
             try:
                 text = payload.decode("gbk")
-            except UnicodeDecodeError:
+            except UnicodeDecodeError as exc:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail={"error_code": "IMPORT_DECODE_FAILED"},
-                )
+                ) from exc
         data = parse_csv_text(raw_text=text)
 
     if not data.rows:
@@ -436,20 +453,23 @@ async def preview_import(
     if new_target:
         _resolve_target_ledger(db, current_user, new_target)
 
-    update_token(
-        token=token,
-        user_id=current_user.id,
-        mapping=new_mapping,
-        target_ledger_id=new_target,
-        dedup_strategy=new_dedup,
-        auto_tag_names=new_auto_tags,
-    )
+    reset = new_target != entry.target_ledger_id or new_mapping != entry.mapping
+    decisions = {} if reset or new_dedup != entry.dedup_strategy else dict(entry.decisions)
+    if req.decisions is not None:
+        decisions.update(req.decisions)
+    rates = {} if reset else dict(entry.rates)
+    if req.rates is not None:
+        if any(not rate.is_finite() or not 0 < rate <= 10 ** 12 for rate in req.rates.values()):
+            raise HTTPException(422, detail={"error_code": "IMPORT_INVALID_RATE"})
+        rates.update({key.upper(): value for key, value in req.rates.items()})
 
     return _build_summary(
         token=token,
         expires_at=_expires_at_for(entry),
         data=entry.data,
         mapping=new_mapping,
+        decisions=decisions,
+        rates=rates,
         target_ledger_ext_id=new_target,
         dedup_strategy=new_dedup,
         auto_tag_names=new_auto_tags,
@@ -465,6 +485,7 @@ async def preview_import(
 async def execute_import(
     token: str,
     request: Request,
+    preview_id: str | None = None,
     _scopes: set[str] = Depends(_WRITE_SCOPE_DEP),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -475,6 +496,8 @@ async def execute_import(
             status_code=status.HTTP_410_GONE,
             detail={"error_code": "IMPORT_TOKEN_EXPIRED"},
         )
+    if preview_id is not None and entry.signature != preview_id:
+        raise HTTPException(409, detail={"error_code": "IMPORT_PREVIEW_CHANGED"})
     if not entry.target_ledger_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -501,7 +524,6 @@ async def execute_import(
         return StreamingResponse(err_stream(), media_type="text/event-stream")
 
     user_id = current_user.id
-    ledger_id_internal = ledger.id
     ledger_external_id = ledger.external_id
     ledger_user_id = ledger.user_id
     auto_tags = list(entry.auto_tag_names)
@@ -510,7 +532,8 @@ async def execute_import(
     async def stream():
         try:
             async for evt in _do_execute(
-                request=request,
+                token=token,
+                entry=entry,
                 db=db,
                 user_id=user_id,
                 ledger=ledger,
@@ -519,8 +542,6 @@ async def execute_import(
                 dedup_strategy=dedup_strategy,
             ):
                 yield evt
-            # 成功后 consume token
-            consume_token(token=token, user_id=user_id)
             # broadcast(commit 之后)
             try:
                 await request.app.state.ws_manager.broadcast_to_user(
@@ -548,9 +569,21 @@ async def execute_import(
     return StreamingResponse(stream(), media_type="text/event-stream")
 
 
+def _source_ids(db: Session, ledger: Ledger, txs: list) -> dict[str, str]:
+    # Keep raw order numbers out of audit records. Match only transactions
+    # still present in the current ledger snapshot.
+    if not any(tx.order_id for tx in txs):
+        return {}
+    history = db.scalars(select(AuditLog.metadata_json["sourceKeys"]).where(
+        AuditLog.ledger_id == ledger.id, AuditLog.action == "web_import_csv",
+    ).execution_options(yield_per=32))
+    return {tid: key for keys in history for tid, key in (keys or {}).items()}
+
+
 async def _do_execute(
     *,
-    request: Request,
+    token: str,
+    entry,
     db: Session,
     user_id: str,
     ledger: Ledger,
@@ -559,22 +592,39 @@ async def _do_execute(
     dedup_strategy: str,
 ):
     """单事务 + SSE 进度。任一失败 → db.rollback() + raise _ImportFailed。"""
-    await run_in_threadpool(lock_ledger_for_materialize, db, ledger.id)
+    try:
+        ledger = await run_in_threadpool(_lock_import_ledger, db, user_id, ledger)
+    except HTTPException as exc:
+        db.rollback()
+        # Headers are already sent. Keep denial in the ordinary SSE error channel.
+        raise _ImportFailed(code="IMPORT_LEDGER_NOT_FOUND", row_number=0, field_name=None,
+                            message="Ledger no longer available.", raw_line="") from exc
     snapshot = snapshot_builder.build(db, ledger)
     prev = _deep_copy_snapshot(snapshot)
 
-    existing_account_names, existing_category_keys, existing_tag_names, existing_dedup = build_existing_sets(snapshot)
+    existing_account_names, existing_category_keys, existing_tag_names = build_existing_sets(snapshot)
 
     actor_payload_base = _payload_with_actor({}, _user_stub(user_id))
 
     try:
+        plan = build_plan(
+            txs, snapshot, source_ids=_source_ids(db, ledger, txs), strategy=dedup_strategy,
+            decisions=entry.decisions, rates=entry.rates,
+        )
+        if plan.signature(ledger.external_id, entry.mapping, dedup_strategy, auto_tags) != entry.signature:
+            raise _ImportFailed(code="IMPORT_PREVIEW_CHANGED", row_number=0, field_name=None,
+                                message="Ledger changed. Refresh the preview before importing.", raw_line="")
+        if plan.errors or plan.missing_rates or any(r.action == "review" for r in plan.rows):
+            raise _ImportFailed(code="IMPORT_REVIEW_REQUIRED", row_number=0, field_name=None,
+                                message="Review matches and amounts before importing.", raw_line="")
+        txs = plan.to_create
         # 1. accounts
         account_diff_names = _collect_new_accounts(txs, existing_account_names)
         for i, name in enumerate(account_diff_names, 1):
             try:
                 snapshot, _ = create_account(
                     snapshot,
-                    {**actor_payload_base, "name": name, "currency": ledger.currency},
+                    {**actor_payload_base, "name": name, "currency": plan.account_currencies[name]},
                 )
             except (KeyError, ValueError, PermissionError) as exc:
                 raise _ImportFailed(
@@ -583,7 +633,7 @@ async def _do_execute(
                     field_name="account_name",
                     message=f"create account {name!r} failed: {exc}",
                     raw_line="",
-                )
+                ) from exc
             yield _sse_event(
                 "stage",
                 {"stage": "accounts", "done": i, "total": len(account_diff_names)},
@@ -610,14 +660,14 @@ async def _do_execute(
                     field_name="category_name",
                     message=f"create category {name!r}/{kind!r} failed: {exc}",
                     raw_line="",
-                )
+                ) from exc
             yield _sse_event(
                 "stage",
                 {"stage": "categories", "done": i, "total": len(category_diff)},
             )
 
         # 3. tags(包括 auto_tags)
-        all_tag_names = _collect_new_tags(txs, auto_tags, existing_tag_names)
+        all_tag_names = _collect_new_tags(txs, auto_tags, existing_tag_names) if txs else []
         for i, name in enumerate(all_tag_names, 1):
             try:
                 snapshot, _ = create_tag(
@@ -630,7 +680,7 @@ async def _do_execute(
                     field_name="tag",
                     message=f"create tag {name!r} failed: {exc}",
                     raw_line="",
-                )
+                ) from exc
             yield _sse_event(
                 "stage",
                 {"stage": "tags", "done": i, "total": len(all_tag_names)},
@@ -652,17 +702,20 @@ async def _do_execute(
                 cat_sync_id_exact[(cname, ckind, pname)] = sid
                 cat_sync_id_by_name_kind.setdefault((cname, ckind), sid)
 
+        account_ids = {a["name"]: a["syncId"] for a in snapshot.get("accounts", [])}
+        tag_ids = {t["name"]: t["syncId"] for t in snapshot.get("tags", [])}
         skipped = 0
-        total = len(txs)
+        total = len(plan.rows)
         last_progress_emit = 0
-        # 计算 dedup keys(包括即将插入的,防止文件内自身有重复)
-        seen_keys = set(existing_dedup)
-        for idx, tx in enumerate(txs, 1):
-            dedup_key = (tx.tx_type, f"{tx.amount}", tx.happened_at.isoformat())
-            if dedup_strategy == "skip_duplicates" and dedup_key in seen_keys:
+        created_ids: dict[int, str] = {}
+        source_keys: dict[str, str] = {}
+        for idx, row in enumerate(plan.rows, 1):
+            tx = row.tx
+            if row.action == "skip":
                 skipped += 1
+                if row.matched_row is not None:
+                    row.target_id = created_ids[row.matched_row]
             else:
-                seen_keys.add(dedup_key)
                 resolved_cat_id: str | None = None
                 if tx.tx_type != "transfer" and tx.category_name:
                     ckind = tx.tx_type
@@ -674,8 +727,21 @@ async def _do_execute(
                 tx_payload = _build_tx_payload(
                     tx, auto_tags, actor_payload_base, category_id=resolved_cat_id
                 )
+                for field in ("account", "from_account", "to_account"):
+                    name = tx_payload.get(f"{field}_name")
+                    if name:
+                        tx_payload[f"{field}_id"] = account_ids[name]
+                if tx_payload.get("tags"):
+                    tx_payload["tag_ids"] = [tag_ids[name] for name in tx_payload["tags"]]
                 try:
-                    snapshot, _ = create_transaction(snapshot, tx_payload)
+                    # The mutator clones its entire input. Only the new item
+                    # needs normalizing; preserve the other snapshot rows.
+                    partial, tx_id = create_transaction({}, tx_payload)
+                    snapshot["items"].append(partial["items"][0])
+                    created_ids[tx.source_row_number] = tx_id
+                    row.target_id = tx_id
+                    if row.source_key:
+                        source_keys[tx_id] = row.source_key
                 except (KeyError, ValueError, PermissionError) as exc:
                     raise _ImportFailed(
                         code="WRITE_TX_FAILED",
@@ -683,7 +749,7 @@ async def _do_execute(
                         field_name=None,
                         message=f"create transaction failed: {exc}",
                         raw_line=tx.source_raw_line,
-                    )
+                    ) from exc
             # 每 100 条 yield 一次进度,避免 SSE 太密
             if idx - last_progress_emit >= 100 or idx == total:
                 last_progress_emit = idx
@@ -699,6 +765,8 @@ async def _do_execute(
                 # 让 event loop 喘口气,前端能看到进度
                 await asyncio.sleep(0)
 
+        snapshot["count"] = len(snapshot["items"])
+
         # 5. emit entity diffs(prev → final snapshot 一次性)
         now = datetime.now(timezone.utc)
         emitted = _emit_entity_diffs(
@@ -712,30 +780,51 @@ async def _do_execute(
         )
         new_change_id = max(emitted) if emitted else snapshot_builder.latest_change_id(db, ledger.id)
 
-        db.add(
-            AuditLog(
-                user_id=user_id,
-                ledger_id=ledger.id,
-                action="web_import_csv",
-                metadata_json={
-                    "ledgerId": ledger.external_id,
-                    "newChangeId": new_change_id,
-                    "createdTxCount": total - skipped,
-                    "skippedCount": skipped,
-                    "newAccounts": account_diff_names,
-                    "newCategoriesCount": len(category_diff),
-                    "newTagsCount": len(all_tag_names),
-                    "dedupStrategy": dedup_strategy,
-                    "autoTagNames": auto_tags,
-                },
-            )
+        # A later undo needs the revision of each inserted row, not just
+        # the batch cursor. A missing revision must never authorize deletion.
+        db.flush()
+        created = list(created_ids.values())
+        versions = {}
+        for offset in range(0, len(created), 500):
+            versions.update(dict(db.execute(
+                select(ReadTxProjection.sync_id, ReadTxProjection.source_change_id).where(
+                    ReadTxProjection.ledger_id == ledger.id,
+                    ReadTxProjection.sync_id.in_(created[offset:offset + 500]),
+                )
+            ).all()))
+        results = [row.result() for row in plan.rows]
+        batch = AuditLog(
+            user_id=user_id,
+            ledger_id=ledger.id,
+            action="web_import_csv",
+            metadata_json={
+                "ledgerId": ledger.external_id,
+                "newChangeId": new_change_id,
+                "createdTxCount": total - skipped,
+                "skippedCount": skipped,
+                "newAccounts": account_diff_names,
+                "newCategoriesCount": len(category_diff),
+                "newTagsCount": len(all_tag_names),
+                "dedupStrategy": dedup_strategy,
+                "autoTagNames": auto_tags,
+                "sourceKeys": source_keys,
+                "createdVersions": versions,
+                "rows": results,
+            },
         )
-
+        db.add(batch)
+        db.flush()
+        batch_id = batch.id
+        if consume_token(token=token, user_id=user_id, expected=entry) is None:
+            raise _ImportFailed(code="IMPORT_PREVIEW_CHANGED", row_number=0, field_name=None,
+                                message="Preview changed or cancelled.", raw_line="")
         db.commit()
 
         yield _sse_event(
             "complete",
             {
+                "batch_id": batch_id,
+                "rows": results,
                 "created_tx_count": total - skipped,
                 "skipped_count": skipped,
                 "new_change_id": new_change_id,
@@ -760,7 +849,7 @@ async def _do_execute(
             field_name=None,
             message=str(exc),
             raw_line="",
-        )
+        ) from exc
 
 
 # ──────────── cancel ────────────
@@ -799,7 +888,7 @@ class _ImportFailed(Exception):
 
 def _sse_event(event: str, data: dict[str, Any]) -> bytes:
     """SSE wire format。`bytes` 让 StreamingResponse 直传不再 encode。"""
-    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n".encode("utf-8")
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n".encode()
 
 
 def _deep_copy_snapshot(snapshot: dict) -> dict:
@@ -826,19 +915,28 @@ def _user_stub(user_id: str):
 
 
 def _resolve_target_ledger(db: Session, user: User, ledger_external_id: str) -> Ledger:
-    row = get_accessible_ledger_by_external_id(
-        db,
-        user_id=user.id,
-        ledger_external_id=ledger_external_id,
-    )
-    if row is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"error_code": "IMPORT_LEDGER_NOT_FOUND"},
-        )
-    # row 是 (Ledger, None) tuple,跟历史 ledger_member 解构兼容
-    ledger, _member = row
-    return ledger
+    try:
+        return _load_ledger_for_write(
+            db, user_id=user.id, ledger_external_id=ledger_external_id, roles=_TRANSACTION_WRITE_ROLES,
+        )[0]
+    except HTTPException as exc:
+        if exc.status_code != 404:
+            raise
+        raise HTTPException(404, detail={"error_code": "IMPORT_LEDGER_NOT_FOUND"}) from exc
+
+
+def _lock_import_ledger(db: Session, user_id: str, ledger: Ledger) -> Ledger:
+    """Check the exact ledger again after waiting and hold membership through commit."""
+    from ..read._shared import _is_ledger_deleted
+
+    lock_ledger_for_materialize(db, ledger.id)
+    current = db.scalar(select(Ledger).join(LedgerMember, LedgerMember.ledger_id == Ledger.id).where(
+        Ledger.id == ledger.id, Ledger.external_id == ledger.external_id, Ledger.user_id == ledger.user_id,
+        LedgerMember.user_id == user_id, LedgerMember.role.in_(_TRANSACTION_WRITE_ROLES),
+    ).with_for_update(of=LedgerMember).execution_options(populate_existing=True))
+    if current is None or _is_ledger_deleted(db, ledger_id=ledger.id):
+        raise HTTPException(404, detail={"error_code": "IMPORT_LEDGER_NOT_FOUND"})
+    return current
 
 
 def _expires_at_for(entry) -> datetime:
@@ -858,41 +956,51 @@ def _build_summary(
     auto_tag_names: list[str],
     db: Session,
     current_user: User,
+    rates: dict[str, Decimal] | None = None,
+    decisions: dict[int, str] | None = None,
 ) -> ImportSummary:
     """跑一次 transform + stats 计算并打包。"""
     txs, errors, warnings = apply_mapping(rows=data.rows, mapping=mapping)
 
+    rates = rates or {}
+    decisions = decisions or {}
+    snapshot = {}
+    source_ids = {}
     if target_ledger_ext_id:
-        try:
-            ledger = _resolve_target_ledger(db, current_user, target_ledger_ext_id)
-            snapshot = snapshot_builder.build(db, ledger)
-            existing_acc, existing_cat, existing_tag, existing_dedup = build_existing_sets(snapshot)
-        except HTTPException:
-            existing_acc = set()
-            existing_cat = set()
-            existing_tag = set()
-            existing_dedup = set()
-    else:
-        existing_acc = set()
-        existing_cat = set()
-        existing_tag = set()
-        existing_dedup = set()
-
+        ledger = _resolve_target_ledger(db, current_user, target_ledger_ext_id)
+        snapshot = snapshot_builder.build(db, ledger)
+        source_ids = _source_ids(db, ledger, txs)
+    existing_acc, existing_cat, existing_tag = build_existing_sets(snapshot)
+    plan = build_plan(
+        txs, snapshot, source_ids=source_ids, strategy=dedup_strategy,
+        decisions=decisions, rates=rates,
+    )
+    signature = plan.signature(target_ledger_ext_id, mapping, dedup_strategy, auto_tag_names)
+    update_token(
+        token=token, user_id=current_user.id, mapping=mapping, target_ledger_id=target_ledger_ext_id,
+        dedup_strategy=dedup_strategy, auto_tag_names=auto_tag_names,
+        signature=signature, rates=rates, decisions=decisions,
+    )
     stats = compute_stats(
-        txs=txs,
-        parse_errors=errors,
+        txs=plan.to_create,
+        total_rows=len(data.rows),
+        parse_errors=errors + plan.errors,
         parse_warnings=list(data.parse_warnings) + list(warnings),
         existing_account_names=existing_acc,
         existing_category_names=existing_cat,
         existing_tag_names=existing_tag,
-        existing_dedup_keys=existing_dedup,
+        skipped_dedup=sum(row.action == "skip" for row in plan.rows),
+        review_count=sum(row.action == "review" for row in plan.rows),
+        base_currency=plan.base,
+        missing_rates=sorted(plan.missing_rates),
         extra_tag_names=auto_tag_names,
     )
-
     sample = [r.cells for r in data.rows[:5]]
-    sample_txs = [_tx_to_payload(tx) for tx in txs[:10]]
-
+    sample_txs = [_tx_to_payload(row) for row in plan.rows[:10]]
     return ImportSummary(
+        preview_id=signature,
+        rates={key: str(rate) for key, rate in rates.items()},
+        review_transactions=[_tx_to_payload(row) for row in plan.rows if row.reason == "similar"],
         import_token=token,
         expires_at=expires_at,
         source_format=data.source_format,
@@ -908,14 +1016,21 @@ def _build_summary(
     )
 
 
-def _tx_to_payload(tx) -> dict:
+def _tx_to_payload(row) -> dict:
     """ImportTransaction → 前端展示用的 dict。Decimal → str。
 
     `category_name` = leaf(可能是二级 / 也可能是一级 if no sub),
     `parent_category_name` = level-1(仅当有二级时填)。语义跟 mobile tx
     模型一致。
     """
+    tx = row.tx
     return {
+        **row.result(),
+        "matched_description": row.matched_description,
+        "currency_code": tx.currency_code,
+        "native_amount": str(tx.native_amount) if tx.native_amount is not None else None,
+        "source": tx.source,
+        "order_id": tx.order_id,
         "tx_type": tx.tx_type,
         "amount": str(tx.amount),
         "happened_at": tx.happened_at.isoformat(),
@@ -999,10 +1114,7 @@ def _build_tx_payload(
         "amount": float(tx.amount),
         "happened_at": tx.happened_at.isoformat(),
         "note": tx.note,
-        # v30 多币种:CSV 币种列 → snapshot item 的 currencyCode。
-        # native_amount 有意不填:统计端 COALESCE 回退 amount(1:1),
-        # App pull 后 L11 横幅可按当前汇率补折算 —— 导入端点内不做外部
-        # 汇率 HTTP 调用(稳定性)。
+        "native_amount": float(tx.native_amount),
         "currency_code": tx.currency_code,
         "category_name": tx.category_name,
         "category_kind": tx.tx_type if tx.tx_type != "transfer" else None,

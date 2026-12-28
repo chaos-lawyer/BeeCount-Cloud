@@ -702,6 +702,7 @@ class ReadBudgetUsageOut(BaseModel):
 
 
 class WorkspaceTransactionOut(ReadTransactionOut):
+    settlement_excess_native: float | None = None
     # Only the presentation endpoint populates groups. Member rows never nest.
     reimbursement_group: list[ReadTransactionOut] | None = None
 
@@ -757,6 +758,8 @@ class WorkspaceLedgerCountsOut(BaseModel):
 
 class WorkspaceAnalyticsSummaryOut(BaseModel):
     transaction_count: int
+    recorded_count: int = 0
+    recorded_days: int = 0
     income_total: float
     expense_total: float
     balance: float
@@ -768,6 +771,8 @@ class WorkspaceAnalyticsSummaryOut(BaseModel):
 
 
 class WorkspaceAnalyticsSeriesItemOut(BaseModel):
+    tx_count: int = 0
+    pending_conversion_count: int = 0
     bucket: str
     expense: float
     income: float
@@ -1197,11 +1202,21 @@ class BackupRunListOut(BaseModel):
 # ============================================================================
 
 
+class BackupVerificationOut(BaseModel):
+    status: Literal["unverified", "sqlite_checked", "failed"]
+    reason: str | None = None
+    ledger_count: int | None = None
+    entry_count: int | None = None
+    attachments: Literal["verified", "omitted", "unknown"] | None = None
+    checked_files: int | None = None
+
+
 class BackupRestoreOut(BaseModel):
     """`<DATA_DIR>/restore/<run_id>/status.json` 的读视图。"""
 
     run_id: int
-    phase: str  # 'downloading' / 'extracting' / 'done' / 'failed'
+    phase: str  # 'downloading' / 'extracting' / 'verifying' / 'done' / 'failed'
+    verification: BackupVerificationOut | None = None
     started_at: datetime
     finished_at: datetime | None = None
     bytes_total: int | None = None

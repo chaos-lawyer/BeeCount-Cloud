@@ -179,6 +179,14 @@ async def delete_cat(
     if replay:
         return replay
     mutate_payload = _payload_with_actor(payload, current_user, ledger=ledger)
+
+    def remove(snapshot):
+        from ..read._category_hierarchy import has_category_reference
+
+        if has_category_reference(db, ledger.user_id, category_id, splits_only=False):
+            raise ValueError("write validation failed: category has referencing transactions")
+        return delete_category(snapshot, category_id, mutate_payload), category_id
+
     return await _commit_write(
         request=request,
         db=db,
@@ -189,7 +197,7 @@ async def delete_cat(
         idempotency_key=idempotency_key,
         device_id=device_id,
         audit_action="web_category_delete",
-        mutate=lambda snapshot: (delete_category(snapshot, category_id, mutate_payload), category_id),
+        mutate=remove,
     )
 
 

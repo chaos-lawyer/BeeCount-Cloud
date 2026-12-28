@@ -68,7 +68,7 @@ import { AccountDeletionDialog } from '../../components/dialogs/AccountDeletionD
 import { AccountGroupManager } from '../../components/dialogs/AccountGroupManager'
 import { NetWorthTrend } from '../../components/dashboard/NetWorthTrend'
 import { ASSET_VIEW_KEY, type AssetView } from '../../lib/assetViewPrefs'
-import { loadCreditCardStatementsBatch } from '../../lib/creditStatementLoader'
+import { CREDIT_ALLOCATION_CHANGED, loadCreditCardStatementsBatch } from '../../lib/creditStatementLoader'
 import { routePath } from '../../state/router'
 import {
   dispatchOpenDetailAccount,
@@ -360,7 +360,9 @@ export function AccountsPage() {
             setCreditStatements(nextStatements)
           }
         })
-        .catch(() => undefined)
+        .catch(() => {
+          if (statementReqSeq.current === seq) setCreditStatements({})
+        })
 
       // 只有"主币种存在 + 计入总资产的账户涉及 ≥2 种币种"才需要折算卡。
       // 仅由不计入总资产的外币账户造成的伪多币种不得请求汇率或冲刷 accounts:rates:${base} 缓存。
@@ -383,6 +385,9 @@ export function AccountsPage() {
 
   useEffect(() => {
     void refresh()
+    const changed = () => { void refresh() }
+    window.addEventListener(CREDIT_ALLOCATION_CHANGED, changed)
+    return () => window.removeEventListener(CREDIT_ALLOCATION_CHANGED, changed)
   }, [refresh])
 
   useSyncRefresh(() => {

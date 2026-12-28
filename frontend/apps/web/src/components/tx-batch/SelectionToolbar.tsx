@@ -3,11 +3,14 @@ import { CheckSquare, Download, Trash2, X } from 'lucide-react'
 
 interface Props {
   selectedCount: number
-  totalCount: number
+  hidden: number
+  valid: boolean
+  onKeepVisible: () => void
   /** 是否所有当前可见行都已选中 —— 决定全选按钮的 label / 行为。 */
   allVisibleSelected: boolean
   saving?: boolean
   onToggleAllVisible: () => void
+  onEdit: () => void
   onDelete: () => void
   onExport: () => void
   onExit: () => void
@@ -23,24 +26,33 @@ interface Props {
  */
 export function SelectionToolbar({
   selectedCount,
-  totalCount,
+  hidden,
+  valid,
+  onKeepVisible,
   allVisibleSelected,
   saving = false,
   onToggleAllVisible,
+  onEdit,
   onDelete,
   onExport,
   onExit,
 }: Props) {
   const t = useT()
-  const noneSelected = selectedCount === 0
+  const noneSelected = selectedCount === 0 || !valid
   return (
     <div className="hidden flex-wrap items-center gap-2 rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-xs md:flex">
       <span className="font-medium text-foreground">
         {t('txBatch.selectedCount', { count: selectedCount })}
       </span>
-      <span className="text-muted-foreground">
-        / {t('txBatch.totalCount', { count: totalCount })}
-      </span>
+      {hidden > 0 && !saving && (
+        <>
+          <span>{t('txBatch.hidden', { visible: selectedCount - hidden, hidden })}</span>
+          <button type="button" className="underline" onClick={onKeepVisible}>{t('txBatch.keepVisible')}</button>
+        </>
+      )}
+      {!saving && selectedCount > 0 && !valid && (
+        <span role="alert" className="text-destructive">{t('txBatch.changed')}</span>
+      )}
       <div className="ml-auto flex items-center gap-1.5">
         <Button
           size="sm"
@@ -53,6 +65,9 @@ export function SelectionToolbar({
           {allVisibleSelected
             ? t('txBatch.deselectAllVisible')
             : t('txBatch.selectAllVisible')}
+        </Button>
+        <Button size="sm" variant="outline" className="h-7" onClick={onEdit} disabled={noneSelected || saving}>
+          {t('txBatch.edit')}
         </Button>
         <Button
           size="sm"
@@ -79,7 +94,6 @@ export function SelectionToolbar({
           variant="ghost"
           className="h-7"
           onClick={onExit}
-          disabled={saving}
           aria-label={t('common.cancel') as string}
         >
           <X className="h-3.5 w-3.5" />

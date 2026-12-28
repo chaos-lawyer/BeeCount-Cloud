@@ -61,7 +61,8 @@ export function financialAmounts(form: TxForm): { amount: number; debit: number;
     return Number.isSafeInteger(minor) && minor > 0
       ? { amount: minor / 100, debit: 0, details } : null
   }
-  if (!details || !(details.reimbursable || details.discount_minor || details.fee_minor || details.debt_kind)) {
+  const allocation = details?.splits || details?.shares || details?.payer
+  if (!details || !(allocation || details.reimbursable || details.discount_minor || details.fee_minor || details.debt_kind)) {
     return { amount, debit: amount, details: null }
   }
   const minor = Math.round(amount * 100)
@@ -70,6 +71,17 @@ export function financialAmounts(form: TxForm): { amount: number; debit: number;
   const fee = transfer ? details.fee_minor : 0
   const discount = form.tx_type === 'income' ? 0 : details.discount_minor
   const stored = transfer ? minor - (details.fee_mode === 'deducted' ? fee : 0) : minor - discount
+  if (allocation) {
+    if (form.tx_type !== 'expense' || (details.splits && details.splits.length < 2)) return null
+    for (const parts of [details.splits, details.shares]) {
+      if (!parts) continue
+      const keys = parts.map(p => 'category_id' in p ? p.category_id : p.name.trim())
+      if (!keys.length || keys.length > 50 || keys.some(k => !k) || new Set(keys).size !== keys.length ||
+          parts.some(p => !Number.isSafeInteger(p.amount_minor) || p.amount_minor <= 0) ||
+          parts.reduce((sum, p) => sum + p.amount_minor, 0) !== stored) return null
+    }
+    if (details.refund_category_id && !details.splits?.some(p => p.category_id === details.refund_category_id)) return null
+  }
   const debit = transfer ? stored + fee - discount : stored
   if (!Number.isSafeInteger(debit) || stored < 0 || debit < 0 || (details.debt_kind && stored === 0)) return null
   return {

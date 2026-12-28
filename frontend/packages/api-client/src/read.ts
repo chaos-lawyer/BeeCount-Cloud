@@ -184,6 +184,7 @@ export async function fetchWorkspaceTransactions(
     /** 仅查询直接记在该分类上的交易（不展开子分类）。 */
     directOnly?: boolean
     accountSyncId?: string
+    review?: string
     /** 金额下限(含),按 abs 比较 */
     amountMin?: number
     /** 金额上限(含) */
@@ -208,6 +209,10 @@ export async function fetchWorkspaceTransactions(
   if (options?.categorySyncId) query.set('category_sync_id', options.categorySyncId)
   if (options?.includeChildren === false) query.set('include_children', 'false')
   if (options?.directOnly) query.set('direct_only', 'true')
+  if (options?.review) {
+    query.set('review', options.review)
+    query.set('review_offset', String(-new Date().getTimezoneOffset()))
+  }
   if (options?.accountSyncId) query.set('account_sync_id', options.accountSyncId)
   if (typeof options?.amountMin === 'number') query.set('amount_min', `${options.amountMin}`)
   if (typeof options?.amountMax === 'number') query.set('amount_max', `${options.amountMax}`)
@@ -382,6 +387,8 @@ export async function fetchNetWorthHistory(
 // ============================================================================
 
 export type DownloadCsvOptions = {
+  userId?: string
+  txRevisions?: number[]
   ledgerId: string
   /** date_from(ISO 8601);happenedAt >= dateFrom */
   dateFrom?: string
@@ -391,6 +398,7 @@ export type DownloadCsvOptions = {
   q?: string
   accountName?: string
   accountSyncId?: string
+  review?: string
   categorySyncId?: string
   includeChildren?: boolean
   directOnly?: boolean
@@ -425,6 +433,9 @@ export async function downloadWorkspaceTransactionsCsv(
 ): Promise<void> {
   const query = new URLSearchParams()
   query.set('ledger_id', options.ledgerId)
+  query.set('include_native', 'true')
+  if (options.userId) query.set('user_id', options.userId)
+  for (const revision of options.txRevisions ?? []) query.append('tx_revisions', String(revision))
   // 批量选中导出:走 sync_id IN(...) 直接限定;server 端会忽略其它 filter,
   // 这里也尽量不发,避免 URL 噪声 + 防误解读。
   if (options.txIds && options.txIds.length > 0) {
@@ -435,6 +446,10 @@ export async function downloadWorkspaceTransactionsCsv(
     if (options.txType) query.set('tx_type', options.txType)
     if (options.q) query.set('q', options.q)
     if (options.accountName) query.set('account_name', options.accountName)
+    if (options.review) {
+      query.set('review', options.review)
+      query.set('review_offset', String(-new Date().getTimezoneOffset()))
+    }
     if (options.accountSyncId) query.set('account_sync_id', options.accountSyncId)
     if (options.categorySyncId) query.set('category_sync_id', options.categorySyncId)
     if (options.includeChildren === false) query.set('include_children', 'false')

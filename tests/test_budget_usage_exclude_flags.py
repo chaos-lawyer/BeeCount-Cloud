@@ -179,6 +179,10 @@ def test_total_budget_usage_excludes_exclude_from_budget_only() -> None:
             },
         )
 
+        _push_tx(client, app_token, device, ledger_id, {
+            "syncId": "unconverted", "type": "expense", "amount": 10,
+            "currencyCode": "USD", "happenedAt": happened,
+        })
         # 用 web token 创建总预算(写端点要求 web scope)
         web = _login_web(client, "bef@example.com")
         token = web["access_token"]

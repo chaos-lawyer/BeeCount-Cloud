@@ -199,6 +199,14 @@ export function getBackupRun(token: string, id: number): Promise<BackupRun> {
 // ============ Restore ============
 
 export type BackupRestore = {
+  verification?: {
+    status: 'unverified' | 'sqlite_checked' | 'failed'
+    reason?: string | null
+    ledger_count?: number | null
+    entry_count?: number | null
+    attachments?: 'verified' | 'omitted' | 'unknown' | null
+    checked_files?: number | null
+  } | null
   run_id: number
   phase: string
   started_at: string

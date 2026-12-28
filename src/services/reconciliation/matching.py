@@ -139,7 +139,8 @@ def statement_summary(s: BankStatement, ledgers: dict[str, Ledger], cards: dict)
     else:
         state = "pending"
     return {
-        **s.summary,
+        **{k: v for k, v in s.summary.items() if k != "_work"},
+        "has_checkpoint": bool(s.summary.get("_work", {}).get("snapshot")),
         "id": s.id,
         "status": state,
         "version": s.version,
@@ -274,6 +275,7 @@ class Review:
     """Materialize one period plus explicitly referenced transactions in bounded queries."""
 
     def __init__(self, db: Session, statement: BankStatement, lines: list[StatementLine]):
+        self.db = db
         self.statement = statement
         self.lines = lines
         uid, currency = statement.user_id, statement.summary["currency"]
@@ -324,7 +326,10 @@ class Review:
         start, end = (
             date.fromisoformat(self.summary[key]) for key in ("period_start", "period_end")
         )
-        extra: set[str] = set()
+        from .closing import previous_marks
+
+        self.carry = previous_marks(db, self.statement)
+        extra: set[str] = set(self.carry)
         for line in self.lines:
             if line.tx_id:
                 extra.add(line.tx_id)
@@ -423,8 +428,8 @@ class Review:
         self.ledger_only = [
             t
             for t in self.infos.values()
-            if start.isoformat() <= t["date"] <= end.isoformat()
-            and t["account_id"] in cards
+            if (start.isoformat() <= t["date"] <= end.isoformat() or t["id"] in self.carry)
+            and (t["account_id"] in cards or t.get("from_account_id") in cards)
             and t["id"] not in considered
             and t["id"] not in self.used
         ]
@@ -468,9 +473,13 @@ class Review:
         }
 
     def details(self) -> dict:
+        from .closing import workspace
+
+        lines = [self.line_info(line) for line in self.lines]
         return {
             **self.summary,
-            "lines": [self.line_info(line) for line in self.lines],
+            "lines": lines,
+            "closing": workspace(self.db, self, lines) if self.ledger and self.summary["bindings"] else None,
             "accounts": list(self.accounts.values()),
             "categories": list(self.categories.values()),
             "ledgers": [

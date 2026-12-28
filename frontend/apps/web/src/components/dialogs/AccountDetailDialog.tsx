@@ -36,6 +36,7 @@ import { useAuth } from '../../context/AuthContext'
 import { useShowTransactionTime } from '../../hooks/useShowTransactionTime'
 import type { DetailTransactionActions } from '../../lib/detailTransactions'
 import { dispatchOpenDetailTx, type DetailScope } from '../../lib/txDialogEvents'
+import { CreditPayments } from './CreditPayments'
 import { DetailScopeToggle } from './DetailScopeToggle'
 
 type AccountWithStats = ReadAccount & {
@@ -160,6 +161,10 @@ export function AccountDetailDialog({
                 账单日 / 还款日 + 倒计时。普通账户类型不渲染。 */}
             <AccountCardInfo account={account} hasStatementHero={Boolean(isCreditCard && creditStatement)} t={t} />
 
+            <a href={`/app/reconciliation?account=${encodeURIComponent(account.id)}`}
+              className="self-end px-5 py-2 text-xs font-medium text-primary hover:underline">
+              {t('nav.reconciliation')} →
+            </a>
             <div className="min-h-0 flex-1 overflow-y-auto">
               <TransactionList
                 items={transactions}
@@ -324,10 +329,10 @@ function CreditCardStatementHero({
       : t('accounts.credit.billingDayRule.nextCycleShort')
 
   return (
-    <div className="border-b border-border/60 bg-muted/20 px-6 py-4">
+    <div className="max-h-[52vh] shrink-0 overflow-y-auto border-b border-border/60 bg-muted/20 px-6 py-4">
       <div className="text-center">
         <div className="flex items-center justify-center gap-2 text-[11px] uppercase tracking-wider text-muted-foreground">
-          <span>{t('accounts.credit.statement.dueTitle')}</span>
+          <span>{t('accounts.credit.allocation.remaining')}</span>
           {statement.isPaidOff ? (
             <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
               {t('accounts.credit.statement.paidOff')}
@@ -339,8 +344,17 @@ function CreditCardStatementHero({
             statement.isPaidOff ? 'text-emerald-600 dark:text-emerald-400' : 'text-expense'
           }`}
         >
-          {fmtAmount(statement.statementDue)} {currency}
+          {fmtAmount(statement.remainingDue)} {currency}
         </div>
+        <p className="mt-1 text-xs tabular-nums text-muted-foreground">
+          {t('accounts.credit.allocation.amounts', {
+            billed: fmtAmount(statement.statementDue), paid: fmtAmount(statement.appliedPayment),
+          })} {currency}
+        </p>
+        {statement.excessPayment > 0 && <p className="mt-1 text-xs text-muted-foreground">
+          {t('accounts.credit.allocation.excess', { amount: fmtAmount(statement.excessPayment) })} {currency}
+        </p>}
+        <CreditPayments statement={statement} currency={currency} refresh={onRetry} />
         {subtitleParts.length > 0 ? (
           <div className="mt-0.5 text-xs text-muted-foreground">
             {subtitleParts.join(' · ')}
@@ -363,10 +377,11 @@ function CreditCardStatementHero({
               {t('accounts.credit.statement.dueDateShort', {
                 date: formatCreditMonthDay(statement.cycle.dueDate),
               })}
-              {' · '}
-              {daysUntilDue === 0
-                ? t('accounts.credit.statement.dueToday')
-                : t('accounts.credit.statement.daysLeft', { days: daysUntilDue })}
+              {!statement.isPaidOff && <> · {daysUntilDue < 0
+                ? t('accounts.credit.allocation.overdue', { days: -daysUntilDue })
+                : daysUntilDue === 0
+                  ? t('accounts.credit.statement.dueToday')
+                  : t('accounts.credit.statement.daysLeft', { days: daysUntilDue })}</>}
             </span>
           ) : null}
           <span className="rounded-full border border-border/60 bg-background/60 px-2.5 py-0.5 text-muted-foreground">
@@ -454,7 +469,7 @@ function CreditCardStatementHero({
             {/* 合计 */}
             <div className="border-t border-border/60 pt-2">
               <StatementBreakdownRow
-                label={t('accounts.credit.statement.totalDue')}
+                label={t('accounts.credit.allocation.billed')}
                 value={`${fmtAmount(statement.statementDue)} ${currency}`.trim()}
                 bold
                 tone={statement.isPaidOff ? 'positive' : 'negative'}

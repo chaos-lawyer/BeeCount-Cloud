@@ -15,7 +15,7 @@ import {
   useToast,
 } from '@beecount/ui'
 import {
-  type ImportFieldMapping,
+  type PreviewImportOptions,
   type ImportSummary,
   previewImport,
   previewQianJiImport,
@@ -27,7 +27,9 @@ import {
 
 import { FieldMappingDialog } from '../../components/import/FieldMappingDialog'
 import { FileDropZone } from '../../components/import/FileDropZone'
+import { ImportHistory } from '../../components/import/ImportHistory'
 import { ImportProgressDialog } from '../../components/import/ImportProgressDialog'
+import { ImportReview, canImport } from '../../components/import/ImportReview'
 import { ImportStatsCard } from '../../components/import/ImportStatsCard'
 import { TransactionsPreviewCard } from '../../components/import/TransactionsPreviewCard'
 import { useAuth } from '../../context/AuthContext'
@@ -53,6 +55,7 @@ export function ImportPage() {
   const [searchParams] = useSearchParams()
 
   const [phase, setPhase] = useState<Phase>('idle')
+  const [ratesDirty, setRatesDirty] = useState(false)
   const [summary, setSummary] = useState<ImportSummary | null>(null)
   const [qianJi, setQianJi] = useState<{
     file: File; ledgerName?: string; preview: QianJiPreview; applied?: QianJiApplied
@@ -87,6 +90,7 @@ export function ImportPage() {
           file,
           targetLedgerId: initialLedger || null,
         })
+        setRatesDirty(false)
         setSummary(sum)
         setPhase('preview')
       } catch (err) {
@@ -111,17 +115,13 @@ export function ImportPage() {
 
   const refreshPreview = useCallback(
     async (
-      patch: {
-        mapping?: ImportFieldMapping
-        targetLedgerId?: string | null
-        dedupStrategy?: 'skip_duplicates' | 'insert_all'
-        autoTagNames?: string[]
-      },
+      patch: PreviewImportOptions,
     ) => {
       if (!summary) return
       setPhase('uploading')
       try {
         const sum = await previewImport(token, summary.import_token, patch)
+        setRatesDirty(false)
         setSummary(sum)
         setPhase('preview')
       } catch (err) {
@@ -151,7 +151,7 @@ export function ImportPage() {
       toast.error(t('import.exec.needLedger'))
       return
     }
-    if (summary.stats.parse_errors_total > 0) {
+    if (ratesDirty || !canImport(summary.stats)) {
       toast.error(t('import.exec.fixErrorsFirst'))
       return
     }
@@ -172,6 +172,7 @@ export function ImportPage() {
   )
 
   const requiredComplete = !!(
+    summary?.current_mapping.category_name &&
     summary?.current_mapping.tx_type &&
     summary?.current_mapping.amount &&
     summary?.current_mapping.happened_at
@@ -278,9 +279,17 @@ export function ImportPage() {
 
           {/* 统计卡 */}
           <ImportStatsCard stats={summary.stats} />
+          <ImportReview
+            key={summary.preview_id}
+            summary={summary}
+            disabled={phase !== 'preview'}
+            onApply={refreshPreview}
+            onRatesDirty={setRatesDirty}
+          />
 
           {/* 实际交易预览(前 10 笔) */}
           <TransactionsPreviewCard
+            baseCurrency={summary.stats.base_currency}
             samples={summary.sample_transactions}
             totalRows={summary.stats.total_rows}
           />
@@ -355,10 +364,10 @@ export function ImportPage() {
                   phase === 'uploading' ||
                   phase === 'executing' ||
                   !summary.target_ledger_id ||
-                  summary.stats.parse_errors_total > 0
+                  ratesDirty || !canImport(summary.stats)
                 }
               >
-                {t('import.exec.button', { count: summary.stats.total_rows })}
+                {t('import.exec.button', { count: summary.stats.create_count })}
               </Button>
             </div>
           </div>
@@ -375,13 +384,24 @@ export function ImportPage() {
         </>
       ) : null}
 
+      {phase === 'idle' && initialLedger && (
+        <ImportHistory key={initialLedger} token={token} ledgerId={initialLedger}
+          name={ledgers.find(item => item.ledger_id === initialLedger)?.ledger_name || initialLedger} />
+      )}
+
       <ImportProgressDialog
         open={executeOpen}
         importToken={summary?.import_token || null}
-        onClose={() => {
+        previewId={summary?.preview_id}
+        onClose={(result) => {
           setExecuteOpen(false)
-          if (phase === 'executing') {
+          if (result === 'complete' || result === 'uncertain') {
             navigate('/app/transactions')
+          } else if (result === 'reset') {
+            setSummary(null)
+            setPhase('idle')
+          } else {
+            void refreshPreview({})
           }
         }}
         onSuccess={onSuccess}

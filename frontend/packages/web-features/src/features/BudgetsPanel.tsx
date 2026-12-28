@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 
 import {
   Button,
@@ -46,7 +46,7 @@ type BudgetsPanelProps = {
   budgets: readonly ReadBudget[]
   /** 全量分类(workspace),用来根据 category_id 解析名称/图标。 */
   categories: readonly WorkspaceCategory[]
-  /** budgetId → 已用金额。空缺视为 0。 */
+  /** budgetId → 已用金额。空缺时不要计算余额。 */
   usageById: Record<string, BudgetUsage | undefined>
   /** 自定义图标预签 URL 表(从全局 AttachmentCache 拿)。 */
   iconPreviewUrlByFileId?: Record<string, string>
@@ -59,6 +59,12 @@ type BudgetsPanelProps = {
   onDelete: (budget: ReadBudget) => Promise<void> | void
   /** 当前是否处于无账本可操作状态(没选账本)。控制按钮 disabled。 */
   canManage: boolean
+  ledgerName?: string
+  period?: string
+  highlightId?: string | null
+  suggestions?: readonly {id: string; name: string; amount: number}[]
+  loadingSuggestions?: boolean
+  onSuggest?: () => void
   /** 月剩余天数 / 日均可用 — 由 page 层计算后塞进来,匹配 mobile budget_page 的
    *  "本月还剩 X 天 · 日均可用 ¥Y" 文案。null = 不显示。 */
   totalSummary?: TotalSummary | null
@@ -87,11 +93,25 @@ export function BudgetsPanel({
   onSubmit,
   onDelete,
   canManage,
+  ledgerName,
+  period,
+  highlightId,
+  suggestions,
+  loadingSuggestions,
+  onSuggest,
   totalSummary,
   reserveEnabled,
   onReserveChange,
 }: BudgetsPanelProps) {
   const t = useT()
+  const amountId = useId()
+  const heading = [ledgerName, currency, period].filter(Boolean).join(' · ')
+  useEffect(() => {
+    if (highlightId && budgets.some(b => b.id === highlightId)) {
+      document.getElementById('budget-' + highlightId)?.focus()
+    }
+  }, [highlightId, budgets])
+
   const [dialogOpen, setDialogOpen] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [categoryPickerOpen, setCategoryPickerOpen] = useState(false)
@@ -173,15 +193,20 @@ export function BudgetsPanel({
   }, [categories, usedCategoryIds, form.editingId, form.category_id])
 
   const isCategoryType = form.type === 'category'
+  const create = <Button size="sm" disabled={!canManage} onClick={handleOpenCreate}>
+    {t('budgets.button.create')}
+  </Button>
+  const available = suggestions?.filter(s => !usedCategoryIds.has(s.id))
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <p className="text-xs text-muted-foreground">{t('budgets.desc')}</p>
-        <Button size="sm" disabled={!canManage} onClick={handleOpenCreate}>
-          {t('budgets.button.create')}
-        </Button>
-      </div>
+      {budgets.length > 0 && <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="text-sm font-medium">{heading}</p>
+          <p className="mt-1 text-xs text-muted-foreground">{t('budgets.desc')}</p>
+        </div>
+        {canManage && create}
+      </div>}
 
       {budgets.length === 0 ? (
         <EmptyState
@@ -201,7 +226,8 @@ export function BudgetsPanel({
             </svg>
           }
           title={t('budgets.empty')}
-          description={t('budgets.emptyDesc')}
+          description={heading}
+          action={canManage ? create : undefined}
         />
       ) : (
         <div className="space-y-3">
@@ -213,7 +239,8 @@ export function BudgetsPanel({
                 key={b.id}
                 budget={b}
                 category={null}
-                used={usageById[b.id]?.used ?? 0}
+                highlighted={b.id === highlightId}
+                used={usageById[b.id]?.used}
                 currency={currency}
                 iconPreviewUrlByFileId={iconPreviewUrlByFileId}
                 summary={totalSummary || null}
@@ -242,7 +269,8 @@ export function BudgetsPanel({
                   key={b.id}
                   budget={b}
                   category={cat || null}
-                  used={usageById[b.id]?.used ?? 0}
+                  highlighted={b.id === highlightId}
+                  used={usageById[b.id]?.used}
                   currency={currency}
                   iconPreviewUrlByFileId={iconPreviewUrlByFileId}
                   summary={null}
@@ -254,6 +282,28 @@ export function BudgetsPanel({
             })}
         </div>
       )}
+
+      {canManage && onSuggest && <section className="rounded-xl border border-dashed p-4 text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-muted-foreground">{t('budgets.suggest.hint')}</p>
+          <Button size="sm" variant="outline" disabled={loadingSuggestions} onClick={onSuggest}>
+            {t(loadingSuggestions ? 'common.loading' : 'budgets.suggest.load')}
+          </Button>
+        </div>
+        {available && (available.length ? (
+          <ul className="mt-2 divide-y">
+            {available.map(item => <li key={item.id} className="flex items-center gap-3 py-2">
+              <span className="mr-auto truncate">{item.name}</span>
+              <Amount value={item.amount} currency={currency} />
+              <Button size="sm" variant="ghost" onClick={() => {
+                onFormChange({ ...budgetDefaults(), type: 'category', amount: String(item.amount),
+                  category_id: item.id, category_name: item.name })
+                setDialogOpen(true)
+              }}>{t('budgets.suggest.review')}</Button>
+            </li>)}
+          </ul>
+        ) : <p role="status" className="mt-3 text-muted-foreground">{t('budgets.suggest.empty')}</p>)}
+      </section>}
 
       {/* 创建/编辑 dialog */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
@@ -270,6 +320,7 @@ export function BudgetsPanel({
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
+                  aria-pressed={!isCategoryType}
                   disabled={!!form.editingId || (totalBudgetExists && form.type !== 'total')}
                   onClick={() => onFormChange({ ...form, type: 'total' })}
                   className={[
@@ -279,12 +330,13 @@ export function BudgetsPanel({
                       : 'border-border/60 hover:bg-accent/40',
                   ].join(' ')}
                 >
-                  <span className="material-symbols-outlined text-2xl">wallet</span>
+                  <span aria-hidden className="material-symbols-outlined text-2xl">wallet</span>
                   <span>{t('budgets.type.total')}</span>
                 </button>
                 <button
                   type="button"
                   disabled={!!form.editingId}
+                  aria-pressed={isCategoryType}
                   onClick={() => onFormChange({ ...form, type: 'category' })}
                   className={[
                     'flex flex-col items-center gap-1 rounded-md border px-3 py-3 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50',
@@ -293,7 +345,7 @@ export function BudgetsPanel({
                       : 'border-border/60 hover:bg-accent/40',
                   ].join(' ')}
                 >
-                  <span className="material-symbols-outlined text-2xl">category</span>
+                  <span aria-hidden className="material-symbols-outlined text-2xl">category</span>
                   <span>{t('budgets.type.category')}</span>
                 </button>
               </div>
@@ -318,8 +370,10 @@ export function BudgetsPanel({
             ) : null}
 
             <div className="space-y-1">
-              <Label>{t('budgets.field.amount')}</Label>
+              <Label htmlFor={amountId}>{t('budgets.field.amount')} · {currency}</Label>
               <Input
+                id={amountId}
+                aria-describedby={amountId + '-period'}
                 type="number"
                 inputMode="decimal"
                 step="0.01"
@@ -328,6 +382,7 @@ export function BudgetsPanel({
                 value={form.amount}
                 onChange={(e) => onFormChange({ ...form, amount: e.target.value })}
               />
+              <p className="text-xs text-muted-foreground" id={amountId + '-period'}>{heading}</p>
             </div>
 
             {/* mobile budget_edit_page 把"周期 / 起始日"两个字段都隐藏了
@@ -437,6 +492,7 @@ function BudgetCard({
   budget,
   category,
   used,
+  highlighted,
   currency,
   iconPreviewUrlByFileId,
   summary,
@@ -446,7 +502,8 @@ function BudgetCard({
 }: {
   budget: ReadBudget
   category: WorkspaceCategory | null
-  used: number
+  used?: number
+  highlighted: boolean
   currency: string
   iconPreviewUrlByFileId?: Record<string, string>
   summary: TotalSummary | null
@@ -456,8 +513,8 @@ function BudgetCard({
 }) {
   const t = useT()
   const isTotal = budget.type === 'total'
-  const remaining = budget.amount - used
-  const ratio = budget.amount > 0 ? Math.min(used / budget.amount, 1) : 0
+  const remaining = used == null ? null : budget.amount - used
+  const ratio = used != null && budget.amount > 0 ? Math.min(used / budget.amount, 1) : 0
   // 颜色阈值跟 mobile BudgetProgressBar._getColor 一致
   const barColor =
     ratio >= 1.0
@@ -473,14 +530,15 @@ function BudgetCard({
     : category?.name || budget.category_name || t('budgets.label.unknownCategory')
 
   return (
-    <div className="rounded-xl border border-border/60 bg-card p-4 transition hover:border-primary/40 hover:shadow-sm">
+    <div id={'budget-' + budget.id} tabIndex={-1}
+      className={`scroll-mt-28 rounded-xl border border-border/60 bg-card p-4 transition hover:border-primary/40 hover:shadow-sm ${highlighted ? 'ring-2 ring-primary' : ''}`}>
       <div className="flex items-start gap-3">
         <span
           aria-hidden
           className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
         >
           {isTotal ? (
-            <span className="material-symbols-outlined text-2xl">wallet</span>
+            <span aria-hidden className="material-symbols-outlined text-2xl">wallet</span>
           ) : (
             <CategoryIcon
               icon={category?.icon}
@@ -509,7 +567,7 @@ function BudgetCard({
         </div>
       </div>
 
-      {/* 进度条 */}
+      {used != null && remaining != null ? <>
       <div className="mt-3 h-2 overflow-hidden rounded-full bg-muted">
         <div
           className={`h-full transition-all ${barColor}`}
@@ -532,6 +590,8 @@ function BudgetCard({
           />
         </span>
       </div>
+
+      </> : <p role="status" className="mt-2 text-xs text-muted-foreground">{t('budgets.used')} —</p>}
 
       {isTotal && summary?.reserved != null && summary.disposable != null ? (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t pt-2 text-xs text-muted-foreground">

@@ -222,7 +222,14 @@ def test_alembic_0029_upgrade_downgrade(monkeypatch, tmp_path):
     cfg.set_main_option("sqlalchemy.url", db_url)
 
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["0036_statement_sources"]
+    # Performance-only migrations extend the same released lineage. Accept the
+    # version present in this checkout and verify every new edge explicitly.
+    expected = "0036_statement_sources"
+    for revision in ("0037_web_read_perf_indexes", "0038_search_fts_and_tx_tags"):
+        if (repo_root / "alembic" / "versions" / f"{revision}.py").exists():
+            assert script.get_revision(revision).down_revision == expected
+            expected = revision
+    assert script.get_heads() == [expected]
     assert script.get_revision("0036_statement_sources").down_revision == "0035_merge_accounts_statements"
     assert set(script.get_revision("0035_merge_accounts_statements").down_revision) == {
         "0033_account_brand_icon", "0034_statement_mailbox"
@@ -380,9 +387,11 @@ def test_alembic_merges_released_schemas(monkeypatch, tmp_path, starting_schema)
         }
         assert "financial_details" in {column["name"] for column in schema.get_columns("read_tx_projection")}
         with engine.connect() as conn:
-            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-                "0036_statement_sources"
-            )
+            head = ScriptDirectory.from_config(cfg).get_current_head()
+            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == head
+            if head == "0038_search_fts_and_tx_tags":
+                assert schema.has_table("read_tx_tag")
+                assert "search_text" in {c["name"] for c in schema.get_columns("read_tx_projection")}
             if starting_schema != "finance":
                 assert conn.execute(text("SELECT shown_year FROM annual_reminders")).scalar_one() == 2026
     finally:

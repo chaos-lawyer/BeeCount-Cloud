@@ -22,6 +22,7 @@ interface SeriesItem {
 }
 
 interface Props {
+  children?: React.ReactNode
   data: SeriesItem[]
 }
 
@@ -37,7 +38,7 @@ const TREND_WINDOW = 12
  * 数据源是后端已经聚合好的 `analyticsData.series`(YYYY-MM bucket),前端只
  * 切片 + 计算 balance(不依赖 server.balance 字段,保险用 income-expense 算)。
  */
-export function MonthlyTrendBars({ data }: Props) {
+export function MonthlyTrendBars({ data, children }: Props) {
   const t = useT()
   const { locale } = useLocale()
   const chinese = locale.startsWith('zh')
@@ -146,6 +147,7 @@ export function MonthlyTrendBars({ data }: Props) {
             </ResponsiveContainer>
           </div>
         )}
+        {children}
       </CardContent>
     </Card>
   )

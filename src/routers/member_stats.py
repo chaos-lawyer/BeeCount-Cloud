@@ -1,25 +1,16 @@
-"""共享账本成员收支统计 endpoint。
-
-GET /api/v1/ledgers/{ledger_external_id}/member-stats
-  ?scope=month|year|all  &period=&tz_offset_minutes=
-
-按 read_tx_projection.created_by_user_id 维度 GROUP BY 聚合 income / expense /
-tx_count,返回该账本所有 LedgerMember 的本期统计。即使某成员本期未记账,
-也返回一行 (0, 0, 0),让 UI 能完整展示成员名单。
-
-口径:**以 tx 创建人为准**(created_by_user_id),"上次编辑人"不算。理由:
-谁记的就算谁花的 / 挣的;编辑只改字段不改归属。
-
-跳过 transfer:transfer tx 既非 income 也非 expense,不计入。
-"""
+"""共享账本净收支。默认按记账人，也可按付款人或实际承担人查看。"""
 from __future__ import annotations
 
 import logging
+from typing import Literal
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import case, func, select
+from sqlalchemy import select
+
+from ..services.reporting import reporting_columns
+from ..services.financial_details import allocated_amounts
 from sqlalchemy.orm import Session
 
 from ..database import get_db
@@ -58,6 +49,7 @@ class MemberStatsResponse(BaseModel):
     period: str | None
     start_at: datetime | None
     end_at: datetime | None
+    transaction_count: int = 0
     items: list[MemberStatItem] = Field(default_factory=list)
 
 
@@ -67,6 +59,7 @@ class MemberStatsResponse(BaseModel):
 )
 def get_member_stats(
     ledger_external_id: str,
+    basis: Literal["author", "payer", "share"] = Query(default="author"),
     scope: AnalyticsScope = Query(default="month"),
     period: str | None = Query(default=None),
     tz_offset_minutes: int = Query(default=0, ge=-720, le=840),
@@ -85,46 +78,48 @@ def get_member_stats(
         month_start_day=ledger.month_start_day or 1,
     )
 
-    # GROUP BY created_by_user_id 一次聚合 income / expense / tx_count。
-    # 账本维度(单账本内跨成员/账户求和,响应按 ledger_currency 展示)→ 折
-    # 账本本位币 native_amount(?? amount);排除「不计收支」标记笔,与
-    # _projection_totals/analytics/标签聚合口径一致(否则多币种共享账本里
-    # 成员金额错、排序错、与账本卡片对不上)。
-    from sqlalchemy import false as sa_false
-
-    _native = func.coalesce(ReadTxProjection.native_amount, ReadTxProjection.amount)
+    reportable, gross, has_fee, kind, amount = reporting_columns()
+    tx = ReadTxProjection
     q = select(
-        ReadTxProjection.created_by_user_id,
-        func.sum(
-            case(
-                (ReadTxProjection.tx_type == "income", _native),
-                else_=0.0,
-            )
-        ).label("income_total"),
-        func.sum(
-            case(
-                (ReadTxProjection.tx_type == "expense", _native),
-                else_=0.0,
-            )
-        ).label("expense_total"),
-        func.count().label("tx_count"),
+        tx.created_by_user_id, kind, amount, gross, tx.financial_details,
+        tx.currency_code, tx.native_amount,
     ).where(
-        ReadTxProjection.ledger_id == ledger.id,
-        ReadTxProjection.tx_type.in_(("income", "expense")),  # 跳过 transfer
-        ReadTxProjection.created_by_user_id.is_not(None),
-        ReadTxProjection.exclude_from_stats == sa_false(),
+        tx.ledger_id == ledger.id, reportable, (tx.tx_type != "transfer") | has_fee,
     )
     if start_at is not None:
-        q = q.where(ReadTxProjection.happened_at >= start_at)
+        q = q.where(tx.happened_at >= start_at)
     if end_at is not None:
-        q = q.where(ReadTxProjection.happened_at < end_at)
-    q = q.group_by(ReadTxProjection.created_by_user_id)
+        q = q.where(tx.happened_at < end_at)
+    stats_by_uid: dict[str, tuple[float, float, int]] = {}
+    aliases: dict[str, str] = {}
+    count = 0
 
-    rows = db.execute(q).all()
-    stats_by_uid: dict[str, tuple[float, float, int]] = {
-        row[0]: (float(row[1] or 0.0), float(row[2] or 0.0), int(row[3] or 0))
-        for row in rows
-    }
+    def alias(name: str) -> str:
+        key = f"alias:{name}"
+        aliases[key] = name
+        return key
+
+    for author, tx_kind, net, paid, details, currency, converted in db.execute(q):
+        if currency and converted is None and currency.upper() != (ledger.currency or "CNY").upper():
+            continue
+        count += 1
+        net = float(net or 0)
+        detail = details or {}
+        portions = [(author or alias("—"), net)]
+        if tx_kind == "expense":
+            if basis == "share" and detail.get("shares"):
+                parts = detail["shares"]
+                amounts = allocated_amounts(parts, net, float(paid))
+                portions = [(alias(p["name"]), value) for p, value in zip(parts, amounts)]
+            elif basis != "author" and detail.get("payer"):
+                portions = [(alias(detail["payer"].strip()), net)]
+        for uid, value in portions:
+            income, expense, n = stats_by_uid.get(uid, (0.0, 0.0, 0))
+            if tx_kind == "expense":
+                expense += value
+            else:
+                income += value
+            stats_by_uid[uid] = income, expense, n + 1
 
     # 拿全成员名单(包括本期无记账的) + 用户信息批量
     members = list_ledger_members(db, ledger_id=ledger.id)
@@ -132,12 +127,12 @@ def get_member_stats(
     # rows 里 created_by 可能不在 LedgerMember(被踢的老成员的 tx 仍保留),
     # 也算上 — 显示成员历史贡献。
     all_user_ids = member_user_ids | set(stats_by_uid.keys())
-    user_info = _user_info_map(db, all_user_ids)
+    user_info = _user_info_map(db, all_user_ids - aliases.keys())
     role_by_uid = {uid: role for uid, role in members}
 
     items: list[MemberStatItem] = []
     for uid in all_user_ids:
-        info = user_info.get(uid, (None, None, None, 0))
+        info = user_info.get(uid, (None, aliases.get(uid), None, 0))
         email, display_name, avatar_file_id, avatar_version = info
         avatar_url = (
             f"/api/v1/profile/avatar/{uid}?v={avatar_version}"
@@ -153,7 +148,7 @@ def get_member_stats(
                 avatar_url=avatar_url,
                 avatar_version=avatar_version if avatar_file_id else 0,
                 # 老成员被踢后 LedgerMember 里没了,但 tx 还在,标 "removed"
-                role=role_by_uid.get(uid, "removed"),
+                role="alias" if uid in aliases else role_by_uid.get(uid, "removed"),
                 income_total=income,
                 expense_total=expense,
                 tx_count=tx_count,
@@ -181,5 +176,6 @@ def get_member_stats(
         period=normalized_period,
         start_at=start_at,
         end_at=end_at,
+        transaction_count=count,
         items=items,
     )

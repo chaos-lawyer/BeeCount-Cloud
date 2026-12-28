@@ -15,7 +15,7 @@ from ...models import SyncOperationReceipt, TransactionMoveRetirement
 from ...recurring_handoff import check_mobile_push
 from ...schemas import SyncChangeOut, SyncPushItemResult
 from ...services.category_icon import ensure_material_category_icon
-from ...services.financial_details import financial_details_for
+from ...services.financial_details import financial_details_for, validate_split_categories
 from ...services.settlements import SettlementConflict
 from ...services.sync_health import observe_server_errors, record_failure, record_recovery
 from ...sync_applier import (
@@ -444,6 +444,9 @@ async def _push_for_device(
                         candidate.get("txType") or candidate.get("tx_type") or candidate.get("type", "expense"),
                         candidate["financialDetails"], candidate.get("amount"),
                     )
+                    # Owner full upload can arrive before their dictionary.
+                    if ledger.user_id != current_user.id:
+                        validate_split_categories(db, ledger.user_id, detail)
                 except ValueError:
                     receipt.reason = "invalid_financial_details"
                     rejected += 1
@@ -455,6 +458,13 @@ async def _push_for_device(
                     change.payload["excludeFromBudget"] = True
 
         if is_user_global:
+            if change.entity_type == "category" and change.action == "delete":
+                from ..read._category_hierarchy import has_category_reference
+
+                if has_category_reference(db, current_user.id, change.entity_sync_id, splits_only=True):
+                    receipt.reason = "category_in_use"
+                    rejected += 1
+                    continue
             # issue #126: 分类 upsert 完整性校验与默认 Material 图标兜底。
             # 必须在幂等回放（previous）、删除冲突（entity_deleted）、LWW 与
             # legacy replay 全部判定之后执行，避免已删分类的局部更新或已确认的

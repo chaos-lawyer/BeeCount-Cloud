@@ -191,6 +191,34 @@ def build_category_filter_clause(
     return clauses[0] if len(clauses) == 1 else or_(*clauses)
 
 
+def _with_splits(db: Session, primary, matched: set[str]):
+    """A split replaces the main category for filtering. Keep one parent row."""
+    tx = ReadTxProjection
+    if db.get_bind().dialect.name == "postgresql":
+        splits = tx.financial_details["splits"]
+        parts = func.json_array_elements(splits).table_valued("value")
+        category = parts.c.value.op("->>")("category_id")
+    else:
+        splits = func.json_extract(tx.financial_details, "$.splits")
+        parts = func.json_each(splits).table_valued("value")
+        category = func.json_extract(parts.c.value, "$.category_id")
+    hit = select(1).select_from(parts).where(category.in_(sorted(matched))).correlate(tx).exists()
+    return or_(and_(splits.is_(None), primary), hit)
+
+
+def has_category_reference(db: Session, owner: str, category_id: str, *, splits_only: bool) -> bool:
+    """Categories are user-global. Check every active ledger owned by this user."""
+    from ._shared import _is_ledger_deleted
+
+    tx = ReadTxProjection
+    primary = False if splits_only else tx.category_sync_id == category_id
+    # Check tombstones only for ledgers with a matching reference.
+    affected = db.scalars(select(tx.ledger_id).join(Ledger, Ledger.id == tx.ledger_id).where(
+        Ledger.user_id == owner, _with_splits(db, primary, {category_id}),
+    ).distinct())
+    return any(not _is_ledger_deleted(db, ledger_id=key) for key in affected)
+
+
 def workspace_category_filter_clause(
     db: Session,
     ledgers: Iterable[Ledger],
@@ -216,15 +244,15 @@ def workspace_category_filter_clause(
         )
         clauses.append(and_(
             statement.ledger_id.in_(ledger_ids),
-            build_category_filter_clause(
+            _with_splits(db, build_category_filter_clause(
                 sync_id_col=statement.category_sync_id,
                 name_col=statement.category_name,
                 kind_col=func.coalesce(statement.category_kind, statement.tx_type),
                 matched_sync_ids=ids,
                 legacy_pairs=legacy_pairs,
-            ),
+            ), ids),
         ))
     # Retain exact matching for IDs that are absent from the current dictionary.
     if not clauses:
-        return statement.category_sync_id == category_sync_id
+        return _with_splits(db, statement.category_sync_id == category_sync_id, {category_sync_id})
     return or_(*clauses)

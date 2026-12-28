@@ -11,6 +11,7 @@ export type StatementMailbox = { enabled: false } | {
 export type StatementSummary = {
   id: string
   source?: 'imap' | 'upload'
+  has_checkpoint?: boolean
   bank: string
   bank_code: string
   format?: 'table' | 'bank'
@@ -90,7 +91,28 @@ export type StatementLine = {
   stale: boolean
 }
 
+export type FollowupState = 'pending' | 'cross_period' | 'wrong_card' | 'resolved'
+export type ClosingPatch =
+  | { action: 'mark'; tx_id: string; state: FollowupState }
+  | { action: 'balance'; bank_minor: number | null }
+  | { action: 'close' | 'reopen' }
+
+export type ClosingReview = {
+  stamp: string
+  basis: 'debt' | 'balance'
+  bank_minor: number | null
+  ledger_minor: number
+  difference_minor: number | null
+  pending: number
+  stale_lines: number
+  followups: { id: string; revision: number; carried: boolean; state: FollowupState }[]
+  snapshot: { stamp: string; bank_minor: number; ledger_minor: number; closed_at: string } | null
+  stale: boolean
+  can_close: boolean
+}
+
 export type StatementDetail = StatementSummary & {
+  closing?: ClosingReview | null
   last_change_id?: number
   filtered_total?: number
   lines: StatementLine[]
@@ -164,6 +186,8 @@ export const reconciliation = {
   },
   bind: (token: string, id: string, version: number, ledger_id: string, bindings: Record<string, string>) =>
     authedPut<StatementDetail>(path(id) + '/bindings', token, { version, ledger_id, bindings }, timeout()),
+  closing: (token: string, id: string, version: number, stamp: string, patch: ClosingPatch) =>
+    authedPut<StatementDetail>(path(id) + '/closing', token, { version, stamp, ...patch }, timeout()),
   drafts: (token: string, id: string, version: number, drafts: StatementDrafts) =>
     authedPut<{ version: number }>(path(id) + '/draft', token, { version, drafts }, timeout()),
   search(token: string, id: string, q: string, original = false) {
@@ -177,4 +201,23 @@ export const reconciliation = {
     ),
   reopen: (token: string, id: string, version: number, line_ids: string[]) =>
     authedPost<StatementDetail>(path(id) + '/reopen', token, { version, line_ids }, undefined, timeout()),
+}
+
+export type CreditAllocation = {
+  account_id: string
+  statement_date: string
+  rule: 'current_cycle' | 'next_cycle'
+  ledger_id: string
+  tx_id: string
+  revision: number
+  amount_minor: number | null
+  version: number
+}
+
+const creditPath = '/reconciliation/credit-allocations'
+export function fetchCreditAllocations(token: string, since: string) {
+  return authedGet<CreditAllocation[]>(creditPath + '?since=' + encodeURIComponent(since), token, timeout())
+}
+export function saveCreditAllocation(token: string, entry: CreditAllocation & { offset_minutes: number }) {
+  return authedPut<CreditAllocation>(creditPath, token, entry, timeout())
 }

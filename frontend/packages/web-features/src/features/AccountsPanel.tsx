@@ -625,7 +625,7 @@ function BankCardTile({
       className={`group relative min-h-[144px] rounded-xl border border-border/70 bg-card text-card-foreground shadow-sm transition-colors hover:border-border ${
         onClick ? 'cursor-pointer' : ''
       }`}
-      style={{ aspectRatio: '16 / 11' }}
+      style={{ aspectRatio: '16 / 11', minHeight: creditStatement ? '12rem' : undefined }}
       onClick={onClick}
     >
       <div className="relative flex h-full flex-col gap-2.5 p-3.5">
@@ -696,7 +696,7 @@ function BankCardTile({
               <div className="flex items-end justify-between gap-2">
                 <div className="min-w-0">
                   <div className="flex items-center gap-1 text-[9px] uppercase tracking-[0.12em] text-muted-foreground">
-                    <span>{t('accounts.credit.statement.dueTitle')}</span>
+                    <span>{t('accounts.credit.allocation.remaining')}</span>
                     <span className="text-muted-foreground">
                       {formatCreditCycleRange(creditStatement.cycle)}
                     </span>
@@ -707,15 +707,20 @@ function BankCardTile({
                     </span>
                   ) : (
                     <Amount
-                      value={creditStatement.statementDue}
+                      value={creditStatement.remainingDue}
                       currency={currency}
                       showCurrency
                       bold
                       className="mt-0.5 block text-[15px] leading-tight text-card-foreground"
                     />
                   )}
+                  <div className="mt-0.5 text-[10px] tabular-nums text-muted-foreground">
+                    {t('accounts.credit.allocation.amounts', {
+                      billed: creditStatement.statementDue.toFixed(2), paid: creditStatement.appliedPayment.toFixed(2),
+                    })}
+                  </div>
                 </div>
-                {creditStatement.cycle.daysUntilDue !== null ? (
+                {creditStatement.cycle.daysUntilDue !== null && !creditStatement.isPaidOff ? (
                   <span
                     className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-semibold tabular-nums ${
                       creditStatement.cycle.daysUntilDue <= 3 && !creditStatement.isPaidOff
@@ -723,11 +728,11 @@ function BankCardTile({
                         : 'bg-muted text-muted-foreground'
                     }`}
                   >
-                    {creditStatement.cycle.daysUntilDue === 0
-                      ? t('accounts.credit.statement.dueToday')
-                      : t('accounts.credit.statement.daysLeft', {
-                          days: creditStatement.cycle.daysUntilDue
-                        })}
+                    {creditStatement.cycle.daysUntilDue < 0
+                      ? t('accounts.credit.allocation.overdue', { days: -creditStatement.cycle.daysUntilDue })
+                      : creditStatement.cycle.daysUntilDue === 0
+                        ? t('accounts.credit.statement.dueToday')
+                        : t('accounts.credit.statement.daysLeft', { days: creditStatement.cycle.daysUntilDue })}
                   </span>
                 ) : !hasPaymentDueDay ? (
                   <button

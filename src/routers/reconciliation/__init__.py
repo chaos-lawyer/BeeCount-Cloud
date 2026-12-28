@@ -2,9 +2,10 @@
 
 from fastapi import APIRouter
 
-from . import endpoints, inbox
+from . import credit, endpoints, inbox
 
 router = APIRouter()
+router.include_router(credit.router)
 router.include_router(endpoints.router)
 router.include_router(inbox.router)
 

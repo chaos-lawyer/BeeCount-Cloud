@@ -860,6 +860,7 @@ def _status_to_out(status: dict[str, Any]) -> BackupRestoreOut:
         bytes_downloaded=status.get("bytes_downloaded"),
         error_message=status.get("error_message"),
         extracted_path=status.get("extracted_path"),
+        verification=status.get("verification"),
         source_remote_id=status.get("source_remote_id"),
         source_remote_name=status.get("source_remote_name"),
         backup_filename=status.get("backup_filename"),

@@ -1,14 +1,7 @@
 """POST /api/v1/write/ledgers/{ledger_id}/transactions/batch/delete — 批量删除交易。
 
-设计:.docs/web-tx-batch-actions.md §4.2
-
-跟 transactions_batch.py(create)同模式:单 snapshot lock + 一次 SyncChange
-broadcast + 一次 idempotency。区别:
-
-- 跑 `delete_transaction` mutator(逐个 sync_id)
-- 部分失败按 tx 粒度返回 `failed[]`,只在事务级错误才 500
-- 不开放 base_change_id 严格校验(用户多选时不应该被并发其它写入卡死;现有
-  单笔 DELETE 也用 lenient 模式)
+在账本写锁内复核整份清单，任一笔已变化、已被删、有关联回款或不可修改时，
+不写入任何删除事件。原有客户端可省略版本，但同样不会部分删除。
 """
 from __future__ import annotations
 
@@ -16,30 +9,28 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from ... import snapshot_builder
-from ...concurrency import lock_ledger_for_materialize
+from ...config import get_settings
 from ...database import get_db
 from ...deps import get_current_user
 from sqlalchemy import select
 
-from ...models import AuditLog, SyncPushIdempotency, User
-from ...snapshot_mutator import delete_transaction
+from ...models import AuditLog, ReadTxProjection, SyncPushIdempotency, User
+from ...snapshot_mutator import _assert_actor_can_modify
 from ._shared import (
-    _TRANSACTION_WRITE_ROLES,
     _WRITE_RESPONSES,
     _WRITE_SCOPE_DEP,
     _emit_entity_diffs,
     _hash_request,
-    _load_idempotent_response,
     _payload_with_actor,
-    _prepare_write,
 )
+from ._transaction_batch import prepare_batch_write
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -48,6 +39,7 @@ router = APIRouter()
 class BatchTxDeleteRequest(BaseModel):
     tx_ids: list[str] = Field(..., min_length=1, max_length=200)
     base_change_id: int = 0
+    expected_revisions: dict[str, int] | None = Field(default=None, max_length=200)
 
 
 class BatchTxFailure(BaseModel):
@@ -80,79 +72,85 @@ async def delete_tx_batch(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> BatchTxDeleteResponse:
-    payload_for_ide = req.model_dump(mode="json")
-    ledger, replay = _prepare_write(
-        db=db,
-        current_user=current_user,
-        ledger_external_id=ledger_id,
-        required_roles=_TRANSACTION_WRITE_ROLES,
-        idempotency_key=idempotency_key,
-        device_id=device_id,
-        method=request.method,
-        path=request.url.path,
-        payload=payload_for_ide,
+    payload_for_ide = req.model_dump(mode="json", exclude_none=True)
+    ledger, replay = await run_in_threadpool(
+        prepare_batch_write, db, current_user, ledger_id, request, payload_for_ide, device_id, idempotency_key,
     )
+    request_hash = _hash_request(request.method, request.url.path, payload_for_ide)
+
+    def original_response() -> BatchTxDeleteResponse | None:
+        # Keep the original successes and failures, including a zero-delete
+        # conflict. WriteCommitMeta alone cannot represent either list.
+        row = db.scalar(select(SyncPushIdempotency).where(
+            SyncPushIdempotency.user_id == current_user.id,
+            SyncPushIdempotency.device_id == device_id,
+            SyncPushIdempotency.idempotency_key == idempotency_key,
+        ).execution_options(populate_existing=True))
+        if row is None:
+            return None
+        if row.request_hash != request_hash:
+            raise HTTPException(409, "Idempotency key reused with different payload")
+        return BatchTxDeleteResponse.model_validate(row.response_json)
+
     if replay:
-        # _prepare_write 返回的 replay 是通用 WriteCommitMeta(字段集少),
-        # 我们的批量响应字段更多 —— 直接从 DB 拿原始 response_json 重建。
-        row = db.scalar(
-            select(SyncPushIdempotency).where(
-                SyncPushIdempotency.user_id == current_user.id,
-                SyncPushIdempotency.device_id == device_id,
-                SyncPushIdempotency.idempotency_key == idempotency_key,
+        original = original_response()
+        if original is None:
+            raise HTTPException(409, "Missing batch result")
+        return original
+
+    if get_settings().strict_base_change_id:
+        latest = snapshot_builder.latest_change_id(db, ledger.id)
+        if req.base_change_id != latest:
+            raise HTTPException(409, {"message": "Write conflict", "latest_change_id": latest})
+
+    unique_ids = list(dict.fromkeys(req.tx_ids))
+    if any(not key.strip() for key in unique_ids) or (
+        req.expected_revisions is not None and set(req.expected_revisions) != set(unique_ids)
+    ):
+        raise HTTPException(status_code=422, detail="Invalid transaction selection")
+
+    # Bound work by selection size, not ledger history. Deletion diffs only
+    # need sync IDs. Load creator and revision in the same locked read.
+    rows = {
+        row.sync_id: row for row in db.execute(
+            select(ReadTxProjection.sync_id, ReadTxProjection.created_by_user_id,
+                   ReadTxProjection.source_change_id).where(
+                ReadTxProjection.ledger_id == ledger.id,
+                ReadTxProjection.sync_id.in_(unique_ids),
             )
         )
-        if row is not None and row.response_json:
-            return BatchTxDeleteResponse.model_validate(row.response_json)
-        # 兜底:落到通用 meta 的字段子集(理论上不该走到这里)
-        return BatchTxDeleteResponse(
-            ledger_id=ledger.external_id,
-            base_change_id=req.base_change_id,
-            new_change_id=replay.new_change_id,
-            server_timestamp=replay.server_timestamp,
-            deleted_tx_ids=[],
-            failed=[],
-        )
-
-    # 去重 —— 同一 sync_id 只删一次
-    unique_ids: list[str] = []
-    seen: set[str] = set()
-    for tx_id in req.tx_ids:
-        if tx_id and tx_id not in seen:
-            unique_ids.append(tx_id)
-            seen.add(tx_id)
-
-    await run_in_threadpool(lock_ledger_for_materialize, db, ledger.id)
-    snapshot = snapshot_builder.build(db, ledger)
-    # 深拷贝快照用于 diff(跟 batch_create 同模式)
-    prev_snapshot = {**snapshot}
-    for _k in ("items", "accounts", "categories", "tags", "budgets"):
-        arr = snapshot.get(_k)
-        if isinstance(arr, list):
-            prev_snapshot[_k] = [dict(e) if isinstance(e, dict) else e for e in arr]
-
-    # 循环 mutate;单个 tx 报错 → 记 failed 继续。事务级错误(KeyboardInterrupt 等)
-    # 不在这里捕获,按惯例往上抛由 FastAPI 处理。
-    deleted_ids: list[str] = []
+    }
+    linked = set(db.scalars(
+        select(ReadTxProjection.settlement_origin_id).where(
+            ReadTxProjection.ledger_id == ledger.id,
+            ReadTxProjection.settlement_origin_id.in_(unique_ids),
+        ).distinct()
+    ))
+    debt_origin = ReadTxProjection.financial_details["debt_origin_id"].as_string()
+    linked.update(db.scalars(
+        select(debt_origin).where(
+            ReadTxProjection.ledger_id == ledger.id, debt_origin.in_(unique_ids),
+        ).distinct()
+    ))
     failed: list[BatchTxFailure] = []
-    delete_payload = _payload_with_actor({}, current_user)
-
+    delete_payload = _payload_with_actor({}, current_user, ledger=ledger)
     for tx_id in unique_ids:
-        try:
-            snapshot = delete_transaction(snapshot, tx_id, delete_payload)
-            deleted_ids.append(tx_id)
-        except KeyError:
-            # _find_by_sync_id 抛 KeyError → tx 不在 snapshot(已删 / ID 错 / 跨 ledger)
-            failed.append(
-                BatchTxFailure(tx_id=tx_id, reason="not_found", message="transaction not in ledger")
-            )
-        except PermissionError as exc:
-            failed.append(
-                BatchTxFailure(tx_id=tx_id, reason="permission_denied", message=str(exc))
-            )
-        except ValueError as exc:
-            # snapshot_mutator 在 sync_id prefix 不对 / 其它校验失败时抛
-            failed.append(BatchTxFailure(tx_id=tx_id, reason="conflict", message=str(exc)))
+        row = rows.get(tx_id)
+        if row is None:
+            failed.append(BatchTxFailure(tx_id=tx_id, reason="not_found"))
+        elif tx_id in linked:
+            failed.append(BatchTxFailure(tx_id=tx_id, reason="conflict", message="linked_receipts"))
+        elif req.expected_revisions is not None and row.source_change_id != req.expected_revisions[tx_id]:
+            failed.append(BatchTxFailure(tx_id=tx_id, reason="conflict", message="revision_changed"))
+        else:
+            try:
+                _assert_actor_can_modify({"createdByUserId": row.created_by_user_id}, delete_payload)
+            except PermissionError:
+                failed.append(BatchTxFailure(tx_id=tx_id, reason="permission_denied"))
+
+    deleted_ids = [] if failed else unique_ids
+    prev_snapshot = {"items": [{"syncId": key} for key in deleted_ids]}
+    snapshot: dict = {"items": []}
 
     # diff + emit changes(只针对实际变更的 items)
     now = datetime.now(timezone.utc)
@@ -198,7 +196,6 @@ async def delete_tx_batch(
         failed=failed,
     )
 
-    request_hash = _hash_request(request.method, request.url.path, payload_for_ide)
     if idempotency_key:
         db.add(
             SyncPushIdempotency(
@@ -217,15 +214,9 @@ async def delete_tx_batch(
     except IntegrityError:
         db.rollback()
         if idempotency_key:
-            replay = _load_idempotent_response(
-                db,
-                user_id=current_user.id,
-                device_id=device_id,
-                idempotency_key=idempotency_key,
-                request_hash=request_hash,
-            )
-            if replay is not None:
-                return BatchTxDeleteResponse(**replay.model_dump()) if hasattr(replay, "model_dump") else replay  # type: ignore[return-value]
+            original = original_response()
+            if original is not None:
+                return original
         raise
 
     logger.info(

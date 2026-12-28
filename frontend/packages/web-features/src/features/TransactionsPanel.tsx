@@ -1,3 +1,5 @@
+import { TransactionTable } from '../components/TransactionTable'
+import { ExpenseAllocation } from '../components/ExpenseAllocation'
 import type { DebtKind } from '@beecount/api-client'
 import { useEffect, useId, useRef, useState } from 'react'
 import { ArrowUpDown, BookOpen, Coins, Receipt, Tag, TicketPercent } from 'lucide-react'
@@ -95,6 +97,7 @@ type TransactionsPanelProps = {
    *  picker 联动逻辑,不必从头实现。 */
   dialogOnlyMode?: boolean
   /** 批量选择模式 —— 透传到 TransactionList。 */
+  tableCurrency?: string
   selectionMode?: boolean
   selectedIds?: Set<string>
   onToggleSelect?: (row: ReadTransaction, event: React.MouseEvent) => void
@@ -281,6 +284,7 @@ export function TransactionsPanel({
   onDelete,
   onSelect,
   dialogOnlyMode,
+  tableCurrency,
   selectionMode = false,
   selectedIds,
   onToggleSelect,
@@ -368,8 +372,9 @@ export function TransactionsPanel({
   }
   const changeLedger = (ledgerId: string) => {
     if (ledgerId === writeLedgerId || form.editingId || linkedReceipt || linkedDebt) return
+    modes.current = {}
     onFormChange({
-      ...form, category_id: '', category_name: '', tags: [],
+      ...form, financial_details: { ...financial, splits: undefined, shares: undefined, refund_category_id: undefined, payer: undefined }, category_id: '', category_name: '', tags: [],
       account_id: '', account_name: '', from_account_id: '', from_account_name: '',
       to_account_id: '', to_account_name: '',
     })
@@ -382,7 +387,10 @@ export function TransactionsPanel({
           不渲染列表 / 分页。 */}
       {dialogOnlyMode ? null : (
         <div className="rounded-xl border border-border/50 bg-card">
+          {tableCurrency && rows.length > 0 && <TransactionTable rows={rows} currency={tableCurrency}
+            selectionMode={selectionMode} selectedIds={selectedIds} onToggleSelect={onToggleSelect} onSelect={onSelect} />}
           <TransactionList
+            className={tableCurrency && rows.length ? 'md:hidden' : undefined}
             items={rows}
             tags={tags}
             categories={categories}
@@ -607,6 +615,7 @@ export function TransactionsPanel({
                       onClick={() => openAdjustment('discount_minor')}><TicketPercent size={16} aria-hidden />{t('recording.discount')}
                       {financial.discount_minor > 0 && (financial.discount_minor / 100).toFixed(2)}</Button>
                   )}
+                  {form.tx_type === 'expense' && <ExpenseAllocation form={form} categories={categories} onChange={onFormChange} />}
                   {(financial.discount_minor > 0 || financial.fee_minor > 0) && (
                     <span className="w-full text-sm text-muted-foreground" aria-live="polite">
                       {amounts

@@ -281,3 +281,50 @@ def test_delete_unused_leaf_category_succeeds() -> None:
         assert not any(c["name"] == "临时分类" for c in cats), "category should be gone"
     finally:
         app.dependency_overrides.clear()
+
+
+def test_split_categories_count_once_and_block_cross_ledger_delete_and_push():
+    client = _make_client()
+    try:
+        email = "split-guard@example.com"
+        owner = _register(client, email)
+        for book in ("A", "B"):
+            _seed_ledger(client, owner["access_token"], owner["device_id"], book)
+        web = _login_web(client, email)["access_token"]
+        headers = {"Authorization": f"Bearer {web}"}
+        a = _create_category(client, web, "A", name="图书")
+        b = _create_category(client, web, "A", name="文具")
+        original = client.post("/api/v1/write/ledgers/A/transactions", headers=headers, json={
+            "base_change_id": _latest_change_id(client, web, "A"),
+            "tx_type": "expense", "amount": 12, "happened_at": datetime.now(timezone.utc).isoformat(),
+            "category_id": a, "category_name": "图书", "category_kind": "expense",
+            "financial_details": {"splits": [
+                {"category_id": a, "category_name": "图书", "amount_minor": 1000},
+                {"category_id": b, "category_name": "文具", "amount_minor": 200},
+            ]},
+        })
+        assert original.status_code == 200, original.text
+
+        def counts(**params):
+            response = client.get("/api/v1/read/workspace/categories", headers=headers, params=params)
+            assert response.status_code == 200, response.text
+            return {row["id"]: row["tx_count"] for row in response.json() if row["id"] in (a, b)}
+
+        assert counts() == {a: 1, b: 1}
+        assert counts(ledger_id="A") == {a: 1, b: 1}
+        assert counts(ledger_id="B") == {a: 0, b: 0}
+        assert _delete_category(client, web, "B", b)[0] == 400
+        response = client.post("/api/v1/sync/push", headers={"Authorization": "Bearer " + owner["access_token"]}, json={
+            "device_id": owner["device_id"], "return_results": True,
+            "changes": [{"entity_type": "category", "entity_sync_id": b, "action": "delete", "payload": {},
+                         "updated_at": datetime.now(timezone.utc).isoformat()}],
+        })
+        assert response.status_code == 200, response.text
+        assert response.json()["results"][0]["reason"] == "category_in_use"
+        assert counts() == {a: 1, b: 1}
+        delete_tx = client.request("DELETE", "/api/v1/write/ledgers/A/transactions/" + original.json()["entity_id"],
+                                   headers=headers, json={"base_change_id": _latest_change_id(client, web, "A")})
+        assert delete_tx.status_code == 200, delete_tx.text
+        assert _delete_category(client, web, "B", b)[0] == 200
+    finally:
+        app.dependency_overrides.clear()

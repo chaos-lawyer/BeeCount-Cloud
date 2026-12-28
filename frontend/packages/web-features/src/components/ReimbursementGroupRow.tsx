@@ -11,13 +11,18 @@ interface Props {
   compact: boolean
   showLedger: boolean
   showTime: boolean
+  ledgerCurrency?: string
   onOpen?: () => void
 }
 
 /** Groups have no row-level edits, deletes, attachment previews or checkbox. */
-export function ReimbursementGroupRow({ members, compact, showLedger, showTime, onOpen }: Props) {
+export function ReimbursementGroupRow({ members, compact, showLedger, showTime, onOpen, ledgerCurrency }: Props) {
   const t = useT()
   const first = members[0]
+  const converted = ledgerCurrency && first.currency_code && first.currency_code !== ledgerCurrency
+  const nativeTotal = converted && members.every(r => r.native_amount != null)
+    ? members.reduce((sum, r) => sum + Math.round(r.native_amount! * 100), 0) / 100
+    : null
   const account = members.every(item => item.account_id === first.account_id && item.account_name === first.account_name)
     ? first.account_name : t('settlementView.multipleAccounts')
   return (
@@ -35,8 +40,13 @@ export function ReimbursementGroupRow({ members, compact, showLedger, showTime, 
             showLedger && first.ledger_name].filter(Boolean).join(' · ')}
         </span>
       </span>
-      <Amount value={reimbursementAmount(members)} currency={first.currency_code}
-        showCurrency={!!first.currency_code} compact={false} bold size={compact ? 'md' : 'lg'} />
+      <span className="flex flex-col items-end tabular-nums">
+        <Amount value={reimbursementAmount(members)} currency={first.currency_code}
+          showCurrency={!!first.currency_code} compact={false} bold size={compact ? 'md' : 'lg'} />
+        {converted && <span className="text-xs text-muted-foreground">
+          {nativeTotal == null ? t('transactions.unconverted') : `≈ ${ledgerCurrency} ${nativeTotal.toFixed(2)}`}
+        </span>}
+      </span>
     </button>
   )
 }

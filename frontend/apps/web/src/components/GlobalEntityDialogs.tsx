@@ -562,6 +562,7 @@ export function GlobalEntityDialogs() {
         scope={categoryScope}
         onScopeChange={handleCategoryScopeChange}
         currency={activeCurrency}
+        ledgers={ledgers}
         statsTransactions={categoryStatsTxs}
         statsLoading={categoryStatsLoading}
         statsTruncated={categoryStatsTruncated}

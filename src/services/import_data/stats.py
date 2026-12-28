@@ -39,7 +39,12 @@ class ImportStats:
     accounts: EntityDiff
     categories: EntityDiff
     tags: EntityDiff
-    skipped_dedup: int  # 按 dedup_strategy = skip_duplicates 时的预测数
+    skipped_dedup: int
+    create_count: int
+    review_count: int
+    currency_totals: dict[str, CountByType]
+    base_currency: str
+    missing_rates: list[str]
     parse_errors: list[ImportError]
     parse_warnings: list[ParseWarning]
 
@@ -53,7 +58,16 @@ class ImportStats:
             "time_range_end": self.time_range_end.isoformat()
             if self.time_range_end
             else None,
-            "total_signed_amount": str(self.total_signed_amount),
+            "create_count": self.create_count,
+            "review_count": self.review_count,
+            "base_currency": self.base_currency,
+            "missing_rates": self.missing_rates,
+            "currency_totals": [
+                {"currency": unit, "income": str(t.income_total), "expense": str(t.expense_total),
+                 "transfer_count": t.transfer_count}
+                for unit, t in sorted(self.currency_totals.items())
+            ],
+            "total_signed_amount": None if self.missing_rates else str(self.total_signed_amount),
             "by_type": {
                 "expense_count": self.by_type.expense_count,
                 "expense_total": str(self.by_type.expense_total),
@@ -104,7 +118,11 @@ def compute_stats(
     existing_account_names: set[str],
     existing_category_names: set[tuple[str, str]],  # (name, kind)
     existing_tag_names: set[str],
-    existing_dedup_keys: set[tuple[str, str, str]],  # (type, amount-str, happened_at-iso)
+    total_rows: int,
+    skipped_dedup: int,
+    review_count: int,
+    base_currency: str,
+    missing_rates: list[str],
     extra_tag_names: list[str] | None = None,
 ) -> ImportStats:
     by_type = CountByType()
@@ -118,23 +136,27 @@ def compute_stats(
     matched_categories_keyed: set[tuple[str, str]] = set()
     new_tags: set[str] = set()
     matched_tags: set[str] = set()
-    skipped_dedup = 0
+    currency_totals: dict[str, CountByType] = {}
 
     # extra tags(auto-import / 文件名 tag)— stats 上算成"新建"如果不存在
-    extras = list(extra_tag_names or [])
+    extras = list(extra_tag_names or []) if txs else []
 
     for tx in txs:
-        # type buckets
+        original = currency_totals.setdefault(tx.currency_code or base_currency, CountByType())
+        converted = tx.native_amount or Decimal("0")
         if tx.tx_type == "expense":
             by_type.expense_count += 1
-            by_type.expense_total += tx.amount
-            total_signed -= tx.amount
+            original.expense_total += tx.amount
+            by_type.expense_total += converted
+            total_signed -= converted
         elif tx.tx_type == "income":
             by_type.income_count += 1
-            by_type.income_total += tx.amount
-            total_signed += tx.amount
+            original.income_total += tx.amount
+            by_type.income_total += converted
+            total_signed += converted
         else:
             by_type.transfer_count += 1
+            original.transfer_count += 1
         # time range
         if time_min is None or tx.happened_at < time_min:
             time_min = tx.happened_at
@@ -167,15 +189,6 @@ def compute_stats(
                 matched_tags.add(tag)
             else:
                 new_tags.add(tag)
-        # dedup 预扫
-        dedup_key = (
-            tx.tx_type,
-            f"{tx.amount}",
-            tx.happened_at.isoformat(),
-        )
-        if dedup_key in existing_dedup_keys:
-            skipped_dedup += 1
-
     # extra tag names(auto-import / file-stamp)
     for tag in extras:
         if tag in existing_tag_names:
@@ -184,7 +197,12 @@ def compute_stats(
             new_tags.add(tag)
 
     return ImportStats(
-        total_rows=len(txs),
+        total_rows=total_rows,
+        create_count=len(txs),
+        review_count=review_count,
+        base_currency=base_currency,
+        missing_rates=missing_rates,
+        currency_totals=currency_totals,
         time_range_start=time_min,
         time_range_end=time_max,
         total_signed_amount=total_signed,
@@ -207,11 +225,8 @@ def compute_stats(
     )
 
 
-def build_existing_sets(snapshot: dict) -> tuple[set[str], set[tuple[str, str]], set[str], set[tuple[str, str, str]]]:
-    """从 ledger snapshot 提取 existing names / dedup keys。
-
-    返回 (account_names, category_keys, tag_names, dedup_keys)。
-    """
+def build_existing_sets(snapshot: dict) -> tuple[set[str], set[tuple[str, str]], set[str]]:
+    """Existing account, category and tag names for the selected ledger."""
     account_names: set[str] = set()
     for acc in snapshot.get("accounts", []) or []:
         if isinstance(acc, dict):
@@ -231,14 +246,4 @@ def build_existing_sets(snapshot: dict) -> tuple[set[str], set[tuple[str, str]],
             n = (tag.get("name") or "").strip()
             if n:
                 tag_names.add(n)
-    dedup_keys: set[tuple[str, str, str]] = set()
-    for tx in snapshot.get("items", []) or []:
-        if not isinstance(tx, dict):
-            continue
-        t = (tx.get("type") or "").strip()
-        amt = tx.get("amount")
-        when = (tx.get("happenedAt") or "").strip()
-        if not t or amt is None or not when:
-            continue
-        dedup_keys.add((t, f"{amt}", when))
-    return account_names, category_keys, tag_names, dedup_keys
+    return account_names, category_keys, tag_names

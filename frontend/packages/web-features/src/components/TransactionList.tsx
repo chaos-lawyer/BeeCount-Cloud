@@ -63,6 +63,8 @@ interface Props {
   showTransactionTime?: boolean
   /** 账户详情透传账户身份，转账显示该账户的资金方向。 */
   currentAccountId?: string
+  ledgerCurrencyFor?: (row: ReadTransaction) => string | undefined
+  renderMeta?: (row: ReadTransaction) => React.ReactNode
 }
 
 /**
@@ -99,7 +101,9 @@ export function TransactionList({
   showLedger = false,
   noteDisplayMode = 'category',
   showTransactionTime = false,
-  currentAccountId
+  currentAccountId,
+  ledgerCurrencyFor,
+  renderMeta,
 }: Props) {
   const t = useT()
   const sentinelRef = useRef<HTMLDivElement | null>(null)
@@ -172,6 +176,8 @@ export function TransactionList({
                 noteDisplayMode={noteDisplayMode}
                 showTransactionTime={showTransactionTime}
                 currentAccountId={currentAccountId}
+                ledgerCurrency={ledgerCurrencyFor?.(row)}
+                extraMeta={renderMeta?.(row)}
               />
             </li>
           ))}

@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 # 内部细节:
 #   - backup_runs / backup_run_targets:备份运行历史(restore 后没意义)
 #   - sync_push_idempotency:24 小时滚动 idempotency 缓存
-#   - audit_logs:管理员操作日志,运维痕迹,不属于"账本数据"
+#   - audit_logs:清除运维记录，保留业务凭证和信用卡还款分配
 #   - refresh_tokens:登录 session,restore 后所有人都得重登,留着没用
 #   - mcp_call_logs:MCP tool 调用审计,30 天滚动遥测,跟账本数据无关
 # **PAT 表 (personal_access_tokens) 要保留** — 用户的 LLM 客户端配置依赖
@@ -35,6 +35,11 @@ logger = logging.getLogger(__name__)
 # sync_changes / sync_cursors / read_*_projection / attachment_files /
 # personal_access_tokens / backup_remotes / backup_schedules /
 # backup_schedule_remotes(配置要保留)
+RETAINED_FINANCE_ACTIONS = (
+    "web_import_csv", "web_import_csv_undo", "credit_statement_allocation",
+    "reconciliation_commit", "reconciliation_reopen", "reconciliation_mark",
+    "reconciliation_balance", "reconciliation_close",
+)
 DEFAULT_EXCLUDED_TABLES = (
     "backup_runs",
     "backup_run_targets",
@@ -90,6 +95,17 @@ def vacuum_into(
                 for tbl in exclude_tables:
                     if tbl not in existing_tables:
                         # 表本来就不存在(老 DB 还没跑过这个 migration)— 跳过
+                        continue
+                    if tbl == "audit_logs" and "action" in {
+                        column["name"] for column in inspector.get_columns(tbl)
+                    }:
+                        from sqlalchemy import bindparam
+
+                        keep = text("DELETE FROM audit_logs WHERE action IS NULL OR action NOT IN :actions")
+                        conn.execute(
+                            keep.bindparams(bindparam("actions", expanding=True)),
+                            {"actions": RETAINED_FINANCE_ACTIONS},
+                        )
                         continue
                     # 表名是常量白名单,无注入风险
                     conn.execute(text(f"DELETE FROM {tbl}"))

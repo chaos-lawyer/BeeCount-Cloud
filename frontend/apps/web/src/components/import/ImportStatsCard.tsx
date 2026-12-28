@@ -18,7 +18,9 @@ export function ImportStatsCard({ stats }: Props) {
     stats.time_range_start && stats.time_range_end
       ? `${formatDate(stats.time_range_start)} ~ ${formatDate(stats.time_range_end)}`
       : t('common.dash')
-  const totalAmount = formatAmount(stats.total_signed_amount)
+  const totalAmount = stats.total_signed_amount == null
+    ? t('import.plan.unconverted')
+    : `${formatAmount(stats.total_signed_amount)} ${stats.base_currency}`
 
   return (
     <Card className="bc-panel">
@@ -30,6 +32,12 @@ export function ImportStatsCard({ stats }: Props) {
           <Stat label={t('import.stats.totalSigned')} value={totalAmount} />
         </div>
 
+        <p className="text-sm font-medium" role="status">
+          {t('import.plan.summary', {
+            created: stats.create_count, skipped: stats.skipped_dedup,
+            review: stats.review_count, errors: stats.parse_errors_total,
+          })}
+        </p>
         {/* 「将创建/合并」分组 */}
         <div className="rounded-lg border border-border/50 bg-muted/10 px-4 py-3">
           <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
@@ -54,31 +62,16 @@ export function ImportStatsCard({ stats }: Props) {
             <div className="border-t border-border/40 pt-2">
               <p className="font-medium">
                 {t('import.stats.entity.transaction')} —{' '}
-                {t('import.stats.txTotal', { count: stats.total_rows })}
+                {t('import.stats.txTotal', { count: stats.create_count })}
               </p>
               <ul className="ml-4 mt-1 space-y-0.5 text-muted-foreground">
-                <li>
-                  {t('import.stats.tx.expense', {
-                    count: stats.by_type.expense_count,
-                    amount: formatAmount(stats.by_type.expense_total),
-                  })}
-                </li>
-                <li>
-                  {t('import.stats.tx.income', {
-                    count: stats.by_type.income_count,
-                    amount: formatAmount(stats.by_type.income_total),
-                  })}
-                </li>
-                <li>
-                  {t('import.stats.tx.transfer', {
-                    count: stats.by_type.transfer_count,
-                  })}
-                </li>
-                {stats.skipped_dedup > 0 ? (
-                  <li className="text-amber-600 dark:text-amber-400">
-                    {t('import.stats.tx.dedupSkip', { count: stats.skipped_dedup })}
+                {stats.currency_totals.map((row) => (
+                  <li key={row.currency} className="tabular-nums">
+                    {row.currency} · {t('import.plan.totals', {
+                      expense: formatAmount(row.expense), income: formatAmount(row.income), count: row.transfer_count,
+                    })}
                   </li>
-                ) : null}
+                ))}
               </ul>
             </div>
           </div>
