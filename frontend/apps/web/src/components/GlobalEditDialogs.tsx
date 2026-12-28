@@ -374,12 +374,12 @@ export function GlobalEditDialogs() {
         await retryOnConflict(ledgerId, (base) =>
           updateTransaction(token, ledgerId, editTxForm.editingId!, base, payload),
         )
-        notifySuccess(t('notice.transactionUpdated'))
+        notifySuccess(t('notice.txUpdated'))
       } else {
         await retryOnConflict(ledgerId, (base) =>
           createTransaction(token, ledgerId, base, payload),
         )
-        notifySuccess(t('notice.transactionCreated'))
+        notifySuccess(t('notice.txCreated'))
       }
       return true
     } catch (err) {
