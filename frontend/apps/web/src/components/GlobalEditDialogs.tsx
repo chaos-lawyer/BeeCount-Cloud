@@ -1,5 +1,5 @@
 import { defaultFinancialDetails, financialAmounts, financialInputAmount } from '@beecount/web-features'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   createCategory,
@@ -25,6 +25,7 @@ import {
   TransactionsPanel,
   uploadTransactionImage,
   txDefaults,
+  withDefaultTxCategory,
   type CategoryForm,
   type TxForm,
 } from '@beecount/web-features'
@@ -67,12 +68,17 @@ export function GlobalEditDialogs() {
   const { retryOnConflict, isWriteConflict } = useLedgerWrite()
 
   const [editTxOpen, setEditTxOpen] = useState(false)
-  const [editTxForm, setEditTxForm] = useState<TxForm>(txDefaults())
+  const [editTxDraft, setEditTxForm] = useState<TxForm>(txDefaults)
   const [editTxLedgerId, setEditTxLedgerId] = useState('')
   const [editTxAccounts, setEditTxAccounts] = useState<WorkspaceAccount[]>([])
   const [editTxCategories, setEditTxCategories] = useState<WorkspaceCategory[]>([])
   const [editTxTags, setEditTxTags] = useState<WorkspaceTag[]>([])
   const [refsLoading, setRefsLoading] = useState(false)
+  const refsRequest = useRef(0)
+  const editTxForm = useMemo(
+    () => editTxOpen ? withDefaultTxCategory(editTxDraft, editTxCategories) : editTxDraft,
+    [editTxOpen, editTxDraft, editTxCategories],
+  )
   // v30 多币种:编辑交易时币种弹窗展示各币种对账本主币种的汇率。
   const editTxBase = (
     ledgers.find((l) => l.ledger_id === editTxLedgerId)?.currency || 'CNY'
@@ -119,13 +125,17 @@ export function GlobalEditDialogs() {
 
   const loadRefsForLedger = useCallback(
     async (ledgerId: string) => {
-      if (!ledgerId) return
-      setRefsLoading(true)
+      // 快速切换账本时，只能使用最后一次请求返回的分类。
+      const request = ++refsRequest.current
+      setEditTxCategories([])
+      setRefsLoading(Boolean(ledgerId))
+      if (!ledgerId) return true
       try {
         const targetLedger = ledgers.find((l) => l.ledger_id === ledgerId)
         if (isSharedEditorLedger(targetLedger)) {
           // 共享账本（非 Owner 成员）必须使用账本 Owner 的分类 / 账户 / 标签，避免混入当前 Editor 自己的资源
           const bundle = await fetchSharedResources(token, ledgerId)
+          if (request !== refsRequest.current) return false
           const mapped = bundleToReadResources(bundle)
           setEditTxAccounts(mapped.accounts as unknown as WorkspaceAccount[])
           setEditTxCategories(mapped.categories as unknown as WorkspaceCategory[])
@@ -136,15 +146,17 @@ export function GlobalEditDialogs() {
             fetchWorkspaceCategories(token, { ledgerId, limit: 500 }),
             fetchWorkspaceTags(token, { ledgerId, limit: 500 }),
           ])
+          if (request !== refsRequest.current) return false
           setEditTxAccounts(accts)
           setEditTxCategories(cats)
           setEditTxTags(tagsList)
         }
       } catch (err) {
-        notifyError(err)
+        if (request === refsRequest.current) notifyError(err)
       } finally {
-        setRefsLoading(false)
+        if (request === refsRequest.current) setRefsLoading(false)
       }
+      return request === refsRequest.current
     },
     [token, ledgers, notifyError],
   )
@@ -186,8 +198,7 @@ export function GlobalEditDialogs() {
         exclude_from_budget: Boolean(tx.exclude_from_budget),
       })
       // 等 refs 拉完再打开 dialog,确保 category/account/tag 下拉有数据
-      await loadRefsForLedger(ledgerId)
-      setEditTxOpen(true)
+      if (await loadRefsForLedger(ledgerId)) setEditTxOpen(true)
     })
   }, [loadRefsForLedger, writableLedgers])
 
@@ -227,8 +238,7 @@ export function GlobalEditDialogs() {
           },
         } : {}),
       })
-      await loadRefsForLedger(ledgerId)
-      setEditTxOpen(true)
+      if (await loadRefsForLedger(ledgerId)) setEditTxOpen(true)
     })
   }, [loadRefsForLedger, writableLedgers, activeLedgerId])
 

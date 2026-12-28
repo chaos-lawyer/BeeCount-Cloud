@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { WorkspaceCategory } from '@beecount/api-client'
 
 import { CategoryIcon } from './CategoryIcon'
-import { categoryParent, groupCategories } from '../lib/categoryHierarchy'
+import { categoryParent, categoryPickerGroups } from '../lib/categoryHierarchy'
 
 type CategorySelectorKind = 'expense' | 'income'
 
@@ -58,16 +58,10 @@ export function CategorySelector({
   const lastSelectedRef = useRef<string | null | undefined>(null)
   const lastKindRef = useRef<CategorySelectorKind>(kind)
 
-  const { topLevels, childrenByParent } = useMemo(() => {
-    const inKind = rows.filter((row) => row.kind === kind)
-    const { topLevels: tops, childrenByParent: children } = groupCategories(inKind)
-    const sorter = (a: WorkspaceCategory, b: WorkspaceCategory) =>
-      (a.sort_order ?? 0) - (b.sort_order ?? 0) ||
-      (a.name || '').localeCompare(b.name || '')
-    tops.sort(sorter)
-    for (const k of Object.keys(children)) children[k].sort(sorter)
-    return { topLevels: tops, childrenByParent: children }
-  }, [rows, kind])
+  const { topLevels, childrenByParent } = useMemo(
+    () => categoryPickerGroups(rows, kind),
+    [rows, kind],
+  )
 
   // 找到 selectedId 对应的行,用来决定是否要自动展开父级
   const selectedRow = useMemo(
