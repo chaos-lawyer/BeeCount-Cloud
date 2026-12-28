@@ -35,7 +35,7 @@ import {
 
 import { useAuth } from '../../context/AuthContext'
 import { useShowTransactionTime } from '../../hooks/useShowTransactionTime'
-import type { DetailScope } from '../../lib/txDialogEvents'
+import { dispatchOpenDetailTx, type DetailScope } from '../../lib/txDialogEvents'
 import { DetailScopeToggle } from './DetailScopeToggle'
 
 type AccountWithStats = ReadAccount & {
@@ -60,7 +60,7 @@ interface Props {
   onRetryCreditStatement?: () => void
   onSetupCreditDates?: (account: AccountWithStats, focusField: 'billing_day' | 'payment_due_day') => void
   onClose: () => void
-  onLoadMore: (accountName: string, offset: number) => void
+  onLoadMore: (accountId: string, offset: number) => void
   onPreviewAttachment?: (refs: AttachmentRef[], startIndex: number) => Promise<void>
   resolveAttachmentPreviewUrl?: (att: AttachmentRef) => Promise<string | null>
 }
@@ -172,10 +172,11 @@ export function AccountDetailDialog({
                 items={transactions}
                 tags={tags}
                 variant="compact"
+                onSelect={(row) => dispatchOpenDetailTx(row as WorkspaceTransaction)}
                 loading={loading}
                 hasMore={transactions.length < total}
                 onLoadMore={() => {
-                  if (!loading) onLoadMore(account.name, offset)
+                  if (!loading) onLoadMore(account.id, offset)
                 }}
                 onPreviewAttachment={onPreviewAttachment as never}
                 resolveAttachmentPreviewUrl={resolveAttachmentPreviewUrl as never}

@@ -156,6 +156,8 @@ export function TransactionRow({
       onKeyDown={
         isInteractive
           ? (e) => {
+              // 附件等行内按钮保留自己的键盘操作。
+              if (e.target !== e.currentTarget) return
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault()
                 if (selectionMode && onToggleSelect) {
