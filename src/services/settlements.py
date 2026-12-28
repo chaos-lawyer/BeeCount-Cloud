@@ -1,5 +1,7 @@
 """Linked settlements use ordinary income rows for cash and a ledger-scoped link."""
 
+from typing import Literal
+
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import aliased
 from sqlalchemy.orm import Session
@@ -59,6 +61,30 @@ def pending_reimbursement_column():
     detail = ReadTxProjection.financial_details
     return func.coalesce(detail["reimbursable"].as_boolean(), False).is_(True) & (
         func.coalesce(detail["reimbursement_closed"].as_boolean(), False).is_(False)
+    )
+
+
+ReimbursementView = Literal["pending", "closed", "receipts"]
+
+
+def reimbursement_filter(view: ReimbursementView):
+    transaction = ReadTxProjection
+    details = transaction.financial_details
+    if view == "receipts":
+        return (transaction.tx_type == "income") & (
+            details["settlement_kind"].as_string() == "reimbursement_receipt"
+        )
+    receipt = aliased(ReadTxProjection)
+    applied = select(func.coalesce(func.sum(func.round(receipt.amount * 100)), 0)).where(
+        receipt.ledger_id == transaction.ledger_id,
+        receipt.settlement_origin_id == transaction.sync_id,
+    ).correlate(transaction).scalar_subquery()
+    manually_closed = func.coalesce(details["reimbursement_closed"].as_boolean(), False)
+    closed = manually_closed.is_(True) | (applied >= func.round(transaction.amount * 100))
+    return (
+        (transaction.tx_type == "expense")
+        & details["reimbursable"].as_boolean().is_(True)
+        & (closed if view == "closed" else ~closed)
     )
 
 

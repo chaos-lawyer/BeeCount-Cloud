@@ -14,7 +14,13 @@ from sqlalchemy import false as sa_false
 from ...money import round_currency_amount
 from ...schemas import ReadBudgetUsageOut
 from ...services.debts import debt_summary
-from ...services.settlements import pending_reimbursement_column, settled_expense_column, settlement_summary
+from ...services.settlements import (
+    ReimbursementView,
+    pending_reimbursement_column,
+    reimbursement_filter,
+    settled_expense_column,
+    settlement_summary,
+)
 from ._shared import *  # noqa: F401,F403 — imports + helpers + router
 
 
@@ -287,6 +293,7 @@ def get_debt(
 def list_transactions(
     ledger_external_id: str,
     tx_type: str | None = Query(default=None),
+    reimbursement: ReimbursementView | None = Query(default=None),
     q: str | None = Query(default=None),
     start_at: datetime | None = Query(default=None),
     end_at: datetime | None = Query(default=None),
@@ -313,6 +320,8 @@ def list_transactions(
     )
 
     query = select(ReadTxProjection).where(ReadTxProjection.ledger_id == ledger.id)
+    if reimbursement is not None:
+        query = query.where(reimbursement_filter(reimbursement))
     if tx_type:
         query = query.where(ReadTxProjection.tx_type == tx_type)
     if start_at:

@@ -241,6 +241,69 @@ def test_linked_receipts_record_actual_cash_and_allocate_once():
     }).status_code == 409
 
 
+def test_reimbursement_views_follow_app_push_and_keep_refunds_separate():
+    client = _make_client()
+    token = _login(client)
+    ledger_id = _make_ledger(client, token)
+    headers = {"Authorization": f"Bearer {token}"}
+    write = f"/api/v1/write/ledgers/{ledger_id}"
+    read = f"/api/v1/read/ledgers/{ledger_id}/transactions"
+    account = client.post(f"{write}/accounts", headers=headers, json={
+        "base_change_id": 0, "name": "Cash", "currency": "CNY", "account_type": "cash",
+    }).json()["entity_id"]
+    mobile = client.post("/api/v1/auth/login", json={
+        "email": "imp@test.com", "password": "Pa$$word1!",
+        "device_id": "d-reimbursement", "client_type": "app", "platform": "android",
+    })
+    assert mobile.status_code == 200, mobile.text
+    mobile_headers = {"Authorization": f"Bearer {mobile.json()['access_token']}"}
+
+    def push(sync_id, kind, amount, when, details, action="upsert"):
+        result = client.post("/api/v1/sync/push", headers=mobile_headers, json={
+            "device_id": "d-reimbursement", "return_results": True,
+            "changes": [{
+                "ledger_id": ledger_id, "entity_type": "transaction", "action": action,
+                "entity_sync_id": sync_id, "updated_at": when,
+                "payload": {"syncId": sync_id, "type": kind, "amount": amount,
+                            "happenedAt": when, "accountId": account, "financialDetails": details},
+            }],
+        })
+        assert result.status_code == 200 and result.json()["accepted"] == 1, result.text
+
+    def ids(view=None):
+        response = client.get(read, params={"reimbursement": view} if view else {}, headers=headers)
+        assert response.status_code == 200, response.text
+        return [row["id"] for row in response.json()]
+
+    origin = {"reimbursable": True}
+    receipt = {"settlement_kind": "reimbursement_receipt", "original_transaction_id": "advance"}
+    refund = {**receipt, "settlement_kind": "refund"}
+    push("advance", "expense", 100, "2026-03-01T04:00:00Z", origin)
+    push("refund", "income", 30, "2026-04-01T04:00:00Z", refund)
+    push("partial", "income", 60, "2026-04-02T04:00:00Z", receipt)
+    assert ids("pending") == ["advance"]
+    assert ids("closed") == []
+    assert ids("receipts") == ["partial"]
+    assert ids() == ["partial", "refund", "advance"]
+
+    pulled = client.get("/api/v1/sync/pull", params={"since": 0}, headers=mobile_headers)
+    assert pulled.status_code == 200, pulled.text
+    details = {
+        change["entity_sync_id"]: change["payload"].get("financialDetails")
+        for change in pulled.json()["changes"] if change["entity_type"] == "transaction"
+    }
+    assert details["advance"]["reimbursable"] is True
+    assert details["partial"]["original_transaction_id"] == "advance"
+    assert details["partial"]["settlement_kind"] == "reimbursement_receipt"
+
+    push("rest", "income", 10, "2026-05-01T04:00:00Z", receipt)
+    assert ids("pending") == []
+    assert ids("closed") == ["advance"]
+    assert ids("receipts") == ["rest", "partial"]
+    push("rest", "income", 10, "2026-05-02T04:00:00Z", receipt, action="delete")
+    assert ids("pending") == ["advance"]
+
+
 def test_qianji_apply_posts_receipts_and_clearing_once_and_archives_zero_amount():
     client = _make_client()
     token = _login(client)
