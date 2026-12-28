@@ -1,6 +1,7 @@
-import type { AttachmentRef, CreditBillingDayRule, FinancialDetails, ReadTransaction } from '@beecount/api-client'
+import type { AttachmentRef, CreditBillingDayRule, FinancialDetails, ReadCategory, ReadTransaction } from '@beecount/api-client'
 import { formatAmountInput } from './format'
 import { LIABILITY_TYPES } from './lib/assetAggregation'
+import { categoryPickerGroups } from './lib/categoryHierarchy'
 
 export type TxForm = {
   financial_details?: FinancialDetails | null
@@ -215,6 +216,25 @@ export const txDefaults = (): TxForm => ({
   exclude_from_stats: false,
   exclude_from_budget: false
 })
+
+/** 新建时保留可用的手选分类，切换至不同分类字典时不沿用原账本的 ID。 */
+export function withDefaultTxCategory(form: TxForm, categories: readonly ReadCategory[]): TxForm {
+  const kind = form.tx_type
+  if (form.editingId || kind === 'transfer' || form.financial_details?.settlement_kind) return form
+  if (form.category_id) {
+    if (categories.some((row) => row.kind === kind && row.id === form.category_id)) return form
+  } else if (form.category_name.trim()) {
+    return form
+  }
+  const first = categoryPickerGroups(categories, kind).topLevels.find((row) => row.name.trim())
+  if (!first && !form.category_id) return form
+  return {
+    ...form,
+    category_id: first?.id ?? '',
+    category_name: first?.name.trim() ?? '',
+    category_kind: kind,
+  }
+}
 
 export const accountDefaults = (): AccountForm => ({
   editingId: null,

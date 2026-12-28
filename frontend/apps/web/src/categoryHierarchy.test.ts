@@ -1,11 +1,58 @@
 import { describe, expect, it } from 'vitest'
 import type { WorkspaceCategory } from '@beecount/api-client'
+import { defaultFinancialDetails, txDefaults, withDefaultTxCategory, type TxForm } from '../../../packages/web-features/src/forms'
 import { categoryIsChild, categoryParent, groupCategories } from '../../../packages/web-features/src/lib/categoryHierarchy'
 
 const category = (id: string, name: string, extra: Partial<WorkspaceCategory> = {}): WorkspaceCategory => ({
   id, name, kind: 'expense', level: 1, sort_order: 0, icon: null, icon_type: null,
   parent_name: null, parent_sync_id: null, last_change_id: 0, tx_count: 0,
   ledger_id: null, ledger_name: null, created_by_user_id: null, created_by_email: null, ...extra,
+})
+
+describe('new transaction category', () => {
+  const food = category('food', '餐饮', { sort_order: 1 })
+  const dinner = category('dinner', '晚餐', { level: 2, parent_sync_id: food.id })
+  const bus = category('bus', '交通', { sort_order: 2 })
+  const salary = category('salary', '工资', { kind: 'income' })
+  const rows = [salary, dinner, bus, food]
+
+  it('selects the first visible parent in picker order when categories arrive', () => {
+    const draft = { ...txDefaults(), note: '午餐', amount: '50' }
+    expect(withDefaultTxCategory(draft, [])).toBe(draft)
+    expect(withDefaultTxCategory(draft, rows)).toEqual({
+      ...draft, category_id: 'food', category_name: '餐饮', category_kind: 'expense',
+    })
+    expect(withDefaultTxCategory(txDefaults(), [
+      category('b', 'B'), category('blank', '  '), category('a', 'A'),
+    ]).category_id).toBe('a')
+  })
+
+  it('uses the correct category after a type or ledger change', () => {
+    const initial = withDefaultTxCategory(txDefaults(), rows)
+    expect(withDefaultTxCategory({ ...initial, tx_type: 'income' }, rows)).toMatchObject({
+      category_id: 'salary', category_name: '工资', category_kind: 'income',
+    })
+    expect(withDefaultTxCategory(initial, [bus]).category_id).toBe('bus')
+    expect(withDefaultTxCategory(initial, [salary])).toMatchObject({ category_id: '', category_name: '' })
+  })
+
+  it('keeps a selected child or a prefilled name and resets on the next entry', () => {
+    const child = { ...txDefaults(), category_id: dinner.id, category_name: dinner.name }
+    const prefilled = { ...txDefaults(), category_name: bus.name }
+    expect(withDefaultTxCategory(child, rows)).toBe(child)
+    expect(withDefaultTxCategory(prefilled, rows)).toBe(prefilled)
+    expect(withDefaultTxCategory(txDefaults(), rows).category_id).toBe(food.id)
+  })
+
+  it('skips edits, transfers and linked receipts', () => {
+    const drafts: TxForm[] = [
+      { ...txDefaults(), editingId: 'existing' },
+      { ...txDefaults(), tx_type: 'transfer' },
+      { ...txDefaults(), tx_type: 'income', financial_details: { ...defaultFinancialDetails, settlement_kind: 'refund' } },
+      { ...txDefaults(), tx_type: 'income', financial_details: { ...defaultFinancialDetails, settlement_kind: 'reimbursement_receipt' } },
+    ]
+    for (const draft of drafts) expect(withDefaultTxCategory(draft, rows)).toBe(draft)
+  })
 })
 
 describe('category parent identity', () => {
