@@ -8,8 +8,9 @@ import {
 import {
   Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, useLocale, useT
 } from '@beecount/ui'
-import { Amount } from '@beecount/web-features'
+import { Amount, useDialogAmounts } from '@beecount/web-features'
 
+import { useAmountVisibility } from '../AmountVisibility'
 import { useLedgerWrite } from '../../app/useLedgerWrite'
 import { useAuth } from '../../context/AuthContext'
 import { localizeError } from '../../i18n/errors'
@@ -51,6 +52,8 @@ export function AccountDeletionDialog({ account, ledgerId, onClose, onDeleted }:
   const t = useT()
   const { locale } = useLocale()
   const { token } = useAuth()
+  const [hideAmounts] = useAmountVisibility()
+  const { masked, toggle } = useDialogAmounts(hideAmounts)
   const { fetchBase } = useLedgerWrite()
   const [preview, setPreview] = useState<AccountDeletionPreview>()
   const [error, setError] = useState('')
@@ -124,9 +127,12 @@ export function AccountDeletionDialog({ account, ledgerId, onClose, onDeleted }:
       <DialogContent showCloseButton={!saving}
         className={'flex max-h-[92dvh] flex-col gap-3 overflow-hidden p-4 sm:p-5 ' + (count ? 'max-w-3xl' : 'max-w-md')}>
         <DialogHeader className="pr-5">
-          <DialogTitle className="break-words">
-            {t(confirm ? 'accounts.delete.confirmMessage' : 'accounts.delete.title', { name })}
-          </DialogTitle>
+          <div className="flex items-center gap-2">
+            <DialogTitle className="min-w-0 break-words">
+              {t(confirm ? 'accounts.delete.confirmMessage' : 'accounts.delete.title', { name })}
+            </DialogTitle>
+            {count > 0 && toggle}
+          </div>
           <DialogDescription>
             {!preview ? (error ? null : t('common.loading'))
               : !count ? t('accounts.delete.empty')
@@ -177,7 +183,7 @@ export function AccountDeletionDialog({ account, ledgerId, onClose, onDeleted }:
                     <div className="min-w-0 flex-1 text-sm">
                       <div className="flex items-baseline justify-between gap-2">
                         <span className="break-words font-medium">{title}</span>
-                        <Amount value={tx.amount} currency={tx.currency} showCurrency compact={false} bold
+                        <Amount masked={masked} value={tx.amount} currency={tx.currency} showCurrency compact={false} bold
                           className="shrink-0" tone={tx.tx_type === 'income' ? 'positive' : tx.tx_type === 'expense' ? 'negative' : 'default'} />
                       </div>
                       {tx.note && <div className="break-words text-xs">{tx.note}</div>}

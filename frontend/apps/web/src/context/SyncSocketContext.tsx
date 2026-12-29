@@ -11,7 +11,7 @@ import {
 import { getStoredDeviceId, getStoredUserId } from '@beecount/api-client'
 
 import { useSyncSocket } from '../hooks/useSyncSocket'
-import { drainPull, startPoller, type SyncChangeEnvelope } from '../state/sync-client'
+import { startPoller, type PollerControls, type SyncChangeEnvelope } from '../state/sync-client'
 import { useAuth } from './AuthContext'
 
 /**
@@ -93,14 +93,10 @@ function wsUrl(token: string): string {
  * (AppShell 自己订了,各 Page 无需关心 profile 事件)。
  */
 export function SyncSocketProvider({ children }: { children: ReactNode }) {
-  const { token } = useAuth()
+  const { token, sessionUserId } = useAuth()
   const subscribersRef = useRef<Set<Subscriber>>(new Set())
 
-  const syncUserIdRef = useRef<string>('')
-  if (!syncUserIdRef.current) {
-    syncUserIdRef.current = getStoredUserId() || ''
-  }
-  const syncDeviceId = useMemo(() => getStoredDeviceId(), [token])
+  const pollerRef = useRef<PollerControls | null>(null)
 
   const emit = useCallback((payload: SyncEventPayload) => {
     // 遍历快照,避免 handler 内部 unsubscribe 时 mutate 列表。
@@ -137,38 +133,25 @@ export function SyncSocketProvider({ children }: { children: ReactNode }) {
       if (!payload || typeof payload !== 'object') return
       emit(payload as SyncEventPayload)
     },
-    onOpen: () => {
-      // 重连补拉:拉 since cursor 以来的所有 change,合并成一条 batch 广播。
-      const userId = syncUserIdRef.current
-      if (!token || !userId) return
-      void drainPull(token, userId, syncDeviceId).then((res) => {
-        if (res.changes.length > 0) {
-          emit({ type: 'sync_change_batch', changes: res.changes })
-        }
-      })
-    },
+    // 连接建立、重连和页面重新可见都复用轮询的进行中请求。
+    onOpen: () => { void pollerRef.current?.tickNow() },
   })
 
-  // Polling fallback:WS 通道健康时 since-filter 让它基本 no-op,断网 / 代理
-  // 杀连接场景下兜底。收到 changes 时一样广播 sync_change_batch。
   useEffect(() => {
-    if (!token) return
-    const userId = syncUserIdRef.current
-    if (!userId) return
+    const userId = sessionUserId || getStoredUserId()
+    if (!token || !userId) return
     const poller = startPoller({
       token,
       userId,
-      deviceId: syncDeviceId,
-      onChanges: (changes) => {
-        if (changes.length > 0) {
-          emit({ type: 'sync_change_batch', changes })
-        }
-      },
+      deviceId: getStoredDeviceId(),
+      onChanges: changes => emit({ type: 'sync_change_batch', changes }),
     })
+    pollerRef.current = poller
     return () => {
+      pollerRef.current = null
       poller.stop()
     }
-  }, [token, syncDeviceId, emit])
+  }, [token, sessionUserId, emit])
 
   const value = useMemo<SyncSocketContextValue>(
     () => ({ _emit: emit, _subscribe: subscribe }),

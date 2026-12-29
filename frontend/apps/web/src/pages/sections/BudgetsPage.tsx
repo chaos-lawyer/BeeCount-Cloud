@@ -22,6 +22,7 @@ import {
   type BudgetUsage,
 } from '@beecount/web-features'
 
+import { AmountVisibilityButton, useAmountVisibility } from '../../components/AmountVisibility'
 import { useAttachmentCache } from '../../context/AttachmentCacheContext'
 import { useAuth } from '../../context/AuthContext'
 import { useLedgers } from '../../context/LedgersContext'
@@ -51,6 +52,7 @@ function LedgerBudgets({ preference }: { preference: string }) {
   const toast = useToast()
   const [params] = useSearchParams()
   const { token } = useAuth()
+  const [hideAmounts, toggleAmounts] = useAmountVisibility()
   const { activeLedgerId, currency, currentLedger } = useLedgers()
   const { previewMap: iconPreviewByFileId, ensureLoadedMany } = useAttachmentCache()
   const { retryOnConflict, isWriteConflict } = useLedgerWrite()
@@ -272,8 +274,9 @@ function LedgerBudgets({ preference }: { preference: string }) {
 
   return (
     <Card className="bc-panel">
-      <CardHeader>
+      <CardHeader className="flex-row items-center gap-2 space-y-0">
         <h1 tabIndex={-1} className="text-lg font-semibold tracking-tight">{t('nav.budgets')}</h1>
+        <AmountVisibilityButton hidden={hideAmounts} onToggle={toggleAmounts} />
       </CardHeader>
       <CardContent>
         {reserve === null && <div role="alert" className="mb-4 flex items-center gap-2 text-sm">
@@ -286,6 +289,7 @@ function LedgerBudgets({ preference }: { preference: string }) {
           reserve !== null && <p role="status">{t('common.loading')}</p>
         ) : (
           <BudgetsPanel
+            hideAmounts={hideAmounts}
             budgets={budgets}
             categories={categories}
             usageById={usageById}

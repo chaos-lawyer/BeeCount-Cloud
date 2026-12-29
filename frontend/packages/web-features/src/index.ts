@@ -1,4 +1,5 @@
 export * from './components/Amount'
+export * from './components/AmountVisibility'
 export * from './components/BackupRestoreGuideDialog'
 export * from './components/CategoryIcon'
 export * from './components/CategoryPickerDialog'

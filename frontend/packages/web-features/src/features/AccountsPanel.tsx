@@ -23,6 +23,7 @@ import {
 import type { AccountGroups, ReadAccount, SystemAccountGroup } from '@beecount/api-client'
 
 import { Amount } from '../components/Amount'
+import { useDialogAmounts } from '../components/AmountVisibility'
 import { CurrencySelectorTrigger } from '../components/CurrencySelector'
 import type { AccountForm } from '../forms'
 import { accountDefaults, switchAccountFormType } from '../forms'
@@ -57,6 +58,7 @@ export type AssetSection = {
 }
 
 type MobileStyleAssetsProps = {
+  hideAmounts: boolean
   /** 按币种切分后的汇总(每币种各自 summary + 构成饼图)。单币种时只有 1 条。 */
   byCurrency: CurrencyBucket[]
   /** 资产列表每组直接展示账户卡片，小计按币种拆分。 */
@@ -85,6 +87,7 @@ type MobileStyleAssetsProps = {
 
 /** 资产概览、可折叠的分组和独立的已隐藏账户区域。 */
 function MobileStyleAssets({
+  hideAmounts,
   byCurrency,
   listGroups,
   groupManagement,
@@ -121,16 +124,16 @@ function MobileStyleAssets({
       {hideCurrencyCards ? null : multiCurrency ? (
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {byCurrency.map((entry) => (
-            <CurrencyAssetCard key={entry.currency} entry={entry} />
+            <CurrencyAssetCard key={entry.currency} entry={entry} hideAmounts={hideAmounts} />
           ))}
         </div>
       ) : single ? (
         <div className="grid gap-3 lg:grid-cols-[1.1fr_1fr]">
-          <AssetsSummaryHero summary={single.summary} currency={single.currency} />
-          <AssetsCompositionMini
+          <AssetsSummaryHero hideAmounts={hideAmounts} summary={single.summary} currency={single.currency} />
+          {!hideAmounts && <AssetsCompositionMini
             groups={single.groups}
             currency={single.currency}
-          />
+          />}
         </div>
       ) : null}
 
@@ -173,7 +176,7 @@ function MobileStyleAssets({
                     {group.subtotals.map(({ currency, value }) => (
                       <span key={currency} className="flex items-baseline gap-1.5">
                         {multiCurrency ? <span className="text-xs text-muted-foreground">{currency}</span> : null}
-                        <Amount value={value} size={group.subtotals.length > 1 ? 'md' : 'xl'} bold
+                        <Amount masked={hideAmounts} value={value} size={group.subtotals.length > 1 ? 'md' : 'xl'} bold
                           tone={value < 0 ? 'negative' : 'default'} />
                       </span>
                     ))}
@@ -186,6 +189,7 @@ function MobileStyleAssets({
                 <div className="grid -mr-px [grid-template-columns:repeat(auto-fill,minmax(min(100%,16rem),1fr))]">
                   {group.rows.map((row) => (
                     <BankCardTile
+                      hideAmounts={hideAmounts}
                       key={row.id}
                       row={row}
                       isLiability={LIABILITY_TYPES.has(row.account_type || '')}
@@ -207,6 +211,7 @@ function MobileStyleAssets({
       {/* 账户隐藏(issue #240):所有在用分组之后,「已隐藏」折叠分区(默认折叠)。
           净资产/资产构成(上面的 hero + 饼图)已按 D1 用全量 rows 计算,不受此分区影响。 */}
       <HiddenAccountsSection
+        hideAmounts={hideAmounts}
         rows={hiddenRows}
         onDelete={onDelete}
         canManage={canManage}
@@ -225,6 +230,7 @@ function MobileStyleAssets({
  * 「恢复」按钮直接 PATCH hidden=false 回到在用分区(不经编辑弹窗)。
  */
 function HiddenAccountsSection({
+  hideAmounts,
   rows,
   canManage,
   onEdit,
@@ -233,6 +239,7 @@ function HiddenAccountsSection({
   onRestore,
   onClickAccount
 }: {
+  hideAmounts: boolean
   rows: ReadAccount[]
   canManage: boolean
   onEdit: (row: ReadAccount) => void
@@ -269,6 +276,7 @@ function HiddenAccountsSection({
           <div className="flex flex-col items-end gap-0.5">
             {subtotals.map(([cur, value]) => (
               <Amount
+                masked={hideAmounts}
                 key={cur}
                 value={value}
                 currency={cur}
@@ -313,6 +321,7 @@ function HiddenAccountsSection({
               </button>
               <div className="flex max-w-[62%] flex-wrap items-center justify-end gap-2">
                 <Amount
+                  masked={hideAmounts}
                   value={accountBalance(row)}
                   currency={row.currency || 'CNY'}
                   size="sm"
@@ -366,9 +375,11 @@ function HiddenAccountsSection({
  * 区别在于不接 period income/expense，只展示 account 聚合后的静态净值。
  */
 function AssetsSummaryHero({
+  hideAmounts,
   summary,
   currency
 }: {
+  hideAmounts: boolean
   summary: AssetSummary
   currency: string
 }) {
@@ -380,6 +391,7 @@ function AssetsSummaryHero({
           {t('accounts.netWorth')}
         </div>
         <Amount
+          masked={hideAmounts}
           value={summary.netWorth}
           currency={currency}
           size="2xl"
@@ -394,6 +406,7 @@ function AssetsSummaryHero({
               {t('accounts.assets')}
             </div>
             <Amount
+              masked={hideAmounts}
               value={summary.assetTotal}
               currency={currency}
               size="xl"
@@ -408,6 +421,7 @@ function AssetsSummaryHero({
               {t('accounts.liabilities')}
             </div>
             <Amount
+              masked={hideAmounts}
               value={Math.abs(summary.liabilityTotal)}
               currency={currency}
               size="xl"
@@ -564,6 +578,7 @@ type AccountStats = {
 }
 
 function BankCardTile({
+  hideAmounts,
   row,
   isLiability,
   canManage,
@@ -573,6 +588,7 @@ function BankCardTile({
   onClick,
   creditStatement
 }: {
+  hideAmounts: boolean
   row: ReadAccount & AccountStats
   isLiability: boolean
   canManage: boolean
@@ -659,6 +675,7 @@ function BankCardTile({
                 : t('accounts.bankcard.currentOwed')}
             </div>
             <Amount
+              masked={hideAmounts}
               value={loanDisplayValue}
               currency={currency}
               showCurrency
@@ -705,6 +722,7 @@ function BankCardTile({
                     </span>
                   ) : (
                     <Amount
+                      masked={hideAmounts}
                       value={creditStatement.remainingDue}
                       currency={currency}
                       showCurrency
@@ -714,7 +732,8 @@ function BankCardTile({
                   )}
                   <div className="mt-0.5 text-[11px] tabular-nums text-muted-foreground">
                     {t('accounts.credit.allocation.amounts', {
-                      billed: creditStatement.statementDue.toFixed(2), paid: creditStatement.appliedPayment.toFixed(2),
+                      billed: hideAmounts ? '••••••' : creditStatement.statementDue.toFixed(2),
+                      paid: hideAmounts ? '••••••' : creditStatement.appliedPayment.toFixed(2),
                     })}
                   </div>
                 </div>
@@ -773,16 +792,19 @@ function BankCardTile({
             {ccLimit !== null ? (
               <div className="grid grid-cols-3 gap-1 rounded-md bg-muted/60 px-2 py-1.5 ">
                 <StatCell
+                  hideAmounts={hideAmounts}
                   label={t('accounts.field.creditLimit')}
                   value={ccLimit}
                   currency={currency}
                 />
                 <StatCell
+                  hideAmounts={hideAmounts}
                   label={t(ccLabel)}
                   value={ccDisplay}
                   currency={currency}
                 />
                 <StatCell
+                  hideAmounts={hideAmounts}
                   label={t('accounts.bankcard.creditAvailable')}
                   value={ccAvailable as number}
                   currency={currency}
@@ -794,6 +816,7 @@ function BankCardTile({
                   {t(ccLabel)}
                 </div>
                 <Amount
+                  masked={hideAmounts}
                   value={ccDisplay}
                   currency={currency}
                   showCurrency
@@ -805,6 +828,7 @@ function BankCardTile({
               <div className="flex items-center justify-between rounded-md bg-muted/60 px-2 py-1 text-[11px] text-muted-foreground ">
                 <span className="text-muted-foreground">{t(ccLabel)}</span>
                 <Amount
+                  masked={hideAmounts}
                   value={ccDisplay}
                   currency={currency}
                   showCurrency={false}
@@ -818,17 +842,20 @@ function BankCardTile({
         ) : hasStats ? (
           <div className="mt-auto grid grid-cols-3 gap-1 rounded-md bg-muted/60 px-2 py-1.5 ">
             <StatCell
+              hideAmounts={hideAmounts}
               label={t('accounts.bankcard.balance')}
               value={displayBalance}
               currency={currency}
               tone={displayBalance < 0 ? 'warn' : 'default'}
             />
             <StatCell
+              hideAmounts={hideAmounts}
               label={t('accounts.bankcard.income')}
               value={row.income_total ?? 0}
               currency={currency}
             />
             <StatCell
+              hideAmounts={hideAmounts}
               label={t('accounts.bankcard.expense')}
               value={row.expense_total ?? 0}
               currency={currency}
@@ -840,6 +867,7 @@ function BankCardTile({
               {isLiability ? t('accounts.bankcard.owedLabel') : t('accounts.bankcard.balanceLabel')}
             </div>
             <Amount
+              masked={hideAmounts}
               value={displayBalance}
               currency={currency}
               showCurrency
@@ -894,11 +922,13 @@ function BankCardTile({
 }
 
 function StatCell({
+  hideAmounts,
   label,
   value,
   currency,
   tone = 'default'
 }: {
+  hideAmounts: boolean
   label: string
   value: number
   currency: string
@@ -908,6 +938,7 @@ function StatCell({
     <div className="flex min-w-0 flex-col items-start gap-[1px]">
       <span className="text-[11px] text-muted-foreground">{label}</span>
       <Amount
+        masked={hideAmounts}
         value={value}
         currency={currency}
         showCurrency={false}
@@ -1110,7 +1141,7 @@ export function buildAccountSections(
  * 多币种时:每种币种一张卡 —— 顶部币种 badge + 净值,中间资产/负债,底部该币种
  * 自己的构成饼图。金额全部带该币种符号,绝不跟其它币种混。
  */
-export function CurrencyAssetCard({ entry }: { entry: CurrencyBucket }) {
+export function CurrencyAssetCard({ entry, hideAmounts = false }: { entry: CurrencyBucket; hideAmounts?: boolean }) {
   const t = useT()
   const { currency, summary, groups } = entry
   return (
@@ -1124,6 +1155,7 @@ export function CurrencyAssetCard({ entry }: { entry: CurrencyBucket }) {
             {t('accounts.netWorth')}
           </div>
           <Amount
+            masked={hideAmounts}
             value={summary.netWorth}
             currency={currency}
             showCurrency
@@ -1140,6 +1172,7 @@ export function CurrencyAssetCard({ entry }: { entry: CurrencyBucket }) {
             {t('accounts.assets')}
           </div>
           <Amount
+            masked={hideAmounts}
             value={summary.assetTotal}
             currency={currency}
             showCurrency
@@ -1154,6 +1187,7 @@ export function CurrencyAssetCard({ entry }: { entry: CurrencyBucket }) {
             {t('accounts.liabilities')}
           </div>
           <Amount
+            masked={hideAmounts}
             value={Math.abs(summary.liabilityTotal)}
             currency={currency}
             showCurrency
@@ -1164,17 +1198,18 @@ export function CurrencyAssetCard({ entry }: { entry: CurrencyBucket }) {
           />
         </div>
       </div>
-      <AssetsCompositionMini
+      {!hideAmounts && <AssetsCompositionMini
         groups={groups}
         currency={currency}
         showCurrency
         embedded
-      />
+      />}
     </div>
   )
 }
 
 type AccountsPanelProps = {
+  hideAmounts?: boolean
   accountGroups?: AccountGroups
   groupManagement?: ReactNode
   form: AccountForm
@@ -1201,6 +1236,7 @@ type AccountsPanelProps = {
 }
 
 export function AccountsPanel({
+  hideAmounts = false,
   accountGroups,
   groupManagement,
   form,
@@ -1225,6 +1261,7 @@ export function AccountsPanel({
   const bankInputId = useId()
   const bankChoicesId = useId()
   const [open, setOpen] = useState(false)
+  const editAmounts = useDialogAmounts(hideAmounts, open)
   // #450 同款:保存请求返回前的连点会重复创建 —— 单飞守卫 + 按钮禁用。
   const { saving, guard } = useSingleFlight()
 
@@ -1311,6 +1348,7 @@ export function AccountsPanel({
         </>
       ) : (
         <MobileStyleAssets
+          hideAmounts={hideAmounts}
           byCurrency={currencyBuckets}
           listGroups={listGroups}
           groupManagement={groupManagement}
@@ -1333,7 +1371,10 @@ export function AccountsPanel({
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-h-[88vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{form.editingId ? t('accounts.button.update') : t('accounts.button.create')}</DialogTitle>
+            <div className="flex items-center gap-2 pr-6">
+              <DialogTitle>{form.editingId ? t('accounts.button.update') : t('accounts.button.create')}</DialogTitle>
+              {editAmounts.toggle}
+            </div>
           </DialogHeader>
           <div className="grid gap-3">
             <div className="space-y-1">
@@ -1442,8 +1483,8 @@ export function AccountsPanel({
                   <Input
                     aria-label={balanceLabel}
                     placeholder={balancePlaceholder}
-                    value={form.initial_balance}
-                    readOnly={Boolean(form.editingId)}
+                    value={editAmounts.masked && form.initial_balance ? '••••••' : form.initial_balance}
+                    readOnly={editAmounts.masked || Boolean(form.editingId)}
                     onChange={(e) => onFormChange({ ...form, initial_balance: e.target.value })}
                   />
                 </div>
@@ -1464,10 +1505,11 @@ export function AccountsPanel({
                   <div className="space-y-1">
                     <Label>{t('accounts.field.creditLimit')}</Label>
                     <Input
-                      type="number"
+                      type={editAmounts.masked ? 'text' : 'number'}
                       inputMode="decimal"
                       placeholder="0"
-                      value={form.credit_limit}
+                      readOnly={editAmounts.masked}
+                      value={editAmounts.masked && form.credit_limit ? '••••••' : form.credit_limit}
                       onChange={(e) => onFormChange({ ...form, credit_limit: e.target.value })}
                     />
                   </div>
@@ -1670,7 +1712,7 @@ export function AccountsPanel({
               {t('dialog.cancel')}
             </Button>
             <Button
-              disabled={!canManage || saving || uploading || !isValidAccountIcon(form.brand_icon)}
+              disabled={!canManage || saving || uploading || editAmounts.masked || !isValidAccountIcon(form.brand_icon)}
               onClick={() =>
                 guard(async () => {
                   const success = await onSave()

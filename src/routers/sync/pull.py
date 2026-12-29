@@ -9,6 +9,8 @@ mobile 按 scope 决定 apply 路径(写主表),不再借车依附任何 ledger�
 from __future__ import annotations
 
 from sqlalchemy import and_, or_
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from ...schemas import SyncAction
 from ...services.sync_health import observe_server_errors, record_recovery
@@ -168,30 +170,9 @@ def _pull_for_device(
             )
         )
 
-    if device_id and per_ledger_cursor:
-        now = datetime.now(timezone.utc)
-        for ledger_external_id, last_cursor in per_ledger_cursor.items():
-            existing = db.scalar(
-                select(SyncCursor).where(
-                    SyncCursor.user_id == current_user.id,
-                    SyncCursor.device_id == device_id,
-                    SyncCursor.ledger_external_id == ledger_external_id,
-                )
-            )
-            if existing:
-                existing.last_cursor = max(existing.last_cursor, last_cursor)
-                existing.updated_at = now
-            else:
-                db.add(
-                    SyncCursor(
-                        user_id=current_user.id,
-                        device_id=device_id,
-                        ledger_external_id=ledger_external_id,
-                        last_cursor=last_cursor,
-                        updated_at=now,
-                    )
-                )
     if device_id:
+        if per_ledger_cursor:
+            _advance_cursors(db, current_user.id, device_id, per_ledger_cursor)
         record_recovery(db, device_id, "pull")
         db.commit()
 
@@ -205,6 +186,34 @@ def _pull_for_device(
             has_more,
         )
     return SyncPullResponse(changes=changes, server_cursor=server_cursor, has_more=has_more)
+
+
+def _advance_cursors(
+    db: Session, user_id: str, device_id: str, cursors: dict[str, int],
+) -> None:
+    # WebSocket 重连和轮询可能同时首次拉取。让数据库原子比较进度，
+    # 避免首次插入冲突，也避免晚到的旧分页覆盖较新的游标。
+    insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else pg_insert
+    stmt = insert(SyncCursor)
+    now = datetime.now(timezone.utc)
+    db.execute(
+        stmt.on_conflict_do_update(
+            index_elements=["user_id", "device_id", "ledger_external_id"],
+            set_={"last_cursor": stmt.excluded.last_cursor, "updated_at": stmt.excluded.updated_at},
+            where=stmt.excluded.last_cursor >= SyncCursor.last_cursor,
+        ),
+        [
+            {
+                "user_id": user_id,
+                "device_id": device_id,
+                "ledger_external_id": ledger,
+                "last_cursor": cursor,
+                "updated_at": now,
+            }
+            # 不同分页涉及多个账本时，按相同顺序获取 PostgreSQL 行锁。
+            for ledger, cursor in sorted(cursors.items())
+        ],
+    )
 
 
 def _enrich_tx_payloads_with_user_ids(

@@ -62,8 +62,10 @@ import {
   type AssetGroup,
   type CreditCardStatement,
   type CurrencyBucket,
+  useDialogAmounts,
 } from '@beecount/web-features'
 
+import { AmountVisibilityButton, useAmountVisibility } from '../../components/AmountVisibility'
 import { AccountDeletionDialog } from '../../components/dialogs/AccountDeletionDialog'
 import { AccountGroupManager } from '../../components/dialogs/AccountGroupManager'
 import { NetWorthTrend } from '../../components/dashboard/NetWorthTrend'
@@ -293,6 +295,9 @@ export function AccountsPage() {
 
   // 分币种明细 dialog(折算汇总卡的「详情」入口;单币种时该卡不出详情按钮)。
   const [detailOpen, setDetailOpen] = useState(false)
+  const [hideAmounts, toggleAmounts] = useAmountVisibility()
+  const details = useDialogAmounts(hideAmounts, detailOpen)
+  const adjustment = useDialogAmounts(hideAmounts, balanceAdjustment !== null)
 
   // 资产汇总卡内「构成 / 走势」tab(见 ASSET_VIEW_KEY)。设备级持久化。
   const [trendOrComposition, setTrendOrComposition] = useState<AssetView>(
@@ -771,6 +776,7 @@ export function AccountsPage() {
                 <div className="mt-1 flex items-baseline gap-1 [overflow-wrap:anywhere]">
                   {!converted.singleCurrency && <span className="text-sm text-muted-foreground">≈</span>}
                   <Amount
+                    masked={hideAmounts}
                     value={converted.netWorth}
                     currency={converted.base}
                     showCurrency
@@ -789,6 +795,7 @@ export function AccountsPage() {
                     <div className="mt-1 flex items-baseline gap-1 [overflow-wrap:anywhere]">
                       {!converted.singleCurrency && <span className="text-xs text-muted-foreground">≈</span>}
                       <Amount
+                        masked={hideAmounts}
                         value={key === 'assets' ? converted.assetTotal : Math.abs(converted.liabilityTotal)}
                         currency={converted.base}
                         showCurrency
@@ -807,7 +814,7 @@ export function AccountsPage() {
                 (currency=base)的 donut(单币种即本币原值);走势=嵌入式净值走势图。
                 选择设备级持久化(见 ASSET_VIEW_KEY)。无构成数据时构成 tab 退化为空。
                 单币种 approx=false(不显 ≈),多币种 approx=true。 */}
-            <div>
+            {!hideAmounts && <div>
               <div className="mb-2 flex justify-end gap-1 border-t border-border/70 pt-3">
                 {(['composition', 'trend'] as AssetView[]).map((v) => (
                   <button
@@ -836,7 +843,7 @@ export function AccountsPage() {
                   approx={!converted.singleCurrency}
                 />
               ) : null}
-            </div>
+            </div>}
 
             {/* 脚注 + 详情:仅多币种折算态出现(单币种 rateDate 为空,
                 既无汇率脚注也无分币种明细可看)。 */}
@@ -864,7 +871,13 @@ export function AccountsPage() {
       )}
       <AccountsPanel
         accountGroups={profileMe?.appearance?.account_groups}
-        groupManagement={<AccountGroupManager rows={rows} />}
+        hideAmounts={hideAmounts}
+        groupManagement={
+          <>
+            <AmountVisibilityButton hidden={hideAmounts} onToggle={toggleAmounts} />
+            <AccountGroupManager rows={rows} />
+          </>
+        }
         form={form}
         rows={rows}
         canManage={canManageAccounts}
@@ -896,7 +909,10 @@ export function AccountsPage() {
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{t('accounts.balance.adjust.title')}</DialogTitle>
+            <div className="flex items-center gap-2 pr-6">
+              <DialogTitle>{t('accounts.balance.adjust.title')}</DialogTitle>
+              {adjustment.toggle}
+            </div>
           </DialogHeader>
           {balanceAdjustment ? (
             <div className="grid gap-3">
@@ -914,13 +930,13 @@ export function AccountsPage() {
                       <div className="text-sm text-muted-foreground">
                         {isLiability && balanceAdjustment.current <= 0
                           ? t('accounts.balance.adjust.currentOwed', {
-                              value: formatAmountInput(
+                              value: adjustment.masked ? '••••••' : formatAmountInput(
                                 Math.abs(balanceAdjustment.current),
                                 balanceAdjustment.row.currency,
                               ),
                             })
                           : t('accounts.balance.adjust.current', {
-                              value: formatAmountInput(
+                              value: adjustment.masked ? '••••••' : formatAmountInput(
                                 balanceAdjustment.current,
                                 balanceAdjustment.row.currency,
                               ),
@@ -967,7 +983,8 @@ export function AccountsPage() {
                         <Input
                           autoFocus
                           inputMode="decimal"
-                          value={balanceAdjustment.target}
+                          readOnly={adjustment.masked}
+                          value={adjustment.masked ? '••••••' : balanceAdjustment.target}
                           onChange={(event) =>
                             setBalanceAdjustment({
                               ...balanceAdjustment,
@@ -998,7 +1015,7 @@ export function AccountsPage() {
                     <>
                       <div className="text-sm">
                         {t('accounts.balance.adjust.difference', {
-                          value: formatAmountInput(
+                          value: adjustment.masked ? '••••••' : formatAmountInput(
                             balanceAdjustment.difference ?? 0,
                             balanceAdjustment.row.currency,
                           ),
@@ -1093,15 +1110,15 @@ export function AccountsPage() {
               {t('dialog.cancel')}
             </Button>
             {balanceAdjustment?.step === 'input' ? (
-              <Button onClick={continueBalanceAdjustment}>
+              <Button disabled={adjustment.masked} onClick={continueBalanceAdjustment}>
                 {t('common.next')}
               </Button>
             ) : (
               <>
-                <Button variant="outline" onClick={() => void commitBalanceAdjustment(false)}>
+                <Button disabled={adjustment.masked} variant="outline" onClick={() => void commitBalanceAdjustment(false)}>
                   {t('accounts.balance.adjust.baseline')}
                 </Button>
-                <Button onClick={() => void commitBalanceAdjustment(true)}>
+                <Button disabled={adjustment.masked} onClick={() => void commitBalanceAdjustment(true)}>
                   {t('accounts.balance.adjust.transaction')}
                 </Button>
               </>
@@ -1129,12 +1146,15 @@ export function AccountsPage() {
       <Dialog open={detailOpen} onOpenChange={setDetailOpen}>
         <DialogContent className="max-h-[88vh] w-[92vw] max-w-3xl overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{t('accounts.converted.detailTitle')}</DialogTitle>
+            <div className="flex items-center gap-2 pr-6">
+              <DialogTitle>{t('accounts.converted.detailTitle')}</DialogTitle>
+              {details.toggle}
+            </div>
           </DialogHeader>
           {converted && !converted.needsBase ? (
             <div className="grid gap-3 sm:grid-cols-2">
               {converted.buckets.map((entry) => (
-                <CurrencyAssetCard key={entry.currency} entry={entry} />
+                <CurrencyAssetCard key={entry.currency} entry={entry} hideAmounts={details.masked} />
               ))}
             </div>
           ) : null}

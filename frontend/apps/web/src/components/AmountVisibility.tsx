@@ -1,9 +1,9 @@
-import { Eye, EyeOff } from 'lucide-react'
 import { useSyncExternalStore } from 'react'
-import { useT } from '@beecount/ui'
 import { useAuth } from '../context/AuthContext'
 
-// The overview, transactions, search and detail dialog can be mounted together.
+export { AmountVisibilityButton } from '@beecount/web-features'
+
+// Screens and dialogs may be mounted together.
 // A storage event covers other tabs. Changes in this tab need their own signal.
 const visibilityEvent = 'beecount:amount-visibility'
 const sessionOnly = new Map<string, boolean>()
@@ -36,16 +36,4 @@ export function useAmountVisibility(): [boolean, () => void] {
     window.dispatchEvent(new Event(visibilityEvent))
   }
   return [hidden, toggle]
-}
-
-export function AmountVisibilityButton({ hidden, onToggle }: { hidden: boolean; onToggle: () => void }) {
-  const t = useT()
-  const label = t(hidden ? 'home.showAmounts' : 'home.hideAmounts')
-  const Icon = hidden ? EyeOff : Eye
-  return (
-    <button type="button" aria-label={label} title={label} aria-pressed={hidden} onClick={onToggle}
-      className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground">
-      <Icon className="size-[19px]" aria-hidden />
-    </button>
-  )
 }

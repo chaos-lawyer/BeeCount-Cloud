@@ -1,0 +1,89 @@
+import { renderToStaticMarkup } from 'react-dom/server'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { WorkspaceAccount, WorkspaceTransaction } from '@beecount/api-client'
+import { LocaleProvider } from '@beecount/ui'
+import { AccountsPanel, accountDefaults, computeCreditCardStatementFromRows } from '@beecount/web-features'
+import { AccountDetailDialog } from './components/dialogs/AccountDetailDialog'
+import { dictionaries } from './i18n'
+
+vi.mock('./context/AuthContext', () => ({
+  useAuth: () => ({ sessionUserId: 'owner', profileMe: null }),
+}))
+// Keep dialog content in the server-rendered markup instead of a Radix portal.
+vi.mock('@beecount/ui', async (original) => ({
+  ...await original<typeof import('@beecount/ui')>(), DialogContent: 'div',
+}))
+afterEach(() => vi.unstubAllGlobals())
+
+const wallet: WorkspaceAccount = {
+  id: 'wallet', name: 'Wallet', currency: 'CNY', account_type: 'cash', initial_balance: 0,
+  balance: 511.23, income_total: 523.55, expense_total: 12.32, tx_count: 2, last_change_id: 1,
+  ledger_id: null, ledger_name: null, created_by_user_id: null, created_by_email: null,
+}
+const card: WorkspaceAccount = {
+  ...wallet, id: 'card', name: 'Visa', account_type: 'credit_card', balance: -124.55,
+  credit_limit: 745, billing_day: 5, payment_due_day: 23,
+}
+const payment: WorkspaceTransaction = {
+  id: 'payment', ledger_id: 'travel', ledger_name: 'Travel', created_by_user_id: null, created_by_email: null,
+  tx_index: 0, tx_type: 'transfer', amount: 75.45, happened_at: new Date(2031, 2, 6).toISOString(),
+  note: 'Repayment', category_name: null, category_kind: null, account_name: null,
+  from_account_id: 'wallet', from_account_name: 'Wallet', to_account_id: 'card', to_account_name: 'Visa',
+  tags: null, tags_list: [], attachments: null, last_change_id: 1,
+}
+const statement = computeCreditCardStatementFromRows({
+  accountSyncId: 'card', initialBalance: 0, billingDay: 5, paymentDueDay: 23, now: new Date(2031, 2, 25),
+  transactions: [
+    { account_id: 'card', tx_type: 'expense', amount: 200, happened_at: new Date(2031, 1, 10).toISOString() },
+    payment,
+  ],
+})!
+
+describe('资产金额隐私', () => {
+  it('隐藏分币种总额、构成、组小计、已隐藏账户、信用卡应还和还款金额', () => {
+    const render = (hideAmounts: boolean) => renderToStaticMarkup(
+      <LocaleProvider dictionaries={dictionaries}>
+        <AccountsPanel
+          hideAmounts={hideAmounts} canManage form={accountDefaults()}
+          rows={[wallet, card, { ...wallet, id: 'old', name: 'Old', currency: 'USD', balance: 98.72, hidden: true }]}
+          creditStatements={{ card: statement }}
+          onFormChange={vi.fn()} onEdit={vi.fn()} onSave={vi.fn()} onReset={vi.fn()}
+        />
+      </LocaleProvider>,
+    )
+    const visible = render(false)
+    const hidden = render(true)
+    for (const value of ['511.23', '523.55', '12.32', '98.72', '745.00', '124.55', '200.00', '75.45', '620.45', 'conic-gradient']) {
+      expect(visible).toContain(value)
+      expect(hidden).not.toContain(value)
+    }
+    expect(hidden).toContain('••••••')
+    expect(hidden).toContain('Wallet')
+    expect(hidden).toContain('Visa')
+    expect(hidden).not.toMatch(/width:[^"]*%|>\d+(?:\.\d+)?%/)
+  })
+
+  it.each([wallet, card])('账户详情 $name 使用当前用户的隐藏设置，覆盖流水和信用卡分配输入框', (account) => {
+    const render = (hidden: boolean) => {
+      vi.stubGlobal('localStorage', { getItem: (key: string) => hidden && key === 'beecount.hideAmounts:owner' ? '1' : null })
+      return renderToStaticMarkup(
+        <LocaleProvider dictionaries={dictionaries}>
+          <AccountDetailDialog account={account} creditStatement={statement}
+            scope="all" onScopeChange={vi.fn()} onClose={vi.fn()} onLoadMore={vi.fn()}
+            transactions={[payment]} total={1} offset={1} tags={[]} loading={false} />
+        </LocaleProvider>,
+      )
+    }
+    const visible = render(false)
+    const hidden = render(true)
+    const values = account === card
+      ? ['124.55', '200.00', '745.00', '620.45', '16.7%', 'value="75.45"']
+      : ['511.23', '523.55', '12.32']
+    for (const value of [...values, '75.45']) {
+      expect(visible).toContain(value)
+      expect(hidden).not.toContain(value)
+    }
+    expect(hidden).toContain('••••••')
+    expect(hidden).toContain('Repayment')
+  })
+})

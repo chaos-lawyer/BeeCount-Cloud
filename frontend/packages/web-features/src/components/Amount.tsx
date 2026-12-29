@@ -48,6 +48,7 @@ const TONE_CLASS: Record<AmountTone, string> = {
 }
 
 type AmountProps = {
+  masked?: boolean
   value: number | null | undefined
   currency?: string | null
   compact?: boolean
@@ -75,6 +76,7 @@ type AmountProps = {
 }
 
 export function Amount({
+  masked = false,
   value,
   currency,
   compact = true,
@@ -96,11 +98,11 @@ export function Amount({
   const chinese = locale.startsWith('zh')
   const wanUnit = t('common.unit.10k')
 
-  const text = renderAmount({ value, currency, compact, showCurrency, sign, chinese, wanUnit })
+  const text = masked ? '••••••' : renderAmount({ value, currency, compact, showCurrency, sign, chinese, wanUnit })
   const classes = [
     'font-mono tabular-nums',
     SIZE_CLASS[size],
-    TONE_CLASS[tone],
+    TONE_CLASS[masked ? 'default' : tone],
     bold ? 'font-bold' : '',
     className || ''
   ]
@@ -110,7 +112,7 @@ export function Amount({
   // "上下翻页":只在显式开启 + 允许动效 + 是有限数值时启用,否则渲染静态文本。
   const reduceMotion = useReducedMotion()
   const numeric = typeof value === 'number' && Number.isFinite(value)
-  const shouldRoll = animate && !reduceMotion && numeric
+  const shouldRoll = !masked && animate && !reduceMotion && numeric
 
   if (shouldRoll) {
     return (
