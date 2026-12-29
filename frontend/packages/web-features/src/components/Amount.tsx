@@ -13,7 +13,7 @@ import { formatBalanceCompact } from '../format'
  *   英文区阅读习惯的写法(见 #英文金额统计 issue)。
  * - `compact={false}` 时回退到千分号两位小数完整格式（比如详情页、表格合计行）。
  * - `sign`：`'none'`（默认）直接展示；`'positive'` 强制 + / -；`'negative'` 只在负值加 -。
- * - `tone`：`'default' | 'positive' | 'negative' | 'muted'`，语义色。
+ * - `tone`：`'default' | 'positive' | 'negative' | 'muted' | 'inherit'`，语义色。
  * - `showCurrency`：是否在数字前展示币种符号（默认不展示，避免和 pill / 分组标题重复）。
  * - `size`：预设字号。业务不直接指定 tailwind text-\* 以免各处分散。
  *
@@ -22,7 +22,7 @@ import { formatBalanceCompact } from '../format'
  *   <Amount value={-980} tone="negative" />           → -980.00
  *   <Amount value={0} compact={false} showCurrency /> → ¥0.00
  */
-export type AmountTone = 'default' | 'positive' | 'negative' | 'muted'
+export type AmountTone = 'default' | 'positive' | 'negative' | 'muted' | 'inherit'
 export type AmountSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '3xl' | '4xl'
 
 const SIZE_CLASS: Record<AmountSize, string> = {
@@ -44,10 +44,12 @@ const TONE_CLASS: Record<AmountTone, string> = {
   default: 'text-foreground',
   positive: 'text-income',
   negative: 'text-expense',
-  muted: 'text-muted-foreground'
+  muted: 'text-muted-foreground',
+  inherit: 'text-inherit'
 }
 
 type AmountProps = {
+  masked?: boolean
   value: number | null | undefined
   currency?: string | null
   compact?: boolean
@@ -75,6 +77,7 @@ type AmountProps = {
 }
 
 export function Amount({
+  masked = false,
   value,
   currency,
   compact = true,
@@ -96,11 +99,11 @@ export function Amount({
   const chinese = locale.startsWith('zh')
   const wanUnit = t('common.unit.10k')
 
-  const text = renderAmount({ value, currency, compact, showCurrency, sign, chinese, wanUnit })
+  const text = masked ? '••••••' : renderAmount({ value, currency, compact, showCurrency, sign, chinese, wanUnit })
   const classes = [
     'font-mono tabular-nums',
     SIZE_CLASS[size],
-    TONE_CLASS[tone],
+    TONE_CLASS[masked ? 'default' : tone],
     bold ? 'font-bold' : '',
     className || ''
   ]
@@ -110,7 +113,7 @@ export function Amount({
   // "上下翻页":只在显式开启 + 允许动效 + 是有限数值时启用,否则渲染静态文本。
   const reduceMotion = useReducedMotion()
   const numeric = typeof value === 'number' && Number.isFinite(value)
-  const shouldRoll = animate && !reduceMotion && numeric
+  const shouldRoll = !masked && animate && !reduceMotion && numeric
 
   if (shouldRoll) {
     return (

@@ -45,6 +45,8 @@ export const generalAccountIcons: readonly AccountBrand[] = [
   {"key": "meal", "chinese": "饭卡", "traditional": "飯卡", "english": "Meal card", "aliases": ["餐卡", "食堂卡", "食堂饭卡", "食堂飯卡", "餐饮卡", "餐飲卡", "餐费卡", "餐費卡", "饭票", "飯票", "膳食卡", "canteen card"]},
   {"key": "haircut", "chinese": "理发", "traditional": "理髮", "english": "Haircut", "aliases": ["理发卡", "理髮卡", "理发会员卡", "理髮會員卡", "美发会员卡", "美髮會員卡", "美发", "美髮", "剪发", "剪髮", "发廊", "髮廊", "发型屋", "髮型屋", "barber", "barbershop", "hair salon"]},
   {"key": "transit", "chinese": "公交卡", "traditional": "公車卡", "english": "Transit card", "aliases": ["交通卡", "地铁卡", "地鐵卡", "捷运卡", "捷運卡", "乘车卡", "乘車卡", "公交一卡通", "交通一卡通", "公交月票", "悠游卡", "悠遊卡", "八达通", "八達通", "bus card", "metro card", "transport card", "transit pass"]},
+  {"key": "medical", "chinese": "医疗卡", "traditional": "醫療卡", "english": "Medical card", "aliases": ["医保卡", "醫保卡", "健保卡", "就诊卡", "就診卡", "诊疗卡", "診療卡", "门诊卡", "門診卡", "就医卡", "就醫卡", "医院卡", "醫院卡", "医疗储值卡", "醫療儲值卡", "医疗充值卡", "醫療充值卡", "医院充值卡", "醫院儲值卡", "health card", "health insurance card", "medical insurance card", "hospital card"]},
+  {"key": "laundry", "chinese": "洗衣卡", "traditional": "洗衣卡", "english": "Laundry card", "aliases": ["干洗卡", "乾洗卡", "洗衣店", "干洗店", "乾洗店", "洗衣充值卡", "洗衣储值卡", "洗衣儲值卡", "洗衣会员卡", "洗衣會員卡", "洗衣店会员卡", "洗衣店會員卡", "干洗店会员卡", "乾洗店會員卡", "laundromat card", "dry cleaning card", "dry-cleaning card", "laundry pass"]},
   {"key": "topup", "chinese": "充值卡", "traditional": "儲值卡", "english": "Top-up card", "aliases": ["储值卡", "预付卡", "預付卡", "充值余额", "儲值餘額", "话费卡", "話費卡", "prepaid card", "top up card", "recharge card"]},
   {"key": "gift", "chinese": "礼品卡", "traditional": "禮品卡", "english": "Gift card", "aliases": ["礼物卡", "禮物卡", "礼券", "禮券", "礼金卡", "禮金卡", "gift voucher"]},
   {"key": "shopping", "chinese": "购物卡", "traditional": "購物卡", "english": "Shopping card", "aliases": ["超市卡", "商场卡", "商場卡", "百货卡", "百貨卡", "store card", "supermarket card"]},
@@ -53,7 +55,13 @@ export const generalAccountIcons: readonly AccountBrand[] = [
   {"key": "parking", "chinese": "停车卡", "traditional": "停車卡", "english": "Parking pass", "aliases": ["停车费", "停車費", "停车场", "停車場", "停车月卡", "停車月卡", "车位卡", "車位卡", "parking card"]},
 ]
 
-export const accountBrands = [...generalAccountIcons, ...accountBanks, ...serviceBrands]
+export const accountBrands: readonly AccountBrand[] = [
+  // Cash is a manual choice. The account type already provides its default.
+  {"key": "cash", "chinese": "现金", "traditional": "現金", "english": "Cash", "aliases": []},
+  ...generalAccountIcons,
+  ...accountBanks,
+  ...serviceBrands,
+]
 
 export function getAccountBrand(key?: string | null) {
   return accountBrands.find((brand) => brand.key === key)
@@ -102,5 +110,7 @@ export function resolveAccountBrand(type: string, name?: string, bankName?: stri
 }
 
 export function accountBrandIconUrl(key: string): string {
-  return `/icons/account/brands/${key}.webp`
+  // The installed PWA uses cache-first for public images.
+  const version = key === 'cash' || generalAccountIcons.some(icon => icon.key === key) ? '?v=lucide1' : ''
+  return `/icons/account/brands/${key}.webp${version}`
 }

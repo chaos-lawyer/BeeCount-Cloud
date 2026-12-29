@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react'
-import { AlertTriangle } from 'lucide-react'
+import { AlertTriangle, ChevronDown, Plus } from 'lucide-react'
 
 import {
   Button,
@@ -23,9 +23,11 @@ import {
 import type { AccountGroups, ReadAccount, SystemAccountGroup } from '@beecount/api-client'
 
 import { Amount } from '../components/Amount'
+import { ResourceCardMenu } from '../components/ResourceCardMenu'
+import { AmountVisibilityButton, useDialogAmounts } from '../components/AmountVisibility'
 import { CurrencySelectorTrigger } from '../components/CurrencySelector'
 import type { AccountForm } from '../forms'
-import { accountDefaults, switchAccountFormType } from '../forms'
+import { accountDefaults, accountGroupId, switchAccountFormType } from '../forms'
 import {
   accountBalance,
   creditCardAmounts,
@@ -57,11 +59,11 @@ export type AssetSection = {
 }
 
 type MobileStyleAssetsProps = {
+  hideAmounts: boolean
   /** 按币种切分后的汇总(每币种各自 summary + 构成饼图)。单币种时只有 1 条。 */
   byCurrency: CurrencyBucket[]
   /** 资产列表每组直接展示账户卡片，小计按币种拆分。 */
   listGroups: AssetSection[]
-  groupManagement?: ReactNode
   /** 账户隐藏(issue #240):已隐藏的账户原始行,渲染在所有在用分组之后的
    *  「已隐藏」折叠分区里;不参与 byCurrency/listGroups 的分组展示。 */
   hiddenRows: ReadAccount[]
@@ -69,12 +71,11 @@ type MobileStyleAssetsProps = {
   onEdit: (row: ReadAccount) => void
   onDelete?: (row: ReadAccount) => void
   onAdjustBalance?: (row: ReadAccount) => void
-  /** 点卡片（非编辑/删除按钮）：外层用来打开"账户详情+交易列表"弹窗。 */
+  onNewTransaction?: (row: ReadAccount) => void
+  /** 点卡片（非操作按钮）：外层用来打开账户详情。 */
   onClickAccount?: (row: ReadAccount) => void
-  /** "新建账户"按钮回调 — 渲染在 stats 卡片下方,跟分组列表之间。 */
-  onCreate?: () => void
   /** true 时跳过多币种「每币种一张卡」网格区(折算汇总视图接管了多币种展示);
-   *  账户列表/新建按钮等其余内容照常。缺省 false —— 其它调用方零影响。 */
+   *  账户列表等其余内容照常。缺省 false —— 其它调用方零影响。 */
   hideCurrencyCards?: boolean
   /** 账户隐藏(issue #240):底部「已隐藏」分区里,每张隐藏卡的快捷「恢复」
    *  按钮回调(不经编辑弹窗,直接 PATCH hidden=false)。不传则不渲染该按钮。 */
@@ -85,16 +86,16 @@ type MobileStyleAssetsProps = {
 
 /** 资产概览、可折叠的分组和独立的已隐藏账户区域。 */
 function MobileStyleAssets({
+  hideAmounts,
   byCurrency,
   listGroups,
-  groupManagement,
   hiddenRows,
   canManage,
   onEdit,
   onDelete,
   onAdjustBalance,
   onClickAccount,
-  onCreate,
+  onNewTransaction,
   hideCurrencyCards = false,
   onRestore,
   creditStatements
@@ -116,30 +117,21 @@ function MobileStyleAssets({
     <div className="space-y-4">
       {/* 第一行的资产概览(单币种 hero+饼图 / 多币种每币种一张卡)。
           hideCurrencyCards=true 时整块跳过 —— 上层资产页统一用「折算汇总卡」
-          接管净值/资产负债/构成展示(单币种亦然),这里只剩账户列表 + 新建按钮,
+          接管净值/资产负债/构成展示(单币种亦然),这里只展示账户列表,
           避免与汇总卡重复出 hero / 构成。缺省 false 时维持原样(其它调用方零影响)。 */}
       {hideCurrencyCards ? null : multiCurrency ? (
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {byCurrency.map((entry) => (
-            <CurrencyAssetCard key={entry.currency} entry={entry} />
+            <CurrencyAssetCard key={entry.currency} entry={entry} hideAmounts={hideAmounts} />
           ))}
         </div>
       ) : single ? (
         <div className="grid gap-3 lg:grid-cols-[1.1fr_1fr]">
-          <AssetsSummaryHero summary={single.summary} currency={single.currency} />
-          <AssetsCompositionMini
+          <AssetsSummaryHero hideAmounts={hideAmounts} summary={single.summary} currency={single.currency} />
+          {!hideAmounts && <AssetsCompositionMini
             groups={single.groups}
             currency={single.currency}
-          />
-        </div>
-      ) : null}
-
-      {onCreate ? (
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          {groupManagement}
-          <Button size="sm" disabled={!canManage} onClick={onCreate}>
-            {t('accounts.button.create')}
-          </Button>
+          />}
         </div>
       ) : null}
 
@@ -147,15 +139,15 @@ function MobileStyleAssets({
         {listGroups.map((group) => {
           const isCollapsed = collapsed.has(group.id)
           return (
-            <section key={group.id} className="overflow-hidden rounded-2xl border border-border/50 bg-card/60">
+            <section key={group.id} className="space-y-1">
               <button
                 type="button"
                 aria-expanded={!isCollapsed}
                 onClick={() => toggle(group.id)}
-                className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-muted/20"
+                className="flex min-h-9 w-full flex-wrap items-center justify-between gap-2 rounded-lg py-1 text-left transition-colors hover:bg-muted/60"
               >
                 <span className="flex min-w-0 items-center gap-2.5">
-                  <AccountGroupIcon preset={group.preset} icon={group.icon} size={26} />
+                  <AccountGroupIcon preset={group.preset} icon={group.icon} size={22} />
                   <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                     <span className="break-all text-[15px] font-semibold">{group.name}</span>
                     <span className="rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
@@ -168,24 +160,25 @@ function MobileStyleAssets({
                     ) : null}
                   </span>
                 </span>
-                <span className="flex shrink-0 items-center gap-3">
+                <span className="ml-auto flex min-w-0 max-w-full items-center gap-2 [overflow-wrap:anywhere]">
                   <span className="flex flex-col items-end gap-0.5">
                     {group.subtotals.map(({ currency, value }) => (
                       <span key={currency} className="flex items-baseline gap-1.5">
                         {multiCurrency ? <span className="text-xs text-muted-foreground">{currency}</span> : null}
-                        <Amount value={value} size={group.subtotals.length > 1 ? 'md' : 'xl'} bold
+                        <Amount masked={hideAmounts} value={value} size={group.subtotals.length > 1 ? 'md' : 'lg'} bold
                           tone={value < 0 ? 'negative' : 'default'} />
                       </span>
                     ))}
                   </span>
-                  <span className={`text-xl text-muted-foreground transition-transform ${isCollapsed ? '' : 'rotate-90'}`}
-                    aria-hidden>›</span>
+                  <ChevronDown size={16} aria-hidden
+                    className={`shrink-0 text-muted-foreground transition-transform ${isCollapsed ? '-rotate-90' : ''}`} />
                 </span>
               </button>
               {!isCollapsed ? (
-                <div className="grid gap-2 p-3 pt-0 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
                   {group.rows.map((row) => (
                     <BankCardTile
+                      hideAmounts={hideAmounts}
                       key={row.id}
                       row={row}
                       isLiability={LIABILITY_TYPES.has(row.account_type || '')}
@@ -193,6 +186,7 @@ function MobileStyleAssets({
                       onEdit={() => onEdit(row)}
                       onDelete={onDelete ? () => onDelete(row) : undefined}
                       onAdjustBalance={onAdjustBalance ? () => onAdjustBalance(row) : undefined}
+                      onNewTransaction={onNewTransaction ? () => onNewTransaction(row) : undefined}
                       onClick={onClickAccount ? () => onClickAccount(row) : undefined}
                       creditStatement={creditStatements?.[row.id] ?? null}
                     />
@@ -207,6 +201,7 @@ function MobileStyleAssets({
       {/* 账户隐藏(issue #240):所有在用分组之后,「已隐藏」折叠分区(默认折叠)。
           净资产/资产构成(上面的 hero + 饼图)已按 D1 用全量 rows 计算,不受此分区影响。 */}
       <HiddenAccountsSection
+        hideAmounts={hideAmounts}
         rows={hiddenRows}
         onDelete={onDelete}
         canManage={canManage}
@@ -225,6 +220,7 @@ function MobileStyleAssets({
  * 「恢复」按钮直接 PATCH hidden=false 回到在用分区(不经编辑弹窗)。
  */
 function HiddenAccountsSection({
+  hideAmounts,
   rows,
   canManage,
   onEdit,
@@ -233,6 +229,7 @@ function HiddenAccountsSection({
   onRestore,
   onClickAccount
 }: {
+  hideAmounts: boolean
   rows: ReadAccount[]
   canManage: boolean
   onEdit: (row: ReadAccount) => void
@@ -259,6 +256,7 @@ function HiddenAccountsSection({
     <div className="overflow-hidden rounded-2xl border border-dashed border-border/50 bg-muted/10">
       <button
         type="button"
+        aria-expanded={!collapsed}
         onClick={() => setCollapsed((prev) => !prev)}
         className="flex w-full items-center justify-between gap-3 px-5 py-3 text-left transition-colors hover:bg-muted/20"
       >
@@ -269,6 +267,7 @@ function HiddenAccountsSection({
           <div className="flex flex-col items-end gap-0.5">
             {subtotals.map(([cur, value]) => (
               <Amount
+                masked={hideAmounts}
                 key={cur}
                 value={value}
                 currency={cur}
@@ -293,7 +292,7 @@ function HiddenAccountsSection({
           {sortedRows.map((row) => (
             <div
               key={row.id}
-              className="flex items-center justify-between gap-3 px-5 py-2.5 opacity-70 transition-opacity hover:opacity-100"
+              className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 opacity-80 transition-opacity hover:opacity-100"
             >
               <button
                 type="button"
@@ -311,37 +310,22 @@ function HiddenAccountsSection({
                   </span>
                 ) : null}
               </button>
-              <div className="flex max-w-[62%] flex-wrap items-center justify-end gap-2">
+              <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
                 <Amount
+                  masked={hideAmounts}
                   value={accountBalance(row)}
                   currency={row.currency || 'CNY'}
                   size="sm"
                   className="text-muted-foreground"
                 />
-                {onAdjustBalance ? (
-                  <button
-                    type="button"
-                    disabled={!canManage}
-                    onClick={() => onAdjustBalance(row)}
-                    className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline disabled:pointer-events-none disabled:opacity-40"
-                  >
-                    {t('accounts.button.adjustBalance')}
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  disabled={!canManage}
-                  onClick={() => onEdit(row)}
-                  className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline disabled:pointer-events-none disabled:opacity-40"
-                >
-                  {t('common.edit')}
-                </button>
-                {onDelete ? (
-                  <button type="button" disabled={!canManage} onClick={() => onDelete(row)}
-                    className="text-xs text-destructive hover:underline disabled:opacity-40">
-                    {t('common.delete')}
-                  </button>
-                ) : null}
+                {canManage && (
+                  <ResourceCardMenu
+                    name={row.name}
+                    onAdjustBalance={onAdjustBalance ? () => onAdjustBalance(row) : undefined}
+                    onEdit={() => onEdit(row)}
+                    onDelete={onDelete ? () => onDelete(row) : undefined}
+                  />
+                )}
                 {onRestore ? (
                   <button
                     type="button"
@@ -366,42 +350,38 @@ function HiddenAccountsSection({
  * 区别在于不接 period income/expense，只展示 account 聚合后的静态净值。
  */
 function AssetsSummaryHero({
+  hideAmounts,
   summary,
   currency
 }: {
+  hideAmounts: boolean
   summary: AssetSummary
   currency: string
 }) {
   const t = useT()
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-primary/30">
-      <div
-        className="pointer-events-none absolute inset-0 bg-gradient-to-br from-primary/20 via-primary/5 to-transparent"
-        aria-hidden
-      />
-      <div
-        className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-primary/25 blur-3xl"
-        aria-hidden
-      />
-      <div className="relative p-6">
-        <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">
+    <div className="rounded-xl border border-border bg-card">
+      <div className="p-5">
+        <div className="text-xs font-medium text-muted-foreground">
           {t('accounts.netWorth')}
         </div>
         <Amount
+          masked={hideAmounts}
           value={summary.netWorth}
           currency={currency}
-          size="4xl"
+          size="2xl"
           bold
           showCurrency
-          tone={summary.netWorth >= 0 ? 'positive' : 'negative'}
-          className="mt-2 block font-black tracking-tight"
+          tone={summary.netWorth < 0 ? 'negative' : 'default'}
+          className="mt-1 block tracking-tight"
         />
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 px-3 py-2">
-            <div className="text-[10px] uppercase tracking-wider text-emerald-600/80 dark:text-emerald-400/80">
+        <div className="mt-4 grid grid-cols-2 gap-3 border-t pt-3">
+          <div className="min-w-0 [overflow-wrap:anywhere]">
+            <div className="text-xs text-muted-foreground">
               {t('accounts.assets')}
             </div>
             <Amount
+              masked={hideAmounts}
               value={summary.assetTotal}
               currency={currency}
               size="xl"
@@ -411,11 +391,12 @@ function AssetsSummaryHero({
               className="mt-0.5 block"
             />
           </div>
-          <div className="rounded-xl border border-rose-500/30 bg-rose-500/5 px-3 py-2">
-            <div className="text-[10px] uppercase tracking-wider text-rose-600/80 dark:text-rose-400/80">
+          <div className="min-w-0 [overflow-wrap:anywhere]">
+            <div className="text-xs text-muted-foreground">
               {t('accounts.liabilities')}
             </div>
             <Amount
+              masked={hideAmounts}
               value={Math.abs(summary.liabilityTotal)}
               currency={currency}
               size="xl"
@@ -486,11 +467,11 @@ export function AssetsCompositionMini({
     <div
       className={
         embedded
-          ? 'px-5 pb-5'
-          : 'overflow-hidden rounded-2xl border border-border/50 bg-card/80 p-5'
+          ? 'px-0 pb-1'
+          : 'overflow-hidden rounded-xl border border-border bg-card p-5'
       }
     >
-      <div className="mb-3 text-[10px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">
+      <div className="mb-3 text-xs font-medium text-muted-foreground">
         {title ?? t('accounts.composition')}
       </div>
       {negativeAssets < 0 ? <p className="mb-2 text-[11px] text-muted-foreground">
@@ -500,9 +481,9 @@ export function AssetsCompositionMini({
           {t('accounts.empty.noData')}
         </div>
       ) : (
-        <div className="flex items-center gap-5">
+        <div className="flex flex-wrap items-center gap-4">
           {/* 环 */}
-          <div className="relative h-36 w-36 shrink-0">
+          <div className="relative mx-auto h-36 w-36 shrink-0">
             <div
               className="absolute inset-0 rounded-full"
               style={{ background: gradient }}
@@ -511,7 +492,7 @@ export function AssetsCompositionMini({
             {/* 内白（跟随卡片背景）掏出甜甜圈 */}
             <div className="absolute inset-[18%] rounded-full bg-card" aria-hidden />
             <div className="absolute inset-0 flex flex-col items-center justify-center">
-              <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
+              <div className="max-w-[4.5rem] text-center text-[10px] leading-3 text-muted-foreground">
                 {t('accounts.positiveAssets')}
               </div>
               <div className="mt-0.5 flex items-baseline gap-0.5">
@@ -529,18 +510,22 @@ export function AssetsCompositionMini({
             </div>
           </div>
           {/* legend */}
-          <ul className="min-w-0 flex-1 space-y-1.5">
+          <ul className="grid min-w-0 flex-1 basis-36 gap-x-8 gap-y-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr))]">
             {data.map((d) => {
               const pct = assetTotal > 0 ? (d.value / assetTotal) * 100 : 0
               return (
-                <li key={d.type} className="flex items-center gap-2 text-xs">
+                <li key={d.type} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 text-xs">
                   <span
                     className="h-2.5 w-2.5 shrink-0 rounded-sm"
                     style={{ background: d.color }}
                   />
-                  <span className="flex-1 truncate">{d.label}</span>
+                  <span className="truncate">{d.label}</span>
                   <span className="font-mono tabular-nums text-muted-foreground">
                     {pct.toFixed(1)}%
+                  </span>
+                  <span className="col-span-2 col-start-2 font-medium tabular-nums [overflow-wrap:anywhere]">
+                    {approx && <span className="mr-1 text-muted-foreground">≈</span>}
+                    <Amount value={d.value} currency={currency} showCurrency={showCurrency} compact={false} size="sm" />
                   </span>
                 </li>
               )
@@ -553,8 +538,7 @@ export function AssetsCompositionMini({
 }
 
 /**
- * 单个账户的"银行卡"风格卡片：渐变底 + 装饰花纹。布局对齐 mobile
- * `_AccountCard`：
+ * 账户单元格。按类型展示账户信息与金额。
  *  - 顶部：类型图标 + 账户名（含交易笔数）+ 不计入 pill + 币种 pill + 操作入口。
  *  - 正文：全账户统一流水模型
  *      - 信用卡：账期应还 / 额度 / 欠款或溢缴。
@@ -569,6 +553,7 @@ type AccountStats = {
 }
 
 function BankCardTile({
+  hideAmounts,
   row,
   isLiability,
   canManage,
@@ -576,8 +561,10 @@ function BankCardTile({
   onAdjustBalance,
   onDelete,
   onClick,
+  onNewTransaction,
   creditStatement
 }: {
+  hideAmounts: boolean
   row: ReadAccount & AccountStats
   isLiability: boolean
   canManage: boolean
@@ -585,6 +572,7 @@ function BankCardTile({
   onAdjustBalance?: () => void
   onDelete?: () => void
   onClick?: () => void
+  onNewTransaction?: () => void
   creditStatement?: CreditCardStatement | null
 }) {
   const t = useT()
@@ -620,52 +608,51 @@ function BankCardTile({
     row.payment_due_day >= 1 &&
     row.payment_due_day <= 31
 
+  const showRecord = !!onNewTransaction && !row.hidden
   return (
-    <div
-      className={`group relative min-h-[144px] rounded-xl border border-border/70 bg-card text-card-foreground shadow-sm transition-colors hover:border-border ${
-        onClick ? 'cursor-pointer' : ''
+    <article
+      className={`flex min-w-0 flex-col gap-4 rounded-[14px] border border-border bg-card p-4 text-card-foreground transition-shadow ${
+        onClick ? 'cursor-pointer hover:shadow-sm focus-within:shadow-sm' : ''
       }`}
-      style={{ aspectRatio: '16 / 11', minHeight: creditStatement ? '12rem' : undefined }}
       onClick={onClick}
     >
-      <div className="relative flex h-full flex-col gap-2.5 p-3.5">
-        {/* 顶部：类型图标 + 账户名 + 不计入 pill + 币种 pill */}
-        <div className="flex items-center gap-2">
-          <AccountIcon type={accountType} name={row.name} bankName={row.bank_name} brandIcon={row.brand_icon} size={36} />
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-semibold leading-tight">
+      <div className="flex items-center gap-2.5">
+        <AccountIcon type={accountType} name={row.name} bankName={row.bank_name} brandIcon={row.brand_icon} size={36} />
+        <div className="min-w-0 flex-1">
+          {onClick ? (
+            <button type="button" title={row.name} className="block max-w-full truncate text-left text-sm font-semibold hover:underline">
               {row.name}
-            </div>
-            {typeof row.tx_count === 'number' ? (
-              <div className="text-[9px] leading-tight text-muted-foreground tabular-nums">
-                {row.tx_count} {t('home.topAccounts.countUnit')}
-              </div>
-            ) : null}
+            </button>
+          ) : (
+            <div className="truncate text-sm font-semibold">{row.name}</div>
+          )}
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums text-muted-foreground">
+            <span>{currency}</span>
+            {typeof row.tx_count === 'number' && <span>{row.tx_count} {t('home.topAccounts.countUnit')}</span>}
+            {!isCountedInTotal(row) && <span>{t('accounts.excludeFromTotal.badge')}</span>}
           </div>
-          {!isCountedInTotal(row) ? (
-            <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-muted-foreground text-[9px] font-semibold">
-              {t('accounts.excludeFromTotal.badge')}
-            </span>
-          ) : null}
-          <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-muted-foreground text-[9px] font-semibold tracking-wider">
-            {currency}
-          </span>
         </div>
+        {canManage && (
+          <ResourceCardMenu name={row.name} onAdjustBalance={onAdjustBalance} onEdit={onEdit} onDelete={onDelete} />
+        )}
+      </div>
 
-        {/* 正文：按类型切换布局 */}
+      <div className="flex min-w-0 flex-1 flex-col [overflow-wrap:anywhere]">
         {isLoan ? (
           <div className="mt-auto">
-            <div className="text-[9px] uppercase tracking-[0.15em] text-muted-foreground">
+            <div className="text-[11px] font-medium text-muted-foreground">
               {loanOverpayment
                 ? t('accounts.loan.overpayment')
                 : t('accounts.bankcard.currentOwed')}
             </div>
             <Amount
+              masked={hideAmounts}
               value={loanDisplayValue}
               currency={currency}
               showCurrency
               bold
-              className="mt-0.5 block text-[18px] leading-tight text-card-foreground"
+              size="2xl"
+              className="mt-0.5 block leading-tight"
             />
           </div>
         ) : isCreditCard ? (
@@ -673,7 +660,7 @@ function BankCardTile({
             {!hasBillingDay ? (
               <div
                 role="status"
-                className="flex items-center justify-between gap-1.5 rounded-md border border-amber-200/90 bg-amber-300/95 px-2 py-1 text-[10px] font-medium text-amber-950 shadow-sm"
+                className="flex items-center justify-between gap-1.5 rounded-md bg-amber-500/15 px-2 py-1 text-[11px] font-medium text-amber-800 dark:text-amber-300"
               >
                 <span className="flex min-w-0 items-center gap-1 truncate font-semibold">
                   <AlertTriangle className="h-3 w-3 shrink-0" />
@@ -686,16 +673,16 @@ function BankCardTile({
                       event.stopPropagation()
                       onEdit()
                     }}
-                    className="shrink-0 rounded bg-amber-950/90 px-1.5 py-0.5 text-[10px] font-semibold text-amber-50 transition-colors hover:bg-amber-950"
+                    className="shrink-0 rounded px-1.5 py-1 text-[11px] font-semibold underline underline-offset-2 hover:bg-amber-500/20"
                   >
                     {t('accounts.credit.statement.goSetBillingDay')} ›
                   </button>
                 ) : null}
               </div>
             ) : creditStatement ? (
-              <div className="flex items-end justify-between gap-2">
+              <div className="flex flex-wrap items-end justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1 text-[9px] uppercase tracking-[0.12em] text-muted-foreground">
+                  <div className="flex items-center gap-1 text-[11px] uppercase tracking-[0.12em] text-muted-foreground">
                     <span>{t('accounts.credit.allocation.remaining')}</span>
                     <span className="text-muted-foreground">
                       {formatCreditCycleRange(creditStatement.cycle)}
@@ -707,22 +694,25 @@ function BankCardTile({
                     </span>
                   ) : (
                     <Amount
+                      masked={hideAmounts}
                       value={creditStatement.remainingDue}
                       currency={currency}
                       showCurrency
                       bold
-                      className="mt-0.5 block text-[15px] leading-tight text-card-foreground"
+                      size="xl"
+                      className="mt-0.5 block leading-tight"
                     />
                   )}
-                  <div className="mt-0.5 text-[10px] tabular-nums text-muted-foreground">
+                  <div className="mt-0.5 text-[11px] tabular-nums text-muted-foreground">
                     {t('accounts.credit.allocation.amounts', {
-                      billed: creditStatement.statementDue.toFixed(2), paid: creditStatement.appliedPayment.toFixed(2),
+                      billed: hideAmounts ? '••••••' : creditStatement.statementDue.toFixed(2),
+                      paid: hideAmounts ? '••••••' : creditStatement.appliedPayment.toFixed(2),
                     })}
                   </div>
                 </div>
                 {creditStatement.cycle.daysUntilDue !== null && !creditStatement.isPaidOff ? (
                   <span
-                    className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-semibold tabular-nums ${
+                    className={`shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums ${
                       creditStatement.cycle.daysUntilDue <= 3 && !creditStatement.isPaidOff
                         ? 'bg-rose-500/80 text-white ring-1 ring-white/40'
                         : 'bg-muted text-muted-foreground'
@@ -742,7 +732,7 @@ function BankCardTile({
                       event.stopPropagation()
                       onEdit()
                     }}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-200/90 bg-amber-300/95 px-1.5 py-0.5 text-[9px] font-semibold text-amber-950 shadow-sm transition-colors hover:bg-amber-200 disabled:opacity-60"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300 transition-colors hover:bg-amber-500/25 disabled:opacity-60"
                   >
                     <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
                     <span>{t('accounts.credit.statement.cardMissingPaymentDueDay')}</span>
@@ -752,7 +742,7 @@ function BankCardTile({
             ) : !hasPaymentDueDay ? (
               <div
                 role="status"
-                className="flex items-center justify-between gap-1.5 rounded-md border border-amber-200/90 bg-amber-300/95 px-2 py-1 text-[10px] font-medium text-amber-950 shadow-sm"
+                className="flex items-center justify-between gap-1.5 rounded-md bg-amber-500/15 px-2 py-1 text-[11px] font-medium text-amber-800 dark:text-amber-300"
               >
                 <span className="flex min-w-0 items-center gap-1 truncate font-semibold">
                   <AlertTriangle className="h-3 w-3 shrink-0" />
@@ -765,7 +755,7 @@ function BankCardTile({
                       event.stopPropagation()
                       onEdit()
                     }}
-                    className="shrink-0 rounded bg-amber-950/90 px-1.5 py-0.5 text-[10px] font-semibold text-amber-50 transition-colors hover:bg-amber-950"
+                    className="shrink-0 rounded px-1.5 py-1 text-[11px] font-semibold underline underline-offset-2 hover:bg-amber-500/20"
                   >
                     {t('accounts.credit.statement.goSetPaymentDueDay')} ›
                   </button>
@@ -775,16 +765,19 @@ function BankCardTile({
             {ccLimit !== null ? (
               <div className="grid grid-cols-3 gap-1 rounded-md bg-muted/60 px-2 py-1.5 ">
                 <StatCell
+                  hideAmounts={hideAmounts}
                   label={t('accounts.field.creditLimit')}
                   value={ccLimit}
                   currency={currency}
                 />
                 <StatCell
+                  hideAmounts={hideAmounts}
                   label={t(ccLabel)}
                   value={ccDisplay}
                   currency={currency}
                 />
                 <StatCell
+                  hideAmounts={hideAmounts}
                   label={t('accounts.bankcard.creditAvailable')}
                   value={ccAvailable as number}
                   currency={currency}
@@ -792,21 +785,24 @@ function BankCardTile({
               </div>
             ) : !creditStatement ? (
               <div>
-                <div className="text-[9px] uppercase tracking-[0.15em] text-muted-foreground">
+                <div className="text-[11px] font-medium text-muted-foreground">
                   {t(ccLabel)}
                 </div>
                 <Amount
+                  masked={hideAmounts}
                   value={ccDisplay}
                   currency={currency}
                   showCurrency
                   bold
-                  className="mt-0.5 block text-[18px] leading-tight text-card-foreground"
+                  size="xl"
+                  className="mt-0.5 block leading-tight"
                 />
               </div>
             ) : (
-              <div className="flex items-center justify-between rounded-md bg-muted/60 px-2 py-1 text-[10px] text-muted-foreground ">
+              <div className="flex items-center justify-between rounded-md bg-muted/60 px-2 py-1 text-[11px] text-muted-foreground ">
                 <span className="text-muted-foreground">{t(ccLabel)}</span>
                 <Amount
+                  masked={hideAmounts}
                   value={ccDisplay}
                   currency={currency}
                   showCurrency={false}
@@ -817,109 +813,76 @@ function BankCardTile({
               </div>
             )}
           </div>
-        ) : hasStats ? (
-          <div className="mt-auto grid grid-cols-3 gap-1 rounded-md bg-muted/60 px-2 py-1.5 ">
-            <StatCell
-              label={t('accounts.bankcard.balance')}
-              value={displayBalance}
-              currency={currency}
-              tone={displayBalance < 0 ? 'warn' : 'default'}
-            />
-            <StatCell
-              label={t('accounts.bankcard.income')}
-              value={row.income_total ?? 0}
-              currency={currency}
-            />
-            <StatCell
-              label={t('accounts.bankcard.expense')}
-              value={row.expense_total ?? 0}
-              currency={currency}
-            />
-          </div>
         ) : (
-          <div className="mt-auto">
-            <div className="text-[9px] uppercase tracking-[0.15em] text-muted-foreground">
-              {isLiability ? t('accounts.bankcard.owedLabel') : t('accounts.bankcard.balanceLabel')}
+          <div>
+            <div className="text-xs text-muted-foreground">
+              {isLiability ? t('accounts.bankcard.owedLabel') : t('accounts.bankcard.balance')}
             </div>
             <Amount
+              masked={hideAmounts}
               value={displayBalance}
               currency={currency}
               showCurrency
+              compact={false}
               bold
-              className="mt-0.5 block text-[16px] leading-tight text-card-foreground"
+              size="2xl"
+              className="mt-0.5 block leading-tight tracking-tight"
+              tone={displayBalance < 0 ? 'negative' : 'default'}
             />
           </div>
         )}
       </div>
 
-      {/* hover 操作按钮浮层（右上角，避开正文 stats） */}
-      <div className="absolute right-1.5 top-9 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
-        {onAdjustBalance ? (
-          <button
-            type="button"
-            disabled={!canManage}
-            onClick={(event) => {
-              event.stopPropagation()
-              onAdjustBalance()
-            }}
-            className="rounded border border-border bg-card px-1.5 py-0.5 text-[10px] text-card-foreground shadow-sm hover:bg-muted"
-          >
-            {t('accounts.button.adjustBalance')}
-          </button>
-        ) : null}
-        <button
-          type="button"
-          disabled={!canManage}
-          onClick={(event) => {
-            event.stopPropagation()
-            onEdit()
-          }}
-          className="rounded border border-border bg-card px-1.5 py-0.5 text-[10px] text-card-foreground shadow-sm hover:bg-muted"
-        >
-          {t('common.edit')}
-        </button>
-        {onDelete ? (
-          <button
-            type="button"
-            disabled={!canManage}
-            onClick={(event) => {
-              event.stopPropagation()
-              onDelete()
-            }}
-            className="rounded border border-border bg-card px-1.5 py-0.5 text-[10px] text-destructive shadow-sm hover:bg-destructive/10"
-          >
-            {t('common.delete')}
-          </button>
-        ) : null}
-      </div>
-    </div>
+      {(showRecord || (hasStats && !isLoan && !isCreditCard)) && (
+        <div className="flex flex-wrap items-center gap-2 border-t border-border/70 pt-3">
+          {hasStats && !isLoan && !isCreditCard && (
+            <div className="grid min-w-0 flex-1 basis-36 grid-cols-2 gap-2">
+              <StatCell hideAmounts={hideAmounts} label={t('accounts.bankcard.income')}
+                value={row.income_total ?? 0} currency={currency} tone="income" />
+              <StatCell hideAmounts={hideAmounts} label={t('accounts.bankcard.expense')}
+                value={row.expense_total ?? 0} currency={currency} tone="expense" />
+            </div>
+          )}
+          {showRecord && (
+            <button
+              type="button"
+              className="ml-auto inline-flex min-h-9 items-center gap-1 rounded-lg bg-secondary px-2.5 text-xs font-medium text-secondary-foreground transition-colors hover:brightness-95"
+              onClick={(event) => {
+                event.stopPropagation()
+                onNewTransaction()
+              }}
+            >
+              <Plus size={14} aria-hidden />{t('accounts.button.record')}
+            </button>
+          )}
+        </div>
+      )}
+    </article>
   )
 }
 
 function StatCell({
+  hideAmounts,
   label,
   value,
   currency,
   tone = 'default'
 }: {
+  hideAmounts: boolean
   label: string
   value: number
   currency: string
-  tone?: 'default' | 'warn'
+  tone?: 'default' | 'income' | 'expense'
 }) {
   return (
-    <div className="flex min-w-0 flex-col items-start gap-[1px]">
-      <span className="text-[9px] uppercase tracking-wider text-muted-foreground">{label}</span>
-      <Amount
-        value={value}
-        currency={currency}
-        showCurrency={false}
-        bold
-        size="xs"
-        className={`leading-tight  ${
-          tone === 'warn' ? 'text-amber-700 dark:text-amber-300' : 'text-card-foreground'
-        }`}
-      />
+    <div className="flex min-w-0 flex-col items-start gap-0.5 [overflow-wrap:anywhere]">
+      <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        {tone !== 'default' && (
+          <span className={`size-1.5 shrink-0 rounded-full ${tone === 'income' ? 'bg-income' : 'bg-expense'}`} aria-hidden />
+        )}
+        {label}
+      </span>
+      <Amount masked={hideAmounts} value={value} currency={currency} bold size="sm" />
     </div>
   )
 }
@@ -1063,6 +1026,48 @@ for (const group of ACCOUNT_TYPE_GROUPS) {
   for (const type of group.types) typeGroup.set(type, group.id)
 }
 
+function AccountGroupSelect({ layout, form, onChange }: {
+  layout?: AccountGroups
+  form: AccountForm
+  onChange: (next: AccountForm) => void
+}) {
+  const t = useT()
+  const trigger = useId()
+  if (!layout?.groups.length && !form.groupChange) return null
+  const current = accountGroupId(layout, form.editingId)
+  const selected = form.groupChange ? form.groupChange.to : current
+  const presetId = typeGroup.get(form.account_type) ?? 'daily'
+  const preset = layout?.removed_defaults?.includes(presetId)
+    ? undefined : ACCOUNT_TYPE_GROUPS.find((group) => group.id === presetId)
+  const automatic = t('accounts.groups.byType', { name: t(preset?.labelKey ?? 'accounts.groups.ungrouped') })
+  const groups = [...(layout?.groups ?? [])].sort(compareOrder(layout?.group_order))
+  const missing = selected !== null && !groups.some((group) => group.id === selected)
+  return (
+    <div className="min-w-0 space-y-1">
+      <Label htmlFor={trigger}>{t('accounts.groups.field')}</Label>
+      <Select value={selected ?? '@auto'} onValueChange={(value) => {
+        const to = value === '@auto' ? null : value
+        onChange({ ...form, groupChange: to === current ? undefined : { from: current, to } })
+      }}>
+        <SelectTrigger id={trigger} className="[&>span]:truncate">
+          <SelectValue>{missing ? t('accounts.groups.reselect') : undefined}</SelectValue>
+        </SelectTrigger>
+        <SelectContent className="max-h-80 max-w-[var(--radix-select-trigger-width)]">
+          <SelectItem value="@auto">{automatic}</SelectItem>
+          {groups.map((group) => (
+            <SelectItem key={group.id} value={group.id} textValue={group.name}>
+              <span className="flex items-center gap-2">
+                <AccountGroupIcon icon={group.icon} size={18} />
+                <span className="break-all">{group.name}</span>
+              </span>
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  )
+}
+
 /** 分组仅影响资产列表。自定义归属优先，删除默认组后没有其他归属的账户放入未分组。 */
 export function buildAccountSections(
   rows: ReadAccount[],
@@ -1113,36 +1118,38 @@ export function buildAccountSections(
  * 多币种时:每种币种一张卡 —— 顶部币种 badge + 净值,中间资产/负债,底部该币种
  * 自己的构成饼图。金额全部带该币种符号,绝不跟其它币种混。
  */
-export function CurrencyAssetCard({ entry }: { entry: CurrencyBucket }) {
+export function CurrencyAssetCard({ entry, hideAmounts = false }: { entry: CurrencyBucket; hideAmounts?: boolean }) {
   const t = useT()
   const { currency, summary, groups } = entry
   return (
-    <div className="flex flex-col overflow-hidden rounded-2xl border border-border/50 bg-card/60">
+    <div className="flex flex-col overflow-hidden rounded-xl border border-border bg-card">
       <div className="flex items-center justify-between gap-2 border-b border-border/40 px-4 py-3">
         <span className="rounded-md bg-primary/10 px-2 py-0.5 text-xs font-semibold tracking-wide text-primary">
           {currency}
         </span>
         <div className="min-w-0 text-right">
-          <div className="text-[9px] uppercase tracking-[0.2em] text-muted-foreground">
+          <div className="text-xs text-muted-foreground">
             {t('accounts.netWorth')}
           </div>
           <Amount
+            masked={hideAmounts}
             value={summary.netWorth}
             currency={currency}
             showCurrency
             size="2xl"
             bold
-            tone={summary.netWorth >= 0 ? 'positive' : 'negative'}
+            tone={summary.netWorth < 0 ? 'negative' : 'default'}
             className="block"
           />
         </div>
       </div>
       <div className="grid grid-cols-2 gap-2 px-4 py-3">
-        <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 px-2.5 py-1.5">
-          <div className="text-[9px] uppercase tracking-wider text-emerald-600/80 dark:text-emerald-400/80">
+        <div className="min-w-0 [overflow-wrap:anywhere]">
+          <div className="text-xs text-muted-foreground">
             {t('accounts.assets')}
           </div>
           <Amount
+            masked={hideAmounts}
             value={summary.assetTotal}
             currency={currency}
             showCurrency
@@ -1152,11 +1159,12 @@ export function CurrencyAssetCard({ entry }: { entry: CurrencyBucket }) {
             className="mt-0.5 block"
           />
         </div>
-        <div className="rounded-lg border border-rose-500/25 bg-rose-500/5 px-2.5 py-1.5">
-          <div className="text-[9px] uppercase tracking-wider text-rose-600/80 dark:text-rose-400/80">
+        <div className="min-w-0 [overflow-wrap:anywhere]">
+          <div className="text-xs text-muted-foreground">
             {t('accounts.liabilities')}
           </div>
           <Amount
+            masked={hideAmounts}
             value={Math.abs(summary.liabilityTotal)}
             currency={currency}
             showCurrency
@@ -1167,19 +1175,22 @@ export function CurrencyAssetCard({ entry }: { entry: CurrencyBucket }) {
           />
         </div>
       </div>
-      <AssetsCompositionMini
+      {!hideAmounts && <AssetsCompositionMini
         groups={groups}
         currency={currency}
         showCurrency
         embedded
-      />
+      />}
     </div>
   )
 }
 
 type AccountsPanelProps = {
+  hideAmounts?: boolean
   accountGroups?: AccountGroups
   groupManagement?: ReactNode
+  summary?: ReactNode
+  onToggleAmounts?: () => void
   form: AccountForm
   rows: ReadAccount[]
   canManage: boolean
@@ -1190,6 +1201,7 @@ type AccountsPanelProps = {
   onEdit: (row: ReadAccount) => void
   onDelete?: (row: ReadAccount) => void
   onAdjustBalance?: (row: ReadAccount) => void
+  onNewTransaction?: (row: ReadAccount) => void
   onClickAccount?: (row: ReadAccount) => void
   /** true 时跳过多币种「每币种一张卡」网格区(用于折算汇总视图);缺省 false,
    *  其它调用方零影响。详见 MobileStyleAssets。 */
@@ -1204,8 +1216,11 @@ type AccountsPanelProps = {
 }
 
 export function AccountsPanel({
+  hideAmounts = false,
   accountGroups,
   groupManagement,
+  summary,
+  onToggleAmounts,
   form,
   rows,
   canManage,
@@ -1217,6 +1232,7 @@ export function AccountsPanel({
   onDelete,
   onAdjustBalance,
   onClickAccount,
+  onNewTransaction,
   hideCurrencyCards = false,
   onRestore,
   creditStatements,
@@ -1228,6 +1244,7 @@ export function AccountsPanel({
   const bankInputId = useId()
   const bankChoicesId = useId()
   const [open, setOpen] = useState(false)
+  const editAmounts = useDialogAmounts(hideAmounts, open)
   // #450 同款:保存请求返回前的连点会重复创建 —— 单飞守卫 + 按钮禁用。
   const { saving, guard } = useSingleFlight()
 
@@ -1277,7 +1294,7 @@ export function AccountsPanel({
   // 只用在用账户 —— 隐藏账户退场到底部「已隐藏」分区(HiddenAccountsSection)。
   const listGroups = useMemo(() => buildAccountSections(rows, accountGroups, t), [rows, accountGroups, t])
 
-  // 顶部"新建账户"按钮 —— rows 空时也要显示,否则首次使用没法建账户。
+  // 空账户列表也保留创建入口。
   // 复用现有 dialog,form 重置成 defaults 让 dialog 进入 create 模式。
   const handleOpenCreate = () => {
     onFormChange(accountDefaults())
@@ -1286,37 +1303,38 @@ export function AccountsPanel({
 
   return (
     <>
-      {/* 卡片式布局不再套 ListTableShell 的灰色 header；hero 已经自带标题级
-          视觉锚，再加一个"资产管理"横条显得冗余。
-          有数据时:button 在 stats 卡片下方(MobileStyleAssets 内部);
-          空数据时:把 button 显示在 EmptyState 上方,引导首次创建。 */}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{t('nav.accounts')}</h1>
+          {onToggleAmounts && <AmountVisibilityButton hidden={hideAmounts} onToggle={onToggleAmounts} />}
+        </div>
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2 max-sm:gap-1.5 max-sm:[&_button]:px-2">
+          {groupManagement}
+          <Button size="sm" variant="secondary" disabled={!canManage} onClick={handleOpenCreate}>
+            {t('accounts.button.create')}
+          </Button>
+        </div>
+      </div>
+      {summary}
       {rows.length === 0 ? (
-        <>
-          <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
-            {groupManagement}
-            <Button size="sm" disabled={!canManage} onClick={handleOpenCreate}>
-              {t('accounts.button.create')}
-            </Button>
-          </div>
-          <EmptyState
-            icon={
-              <svg width="28" height="28" viewBox="0 0 24 24" fill="none"
-                   stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"
-                   strokeLinejoin="round">
-                <rect x="2" y="5" width="20" height="14" rx="2" />
-                <path d="M2 10h20" />
-                <path d="M6 15h4" />
-              </svg>
-            }
-            title={t('accounts.empty.title')}
-            description={t('accounts.empty.desc')}
-          />
-        </>
+        <EmptyState
+          icon={
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none"
+                 stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"
+                 strokeLinejoin="round">
+              <rect x="2" y="5" width="20" height="14" rx="2" />
+              <path d="M2 10h20" />
+              <path d="M6 15h4" />
+            </svg>
+          }
+          title={t('accounts.empty.title')}
+          description={t('accounts.empty.desc')}
+        />
       ) : (
         <MobileStyleAssets
+          hideAmounts={hideAmounts}
           byCurrency={currencyBuckets}
           listGroups={listGroups}
-          groupManagement={groupManagement}
           hiddenRows={hiddenRows}
           canManage={canManage}
           onEdit={(row) => {
@@ -1326,7 +1344,7 @@ export function AccountsPanel({
           onDelete={onDelete}
           onAdjustBalance={onAdjustBalance}
           onClickAccount={onClickAccount}
-          onCreate={handleOpenCreate}
+          onNewTransaction={onNewTransaction}
           hideCurrencyCards={hideCurrencyCards}
           onRestore={onRestore}
           creditStatements={creditStatements}
@@ -1336,7 +1354,10 @@ export function AccountsPanel({
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-h-[88vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{form.editingId ? t('accounts.button.update') : t('accounts.button.create')}</DialogTitle>
+            <div className="flex items-center gap-2 pr-6">
+              <DialogTitle>{form.editingId ? t('accounts.button.update') : t('accounts.button.create')}</DialogTitle>
+              {editAmounts.toggle}
+            </div>
           </DialogHeader>
           <div className="grid gap-3">
             <div className="space-y-1">
@@ -1400,6 +1421,7 @@ export function AccountsPanel({
                 />
               </div>
             </div>
+            <AccountGroupSelect layout={accountGroups} form={form} onChange={onFormChange} />
             {(() => {
               const isLiability = LIABILITY_TYPES.has(form.account_type || '')
               const overpaymentKey =
@@ -1445,8 +1467,8 @@ export function AccountsPanel({
                   <Input
                     aria-label={balanceLabel}
                     placeholder={balancePlaceholder}
-                    value={form.initial_balance}
-                    readOnly={Boolean(form.editingId)}
+                    value={editAmounts.masked && form.initial_balance ? '••••••' : form.initial_balance}
+                    readOnly={editAmounts.masked || Boolean(form.editingId)}
                     onChange={(e) => onFormChange({ ...form, initial_balance: e.target.value })}
                   />
                 </div>
@@ -1467,10 +1489,11 @@ export function AccountsPanel({
                   <div className="space-y-1">
                     <Label>{t('accounts.field.creditLimit')}</Label>
                     <Input
-                      type="number"
+                      type={editAmounts.masked ? 'text' : 'number'}
                       inputMode="decimal"
                       placeholder="0"
-                      value={form.credit_limit}
+                      readOnly={editAmounts.masked}
+                      value={editAmounts.masked && form.credit_limit ? '••••••' : form.credit_limit}
                       onChange={(e) => onFormChange({ ...form, credit_limit: e.target.value })}
                     />
                   </div>
@@ -1673,7 +1696,7 @@ export function AccountsPanel({
               {t('dialog.cancel')}
             </Button>
             <Button
-              disabled={!canManage || saving || uploading || !isValidAccountIcon(form.brand_icon)}
+              disabled={!canManage || saving || uploading || editAmounts.masked || !isValidAccountIcon(form.brand_icon)}
               onClick={() =>
                 guard(async () => {
                   const success = await onSave()

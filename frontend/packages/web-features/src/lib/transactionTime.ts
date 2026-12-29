@@ -66,15 +66,17 @@ export function isAfterDatetimeLocal(local: string, max: string | null | undefin
  * - `'datetime'`:`YYYY-MM-DD HH:mm:ss` —— 详情弹窗始终用这个精度(与 App 详情一致,
  *   不受「显示交易时间」偏好影响);偏好开启时列表行也用它。
  * - `'date'`:`YYYY-MM-DD` —— 偏好关闭时的列表行,只显示日期。
+ * - `'time'`:`HH:mm:ss` —— 日卡已有日期，行内只显示时间。
  */
 export function formatTransactionTime(
   value: string | null | undefined,
-  mode: 'date' | 'datetime'
+  mode: 'date' | 'datetime' | 'time'
 ): string {
   if (!value) return '-'
   const d = new Date(value)
   if (Number.isNaN(d.getTime())) return value
   const date = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
   if (mode === 'date') return date
-  return `${date} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+  return mode === 'time' ? time : `${date} ${time}`
 }

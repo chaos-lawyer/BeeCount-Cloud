@@ -23,7 +23,7 @@ export function DetailScopeToggle({ value, onChange, className }: Props) {
     <div
       role="tablist"
       aria-label={t('shell.allLedgers')}
-      className={`inline-flex rounded-md border border-border/60 bg-muted/30 p-0.5 text-xs ${className || ''}`}
+      className={`inline-flex rounded-[10px] bg-muted/70 p-1 text-xs ${className || ''}`}
     >
       {options.map((opt) => {
         const active = opt.key === value
@@ -34,9 +34,9 @@ export function DetailScopeToggle({ value, onChange, className }: Props) {
             role="tab"
             aria-selected={active}
             onClick={() => onChange(opt.key)}
-            className={`rounded px-2.5 py-1 transition-colors ${
+            className={`rounded-lg px-2.5 py-1.5 transition-colors ${
               active
-                ? 'bg-background font-semibold text-foreground shadow-sm'
+                ? 'bg-card font-semibold text-foreground shadow-sm'
                 : 'text-muted-foreground hover:text-foreground'
             }`}
           >

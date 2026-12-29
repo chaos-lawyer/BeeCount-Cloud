@@ -136,7 +136,9 @@ def _dump_appearance_json(value: dict | None) -> str | None:
 
 
 def _patched_appearance(saved_json: str | None, req: UserProfilePatchRequest) -> str | None:
-    if req.appearance is None and req.recording_category_sort is None and req.account_groups is None:
+    if all(value is None for value in (
+        req.appearance, req.recording_category_sort, req.account_groups, req.web_navigation, req.ledger_icons,
+    )):
         return saved_json
     saved = _parse_appearance_json(saved_json) or {}
     incoming = req.appearance
@@ -161,6 +163,7 @@ def _patched_appearance(saved_json: str | None, req: UserProfilePatchRequest) ->
         layout = req.account_groups.next_revision(layout)
     if layout is not None:
         appearance["account_groups"] = layout
+    req.apply_navigation(saved, appearance)
     return _dump_appearance_json(appearance)
 
 
@@ -231,8 +234,7 @@ async def patch_my_profile(
             profile.income_is_red = req.income_is_red
         if req.theme_primary_color is not None:
             profile.theme_primary_color = req.theme_primary_color
-        if req.appearance is not None or req.recording_category_sort is not None or req.account_groups is not None:
-            profile.appearance_json = _patched_appearance(profile.appearance_json, req)
+        profile.appearance_json = _patched_appearance(profile.appearance_json, req)
         if req.ai_config is not None:
             profile.ai_config_json = _dump_appearance_json(req.ai_config)
         if req.primary_currency is not None:
@@ -262,7 +264,7 @@ async def patch_my_profile(
             "income_is_red": profile.income_is_red,
             "theme_primary_color": profile.theme_primary_color,
             # Both clients refetch /profile/me. Keep thumbnail data out of WS events.
-            "appearance": {k: v for k, v in appearance.items() if k != "account_groups"}
+            "appearance": {k: v for k, v in appearance.items() if k not in ("account_groups", "ledger_icons", "web_navigation")}
             if appearance else None,
             "primary_currency": profile.primary_currency,
             # ai_config 可能很大(providers 数组里若干对象),WS payload 不塞,

@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -621,6 +622,69 @@ def _stage_transaction_upsert(
     return change
 
 
+# Only the Web single-transaction queue opts into cross-login replay. Keep
+# normal API keys device-scoped, even on the same routes.
+_WEB_TX_KEY = re.compile(
+    r"web-tx:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}"
+)
+
+
+def _tx_receipt_device(device_id: str, key: str | None) -> str:
+    return "web-tx-queue" if _WEB_TX_KEY.fullmatch(key or "") else device_id
+
+
+def _commit_single_transaction(
+    db: Session,
+    *,
+    ledger: Ledger,
+    user_id: str,
+    device_id: str,
+    key: str | None,
+    stage: Callable[[], WriteCommitMeta],
+    request_hash: str,
+) -> tuple[WriteCommitMeta, bool]:
+    """Commit the posting, audit record, sync event and receipt atomically."""
+    lock_ledger_for_materialize(db, ledger.id)
+    receipt_device = _tx_receipt_device(device_id, key)
+    queued = bool(_WEB_TX_KEY.fullmatch(key or ""))
+
+    def replay() -> WriteCommitMeta | None:
+        if not key:
+            return None
+        return _load_idempotent_response(
+            db, user_id=user_id, device_id=receipt_device,
+            idempotency_key=key, request_hash=request_hash,
+        )
+
+    # Another tab can finish while we wait for the writer lock. Check again
+    # before validating the previous revision or loading a now-deleted row.
+    if queued and (previous := replay()) is not None:
+        return previous, True
+    response = stage()
+    if key:
+        durable = queued or (device_id == "mcp-internal" and key.startswith("mcp:"))
+        now = response.server_timestamp
+        db.add(
+            SyncPushIdempotency(
+                user_id=user_id,
+                device_id=receipt_device,
+                idempotency_key=key,
+                request_hash=request_hash,
+                response_json=response.model_dump(mode="json"),
+                created_at=now,
+                expires_at=now + timedelta(days=36500 if durable else 1),
+            )
+        )
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if (previous := replay()) is not None:
+            return previous, True
+        raise
+    return response, False
+
+
 async def _commit_create_tx_fast(
     *,
     request: Request,
@@ -646,9 +710,7 @@ async def _commit_create_tx_fast(
     线程返回后于 loop 上做(仅一次小的 member 查询 + 推送)。
     """
 
-    def _core() -> tuple[WriteCommitMeta, bool]:
-        """同步 DB 核心,返回 (response, did_replay)。在 worker thread 里跑。"""
-        lock_ledger_for_materialize(db, ledger.id)
+    def _stage() -> WriteCommitMeta:
         now = _utcnow()
         change_row = _stage_transaction_upsert(
             db, ledger=ledger, current_user=current_user, device_id=device_id,
@@ -663,6 +725,7 @@ async def _commit_create_tx_fast(
                 action=audit_action,
                 metadata_json={
                     "ledgerId": ledger.external_id,
+                    "deviceId": device_id,
                     "baseChangeId": base_change_id,
                     "newChangeId": change_row.change_id,
                     "entityId": tx_id,
@@ -670,7 +733,7 @@ async def _commit_create_tx_fast(
             )
         )
 
-        response = WriteCommitMeta(
+        return WriteCommitMeta(
             ledger_id=ledger.external_id,
             base_change_id=base_change_id,
             new_change_id=change_row.change_id,
@@ -679,38 +742,11 @@ async def _commit_create_tx_fast(
             entity_id=tx_id,
         )
 
-        request_hash = _hash_request(request.method, request.url.path, request_payload)
-        if idempotency_key:
-            db.add(
-                SyncPushIdempotency(
-                    user_id=current_user.id,
-                    device_id=device_id,
-                    idempotency_key=idempotency_key,
-                    request_hash=request_hash,
-                    response_json=response.model_dump(mode="json"),
-                    created_at=now,
-                    expires_at=now + (timedelta(days=36500) if device_id == "mcp-internal" and (idempotency_key or "").startswith("mcp:") else timedelta(hours=24)),
-                )
-            )
-
-        try:
-            db.commit()
-        except IntegrityError:
-            db.rollback()
-            if idempotency_key:
-                replay = _load_idempotent_response(
-                    db,
-                    user_id=current_user.id,
-                    device_id=device_id,
-                    idempotency_key=idempotency_key,
-                    request_hash=request_hash,
-                )
-                if replay is not None:
-                    return replay, True
-            raise
-        return response, False
-
-    response, did_replay = await run_in_threadpool(_core)
+    response, did_replay = await run_in_threadpool(
+        _commit_single_transaction, db, ledger=ledger, user_id=current_user.id,
+        device_id=device_id, key=idempotency_key, stage=_stage,
+        request_hash=_hash_request(request.method, request.url.path, request_payload),
+    )
 
     if not did_replay:
         from ...websocket_manager import broadcast_to_ledger
@@ -755,9 +791,7 @@ async def _commit_write_fast_tx(
     DB 工作整段丢 threadpool(issue #31 A2),不阻塞 event loop;广播在线程返回后做。
     """
 
-    def _core() -> tuple[WriteCommitMeta, bool]:
-        """同步 DB 核心,返回 (response, did_replay)。在 worker thread 里跑。"""
-        lock_ledger_for_materialize(db, ledger.id)
+    def _stage() -> WriteCommitMeta:
         now = _utcnow()
 
         prev_item = _load_tx_item_for_write(
@@ -801,6 +835,7 @@ async def _commit_write_fast_tx(
                 action=audit_action,
                 metadata_json={
                     "ledgerId": ledger.external_id,
+                    "deviceId": device_id,
                     "baseChangeId": base_change_id,
                     "newChangeId": new_change_id,
                     "entityId": tx_id,
@@ -808,7 +843,7 @@ async def _commit_write_fast_tx(
             )
         )
 
-        response = WriteCommitMeta(
+        return WriteCommitMeta(
             ledger_id=ledger.external_id,
             base_change_id=base_change_id,
             new_change_id=new_change_id,
@@ -817,38 +852,11 @@ async def _commit_write_fast_tx(
             entity_id=tx_id,
         )
 
-        request_hash = _hash_request(request.method, request.url.path, request_payload)
-        if idempotency_key:
-            db.add(
-                SyncPushIdempotency(
-                    user_id=current_user.id,
-                    device_id=device_id,
-                    idempotency_key=idempotency_key,
-                    request_hash=request_hash,
-                    response_json=response.model_dump(mode="json"),
-                    created_at=now,
-                    expires_at=now + (timedelta(days=36500) if device_id == "mcp-internal" and (idempotency_key or "").startswith("mcp:") else timedelta(hours=24)),
-                )
-            )
-
-        try:
-            db.commit()
-        except IntegrityError as exc:
-            db.rollback()
-            if idempotency_key:
-                replay = _load_idempotent_response(
-                    db,
-                    user_id=current_user.id,
-                    device_id=device_id,
-                    idempotency_key=idempotency_key,
-                    request_hash=request_hash,
-                )
-                if replay is not None:
-                    return replay, True
-            raise exc
-        return response, False
-
-    response, did_replay = await run_in_threadpool(_core)
+    response, did_replay = await run_in_threadpool(
+        _commit_single_transaction, db, ledger=ledger, user_id=current_user.id,
+        device_id=device_id, key=idempotency_key, stage=_stage,
+        request_hash=_hash_request(request.method, request.url.path, request_payload),
+    )
 
     if not did_replay:
         # 共享账本:fan-out 给所有 LedgerMember(非只 owner)。否则 web/Owner 写
@@ -1446,6 +1454,7 @@ __all__ = [
     '_hash_request',
     '_purge_expired_idempotency',
     '_load_idempotent_response',
+    '_tx_receipt_device',
     '_commit_write_fast_tx',
     '_commit_create_tx_fast',
     '_projection_row_to_tx_dict',

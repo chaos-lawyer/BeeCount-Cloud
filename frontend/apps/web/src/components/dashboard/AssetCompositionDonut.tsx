@@ -134,7 +134,7 @@ export function AssetCompositionDonut({ accounts }: Props) {
                 </PieChart>
               </ResponsiveContainer>
               <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-                <div className="text-[10px] uppercase tracking-wide text-muted-foreground">{t('accounts.positiveAssets')}</div>
+                <div className="max-w-[4.5rem] text-center text-[10px] leading-3 text-muted-foreground">{t('accounts.positiveAssets')}</div>
                 {/* 多币种折算视图:与资产页汇总卡同款 ≈ 前缀 + 目标币种码。 */}
                 <div className="flex items-baseline gap-0.5">
                   {!singleCurrency ? (

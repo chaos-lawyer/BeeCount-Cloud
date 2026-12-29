@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fetchWorkspaceTransactions, type WorkspaceTransaction } from '@beecount/api-client'
-import { LocaleProvider } from '@beecount/ui'
+import { LocaleProvider, ToastProvider } from '@beecount/ui'
 import { reimbursementAmount, TransactionList } from '@beecount/web-features'
 
 import { SettlementRecords } from './components/dialogs/SettlementLinks'
@@ -10,7 +10,7 @@ import { TransactionDetailDialog } from './components/dialogs/TransactionDetailD
 import { dictionaries } from './i18n'
 import { followSettlement, loadSettlementTarget } from './lib/settlementNavigation'
 
-vi.mock('./context/AuthContext', () => ({ useToken: () => 'test' }))
+vi.mock('./context/AuthContext', () => ({ useToken: () => 'test', useAuth: () => ({ sessionUserId: 'test' }) }))
 vi.mock('@beecount/ui', async (original) => ({
   ...await original<typeof import('@beecount/ui')>(),
   DialogContent: 'div',
@@ -44,12 +44,20 @@ const group = { ...one, reimbursement_group: [one, two] }
 const refund = receipt('3', 12.3, true)
 
 function render(content: ReactNode) {
-  return renderToStaticMarkup(<LocaleProvider dictionaries={dictionaries}>{content}</LocaleProvider>)
+  return renderToStaticMarkup(<LocaleProvider dictionaries={dictionaries}><ToastProvider>{content}</ToastProvider></LocaleProvider>)
 }
 
 afterEach(() => vi.unstubAllGlobals())
 
 describe('报销清单和退款金额', () => {
+  it('本机新交易同步前不允许用临时 ID 挂接收款', () => {
+    const actions = { onClose: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn() }
+    const local = render(<TransactionDetailDialog tx={{ ...expense, id: 'local:pending' }} {...actions} />)
+    expect(local).not.toContain(dictionaries.en['recording.registerRefund'])
+    const saved = render(<TransactionDetailDialog tx={expense} {...actions} />)
+    expect(saved).toContain(dictionaries.en['recording.registerRefund'])
+  })
+
   it('合计按分相加，合并行不会把首笔当作可操作的交易', () => {
     const members = Array.from({ length: 37 }, (_, i) => receipt(String(i), i === 0 ? 93.64 : 36.91))
     const tx = { ...members[0], reimbursement_group: members }
@@ -78,6 +86,29 @@ describe('报销清单和退款金额', () => {
     expect(html).toContain('2026-02')
     expect(html).toContain('2025-03')
     expect(html).not.toContain(dictionaries.en['common.delete'])
+  })
+
+  it('金额隐藏时详情、折算、优惠、手续费、分摊、报销清单及原交易的标记都不含明文金额', () => {
+    vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'beecount.hideAmounts:test' ? '1' : null })
+    const actions = { onClose: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn() }
+    const payment = { ...expense, native_amount: 88.65, financial_details: {
+      ...one.financial_details!, discount_minor: 102, fee_minor: 413,
+      splits: [{ category_id: 'food', category_name: 'Food', amount_minor: 1230 }],
+      shares: [{ name: 'Ada', amount_minor: 967 }, { name: 'Leo', amount_minor: 263 }],
+    } }
+    const html = render(<>
+      <TransactionDetailDialog tx={payment} {...actions} />
+      <TransactionDetailDialog tx={group} {...actions} />
+      <SettlementRecords hideAmounts original={expense} onOpen={vi.fn()} summary={{
+        original_transaction_id: expense.id, original_amount_minor: 1230, received_minor: 230,
+        remaining_minor: 1000, excess_minor: 0, reimbursable: true, reimbursement_closed: false,
+        receipts: [{ id: 'refund', kind: 'refund', happened_at: one.happened_at, received_minor: 230, applied_minor: 230, excess_minor: 0 }],
+      }} />
+    </>)
+    expect(html).toContain('••••••')
+    expect(html).toContain('Ada')
+    expect(html).toContain('Original expense · Transit')
+    expect(html).not.toMatch(/12\.30|88\.65|1\.02|4\.13|9\.67|2\.63|0\.[123]0|2\.30|10\.00/)
   })
 
   it('在备注优先和只读模式下也保留退款标签、到账金额和可追溯的原支出', () => {

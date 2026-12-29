@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Search } from 'lucide-react'
+import { Check, CircleSlash, Search } from 'lucide-react'
 import type { ReadAccount, ReadCategory, WorkspaceCategory } from '@beecount/api-client'
-import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, useT } from '@beecount/ui'
+import { Input, Label, useT } from '@beecount/ui'
 
 import { AccountIcon } from './AccountIcon'
 import { CategoryIcon } from './CategoryIcon'
 import { CategorySelector } from './CategorySelector'
 import { categoryParent } from '../lib/categoryHierarchy'
 
-export function TransactionAccountSelect({
+export function TransactionAccountGrid({
   label, rows, id, name, optional, disabled, excludeId, onSelect,
 }: {
   label: string
@@ -21,36 +21,62 @@ export function TransactionAccountSelect({
   onSelect: (account?: ReadAccount) => void
 }) {
   const t = useT()
-  const selected = rows.find((row) => id ? row.id === id : row.name.trim() === name.trim())
-  const options = rows
-    .filter((row) => row.name.trim() && (!row.hidden || row === selected) && row.id !== excludeId)
-    .sort((a, b) => a.name.localeCompare(b.name))
-  const value = selected ? 'id:' + selected.id : (name || id) ? 'historical' : optional ? 'none' : ''
+  const grid = useRef<HTMLDivElement>(null)
+  const selected = rows.find((row) => id ? row.id === id : !!name && row.name.trim() === name.trim())
+  // The parent already applied the asset layout. A saved reference may point to
+  // an account that is hidden or no longer exists in the current dictionary.
+  const options = rows.filter((row) =>
+    row.name.trim() && (!row.hidden || row === selected) && row.id !== excludeId)
+  const historical = !selected && Boolean(name || id)
+  const tile = 'flex min-h-11 min-w-0 items-center gap-1.5 rounded-[10px] border border-border bg-card px-2 py-1.5 text-left text-[13px] transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60 aria-pressed:border-primary/60 aria-pressed:bg-secondary aria-pressed:font-medium'
+
+  // Reveal a preselected account without moving the dialog itself.
+  useEffect(() => {
+    const pane = grid.current
+    const cell = pane?.querySelector<HTMLElement>('[aria-pressed="true"]')
+    if (!pane || !cell || disabled || !selected?.id) return
+    const bounds = pane.getBoundingClientRect()
+    const rect = cell.getBoundingClientRect()
+    if (rect.top < bounds.top || rect.bottom > bounds.bottom) {
+      pane.scrollTop += rect.top - bounds.top - (bounds.height - rect.height) / 2
+    }
+  }, [selected?.id, disabled, options.length])
+
   return (
-    <div className="min-w-0 space-y-1">
-      <Label>{label}</Label>
-      <Select value={value} disabled={disabled} onValueChange={(next) => {
-        if (next === 'none') onSelect()
-        else if (next.startsWith('id:')) onSelect(options.find((row) => 'id:' + row.id === next))
-      }}>
-        <SelectTrigger aria-label={label} className="gap-2 [&>span]:min-w-0 [&>span]:truncate">
-          <SelectValue placeholder={label} />
-        </SelectTrigger>
-        <SelectContent className="max-w-[min(90vw,26rem)]">
-          {optional && <SelectItem value="none">{t('transactions.placeholder.noAccount')}</SelectItem>}
-          {value === 'historical' && <SelectItem disabled value="historical">{name || t('common.unknown')}</SelectItem>}
-          {options.map((row) => (
-            <SelectItem key={row.id} value={'id:' + row.id} textValue={row.name}>
-              <span className="flex min-w-0 items-center gap-2">
-                <AccountIcon type={row.account_type || 'other'} name={row.name} brandIcon={row.brand_icon} bankName={row.bank_name} size={20} />
-                <span className="truncate">{row.name}</span>
-                {row.card_last_four && <span className="shrink-0 text-xs text-muted-foreground">•• {row.card_last_four}</span>}
-                {row.hidden && <span className="shrink-0 text-xs text-muted-foreground">{t('accounts.hidden.optionSuffix')}</span>}
+    <div className="min-w-0 space-y-1.5" role="group" aria-label={label}>
+      <div className="flex min-w-0 items-center gap-2">
+        <Label className="shrink-0">{label}</Label>
+        {historical && <span className="truncate text-xs text-muted-foreground">{name || t('common.unknown')}</span>}
+      </div>
+      <div ref={grid} className="grid max-h-44 grid-cols-[repeat(auto-fill,minmax(min(100%,7rem),1fr))] gap-1.5 overflow-y-auto overscroll-contain">
+        {options.map((row) => {
+          const active = selected?.id === row.id
+          const suffix = [row.card_last_four && '•• ' + row.card_last_four,
+            row.hidden && t('accounts.hidden.optionSuffix')].filter(Boolean).join(' ')
+          return (
+            <button key={row.id} type="button" disabled={disabled} aria-pressed={active}
+              className={tile} title={[row.name, suffix].filter(Boolean).join(' ')} onClick={() => onSelect(row)}>
+              <AccountIcon type={row.account_type || 'other'} name={row.name} brandIcon={row.brand_icon} bankName={row.bank_name} size={20} />
+              <span className="min-w-0">
+                <span className="block truncate">{row.name}</span>
+                {suffix && <span className="block truncate text-xs text-muted-foreground">{suffix}</span>}
               </span>
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+              {active && <Check size={14} className="ml-auto shrink-0" aria-hidden />}
+            </button>
+          )
+        })}
+        {optional && (
+          <button type="button" className={tile} disabled={disabled}
+            aria-pressed={!selected && !historical} onClick={() => onSelect()}>
+            <CircleSlash size={18} className="shrink-0 text-muted-foreground" aria-hidden />
+            <span className="truncate">{t('transactions.placeholder.noAccount')}</span>
+            {!selected && !historical && <Check size={14} className="ml-auto shrink-0" aria-hidden />}
+          </button>
+        )}
+      </div>
+      {!disabled && !options.length && !historical && (
+        <p className="text-xs text-muted-foreground">{t('transactions.editor.noAccounts')}</p>
+      )}
     </div>
   )
 }
@@ -127,7 +153,7 @@ export function TransactionCategoryGrid({
         ) : query ? (
           matches.length ? matches.map((row) => (
             <button key={row.id} type="button" aria-pressed={selected?.id === row.id} onClick={() => choose(row)}
-              className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-left text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-primary/15">
+              className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-left text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-secondary">
               <CategoryIcon icon={row.icon} fallbackLabel={row.name} iconType={row.icon_type}
                 iconCloudFileId={row.icon_cloud_file_id} iconPreviewUrlByFileId={iconPreviewUrlByFileId} size={20} />
               <span className="truncate">{title(row)}</span>

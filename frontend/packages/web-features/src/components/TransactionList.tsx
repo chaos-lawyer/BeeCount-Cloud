@@ -3,6 +3,8 @@ import { useEffect, useMemo, useRef } from 'react'
 import type { AttachmentRef, ReadCategory, ReadTag, ReadTransaction } from '@beecount/api-client'
 import { EmptyState, useT } from '@beecount/ui'
 
+import { TransactionDayCards } from './TransactionDayCards'
+import type { TransactionDayOptions } from '../lib/transactionDays'
 import { buildTagColorMap } from '../lib/tagColorPalette'
 
 import {
@@ -20,6 +22,7 @@ interface Props {
    *  跟 CategoryIcon 的接口一致。不传也没关系,material icon 照常显示。 */
   iconPreviewUrlByFileId?: Record<string, string>
   variant?: TransactionRowVariant
+  hideAmounts?: boolean
   loading?: boolean
   /** 还有更多要拉时设为 true，组件会监听底部 sentinel 触发 onLoadMore。 */
   hasMore?: boolean
@@ -63,6 +66,8 @@ interface Props {
   showTransactionTime?: boolean
   /** 账户详情透传账户身份，转账显示该账户的资金方向。 */
   currentAccountId?: string
+  /** Group the loaded detail range by local calendar day. */
+  dayCards?: TransactionDayOptions
   ledgerCurrencyFor?: (row: ReadTransaction) => string | undefined
   renderMeta?: (row: ReadTransaction) => React.ReactNode
 }
@@ -80,6 +85,7 @@ export function TransactionList({
   categories,
   iconPreviewUrlByFileId,
   variant = 'default',
+  hideAmounts,
   loading = false,
   hasMore = false,
   onLoadMore,
@@ -102,6 +108,7 @@ export function TransactionList({
   noteDisplayMode = 'category',
   showTransactionTime = false,
   currentAccountId,
+  dayCards,
   ledgerCurrencyFor,
   renderMeta,
 }: Props) {
@@ -135,6 +142,41 @@ export function TransactionList({
     return () => observer.disconnect()
   }, [hasMore, onLoadMore])
 
+  const renderRows = (rows: ReadTransaction[]) => (
+    <ul className="divide-y divide-border/50">
+      {rows.map((row) => (
+        <li key={JSON.stringify([row.ledger_id, row.id])}>
+          <TransactionRow
+            row={row}
+            hideAmounts={hideAmounts}
+            variant={variant}
+            showCreator={showCreator}
+            currentUserId={currentUserId}
+            tagColorByName={tagColorByName}
+            categoryById={categoryById}
+            iconPreviewUrlByFileId={iconPreviewUrlByFileId}
+            onEdit={onEdit}
+            onDelete={onDelete}
+            canManage={typeof canManage === 'function' ? canManage(row) : canManage}
+            onPreviewAttachment={onPreviewAttachment}
+            onClickTag={onClickTag}
+            onSelect={onSelect}
+            selectionMode={selectionMode}
+            selected={selectedIds?.has(row.id) ?? false}
+            onToggleSelect={onToggleSelect}
+            showLedger={showLedger}
+            noteDisplayMode={noteDisplayMode}
+            showTransactionTime={showTransactionTime}
+            currentAccountId={currentAccountId}
+            omitDate={!!dayCards}
+            ledgerCurrency={ledgerCurrencyFor?.(row)}
+            extraMeta={renderMeta?.(row)}
+          />
+        </li>
+      ))}
+    </ul>
+  )
+
   return (
     <div className={className}>
       {items.length === 0 && !loading ? (
@@ -152,36 +194,10 @@ export function TransactionList({
           description={emptyDescription || ''}
         />
       ) : (
-        <ul className="divide-y divide-border/50">
-          {items.map((row) => (
-            <li key={JSON.stringify([row.ledger_id, row.id])}>
-              <TransactionRow
-                row={row}
-                variant={variant}
-                showCreator={showCreator}
-                currentUserId={currentUserId}
-                tagColorByName={tagColorByName}
-                categoryById={categoryById}
-                iconPreviewUrlByFileId={iconPreviewUrlByFileId}
-                onEdit={onEdit}
-                onDelete={onDelete}
-                canManage={typeof canManage === 'function' ? canManage(row) : canManage}
-                onPreviewAttachment={onPreviewAttachment}
-                onClickTag={onClickTag}
-                onSelect={onSelect}
-                selectionMode={selectionMode}
-                selected={selectedIds?.has(row.id) ?? false}
-                onToggleSelect={onToggleSelect}
-                showLedger={showLedger}
-                noteDisplayMode={noteDisplayMode}
-                showTransactionTime={showTransactionTime}
-                currentAccountId={currentAccountId}
-                ledgerCurrency={ledgerCurrencyFor?.(row)}
-                extraMeta={renderMeta?.(row)}
-              />
-            </li>
-          ))}
-        </ul>
+        dayCards ? (
+          <TransactionDayCards items={items} options={dayCards} ledgerCurrencyFor={ledgerCurrencyFor} hideAmounts={hideAmounts}
+            hasMore={hasMore} renderRows={renderRows} />
+        ) : renderRows(items)
       )}
 
       {/* sentinel for infinite scroll */}

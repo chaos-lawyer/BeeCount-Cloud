@@ -20,6 +20,8 @@ import {
 
 import type { ReadCategory, WorkspaceCategory } from '@beecount/api-client'
 
+import { ChevronDown } from 'lucide-react'
+import { ResourceCardMenu } from '../components/ResourceCardMenu'
 import { CategoryIcon } from '../components/CategoryIcon'
 import { CategoryPickerDialog } from '../components/CategoryPickerDialog'
 import { getIconGroupsByKind, type CategoryIconItem } from '../lib/categoryIconGroups'
@@ -93,20 +95,15 @@ type RenderIcon = (
 function pickColumns(): number {
   if (typeof window === 'undefined') return 5
   const w = window.innerWidth
+  if (w < 380) return 2
   if (w < 640) return 3
   if (w < 900) return 4
   if (w < 1280) return 5
   return 6
 }
 
-/**
- * 单个分类格子(管理页版)。视觉对齐 CategorySelector 的 CategoryCell:圆形
- * 图标 + 名字;父级带子类时右下角 "⋯" 徽章、展开态 ring 高亮。比选择器多两样:
- *   - 笔数 badge
- *   - hover 才出现的 编辑 / 删除 小图标(右上角)
- * 用 `div[role=button]` 而非 `button`,以便内部嵌 编辑/删除 `button`(避免非法
- * 的 button-in-button)。
- */
+/** The primary action expands a family or opens a detail page. Keep menu and
+ * sort controls outside the button so Tab, Enter and touch all work alike. */
 function ManageCategoryCell({
   category,
   renderIcon,
@@ -118,12 +115,9 @@ function ManageCategoryCell({
   interactive,
   onActivate,
   onDetail,
-  detailLabel,
   onEdit,
   onDelete,
   canManage,
-  editLabel,
-  deleteLabel,
   draggable = false,
   isDragging = false,
   isDropTarget = false,
@@ -149,12 +143,9 @@ function ManageCategoryCell({
   interactive: boolean
   onActivate: () => void
   onDetail?: () => void
-  detailLabel?: string
   onEdit: () => void
   onDelete?: () => void
   canManage: boolean
-  editLabel: string
-  deleteLabel: string
   draggable?: boolean
   isDragging?: boolean
   isDropTarget?: boolean
@@ -170,12 +161,9 @@ function ManageCategoryCell({
   onDrop?: (e: React.DragEvent<HTMLDivElement>) => void
   onDragEnd?: () => void
 }) {
-  const circleSize = compact ? 'h-12 w-12' : 'h-14 w-14'
+  const circleSize = compact ? 'size-8' : 'size-10'
   return (
     <div
-      role={interactive ? 'button' : undefined}
-      tabIndex={interactive ? 0 : undefined}
-      aria-expanded={hasChildren ? expanded : undefined}
       draggable={draggable}
       onDragStart={
         draggable
@@ -189,123 +177,54 @@ function ManageCategoryCell({
       onDragOver={draggable ? onDragOver : undefined}
       onDrop={draggable ? onDrop : undefined}
       onDragEnd={draggable ? onDragEnd : undefined}
-      onClick={interactive ? onActivate : undefined}
-      onKeyDown={
-        interactive
-          ? (e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                onActivate()
-              }
-            }
-          : undefined
-      }
-      className={`group relative flex flex-col items-center gap-1.5 rounded-xl border p-3 text-center transition ${
-        isDropTarget
-          ? 'border-primary bg-primary/10 ring-2 ring-primary/50'
-          : expanded
-            ? 'border-primary/40 bg-primary/5'
-            : 'border-border/50 bg-card/50'
-      } ${isDragging ? 'opacity-45' : ''} ${
-        sortMode ? 'cursor-grab active:cursor-grabbing' : interactive ? 'cursor-pointer hover:border-primary/40 hover:bg-accent/30' : ''
-      }`}
+      className={`group relative flex min-w-0 items-center gap-1 rounded-[14px] transition-[background-color,box-shadow] ${
+        compact ? 'bg-card/70' : 'border border-border bg-card'
+      } ${
+        isDropTarget || expanded
+          ? 'ring-2 ring-inset ring-primary/50'
+          : 'hover:shadow-sm focus-within:shadow-sm'
+      } ${isDragging ? 'opacity-50' : ''} ${sortMode ? 'flex-col justify-center p-2' : 'pr-1'}`}
     >
-      {/* 排序模式下隐藏编辑/删除，避免误触；常态下 hover 显示 */}
-      {!sortMode ? (
-        <div className="absolute right-1 top-1 flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
-          {onDetail ? (
-            <button
-              type="button"
-              title={detailLabel}
-              aria-label={detailLabel}
-              onClick={(e) => {
-                e.stopPropagation()
-                onDetail()
-              }}
-              className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                   strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" />
-                <circle cx="12" cy="12" r="3" />
-              </svg>
-            </button>
-          ) : null}
-          <button
-            type="button"
-            title={editLabel}
-            aria-label={editLabel}
-            disabled={!canManage}
-            onClick={(e) => {
-              e.stopPropagation()
-              onEdit()
-            }}
-            className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-primary disabled:opacity-40"
-          >
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                 strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-              <path d="M12 20h9" />
-              <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
-            </svg>
-          </button>
-          {onDelete ? (
-            <button
-              type="button"
-              title={deleteLabel}
-              aria-label={deleteLabel}
-              disabled={!canManage}
-              onClick={(e) => {
-                e.stopPropagation()
-                onDelete()
-              }}
-              className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-destructive disabled:opacity-40"
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                   strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                <path d="M3 6h18" />
-                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
-                <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-              </svg>
-            </button>
-          ) : null}
-        </div>
-      ) : null}
-
-      <div className="relative">
-        <div
-          className={`flex ${circleSize} items-center justify-center rounded-full transition-all ${
-            expanded
-              ? 'bg-primary/15 ring-2 ring-primary/50'
-              : 'bg-muted/60 group-hover:bg-accent/60'
+      <button
+        type="button"
+        className={`flex min-w-0 flex-1 items-center justify-center gap-1 rounded-xl text-center outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+          sortMode ? 'w-full cursor-grab flex-col active:cursor-grabbing' :
+            'flex-col py-3 pl-1 sm:flex-row sm:justify-start sm:gap-2.5 sm:py-4 sm:pl-3 sm:text-left'
+        }`}
+        aria-expanded={hasChildren ? expanded : undefined}
+        disabled={!interactive && !draggable}
+        onClick={interactive ? onActivate : undefined}
+      >
+        <span
+          className={`flex shrink-0 ${circleSize} items-center justify-center rounded-full transition-colors ${
+            expanded ? 'bg-primary/15' : 'bg-muted/60 group-hover:bg-primary/10'
           }`}
+          aria-hidden
         >
           {renderIcon(category.icon, category.icon_type, category.icon_cloud_file_id, category.name)}
-        </div>
-        {hasChildren && !compact ? (
-          <span
-            aria-hidden
-            className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full border-2 border-background bg-muted text-[10px] leading-none text-muted-foreground"
-          >
-            ⋯
+        </span>
+        <span className="min-w-0 max-w-full">
+          <span className="flex items-center justify-center gap-1 sm:justify-start">
+            <span className="truncate text-sm font-medium" title={category.name}>{category.name}</span>
+            {hasChildren && (
+              <ChevronDown size={14} aria-hidden
+                className={`shrink-0 text-muted-foreground transition-transform ${expanded ? 'rotate-180' : ''}`} />
+            )}
           </span>
-        ) : null}
-      </div>
-
-      <span className="max-w-full truncate text-xs font-medium" title={category.name}>
-        {category.name}
-      </span>
+          <span className="block text-xs leading-normal tabular-nums text-muted-foreground">
+            {count} {countUnit}
+          </span>
+        </span>
+      </button>
       {sortMode ? (
-        <div
-          className="mt-0.5 flex items-center gap-1"
-          onClick={(e) => e.stopPropagation()}
-        >
+        <div className="flex items-center gap-1">
           <button
             type="button"
             disabled={!canMovePrev}
             title={movePrevLabel}
             aria-label={movePrevLabel}
             onClick={() => onMovePrev?.()}
-            className="rounded-md border border-border/60 bg-background px-1.5 py-0.5 text-xs text-muted-foreground hover:border-primary/50 hover:text-primary disabled:opacity-30"
+            className="inline-grid size-8 place-items-center rounded-lg text-sm text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
           >
             ←
           </button>
@@ -315,15 +234,14 @@ function ManageCategoryCell({
             title={moveNextLabel}
             aria-label={moveNextLabel}
             onClick={() => onMoveNext?.()}
-            className="rounded-md border border-border/60 bg-background px-1.5 py-0.5 text-xs text-muted-foreground hover:border-primary/50 hover:text-primary disabled:opacity-30"
+            className="inline-grid size-8 place-items-center rounded-lg text-sm text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
           >
             →
           </button>
         </div>
       ) : (
-        <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] leading-none text-muted-foreground tabular-nums">
-          {count} {countUnit}
-        </span>
+        <ResourceCardMenu name={category.name} onDetail={onDetail}
+          onEdit={canManage ? onEdit : undefined} onDelete={canManage ? onDelete : undefined} />
       )}
     </div>
   )
@@ -409,11 +327,9 @@ function CategoriesCardBody({
     rowsOfParents.push(parents.slice(i, i + columns))
   }
   // 用 CSS 变量驱动列数,避免 tailwind 任意值在生产构建被 purge 误删。
-  const gridStyle = { ['--cols' as string]: String(columns) }
+  const gridStyle = { ['--cols' as string]: String(Math.min(columns, Math.max(4, parents.length))) }
   const gridClass = 'grid gap-3 [grid-template-columns:repeat(var(--cols),minmax(0,1fr))]'
   const countUnit = t('tags.count.unit')
-  const editLabel = t('common.edit')
-  const deleteLabel = t('common.delete')
   const movePrevLabel = t('categories.sort.movePrev')
   const moveNextLabel = t('categories.sort.moveNext')
   const canReorder = canManage && Boolean(onReorder)
@@ -429,13 +345,11 @@ function CategoriesCardBody({
   return (
     <div className="space-y-4">
       {sortMode ? (
-        <div className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-xs text-primary">
+        <div className="rounded-lg bg-secondary px-3 py-2 text-xs text-secondary-foreground">
           {t('categories.sort.hint')}
         </div>
       ) : null}
-      {/* tabs — 选中态用主题色背景 + 主题色左边框强化存在感，dark mode 下
-          原来的 bg-card 跟 bg-muted 差异太小（基本都是深灰），看不出来。 */}
-      <div className="flex gap-1 rounded-xl border border-border/50 bg-muted/30 p-1">
+      <div className="flex flex-wrap gap-1">
         {kinds.map((k) => {
           const active = k === activeKind
           const label = t(`enum.txType.${k}`)
@@ -444,11 +358,11 @@ function CategoriesCardBody({
             <button
               key={k}
               type="button"
-              aria-selected={active}
-              className={`relative flex-1 rounded-lg px-3 py-2 text-sm font-medium transition-all ${
+              aria-pressed={active}
+              className={`flex-1 rounded-full px-1 py-2 text-sm font-medium transition-colors sm:flex-none sm:px-4 ${
                 active
-                  ? 'bg-primary/15 text-primary ring-1 ring-primary/40 shadow-[0_6px_20px_-12px_hsl(var(--primary)/0.55)]'
-                  : 'text-muted-foreground hover:bg-accent/40 hover:text-foreground'
+                  ? 'bg-secondary text-secondary-foreground'
+                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
               }`}
               onClick={() => setActiveKind(k)}
             >
@@ -456,7 +370,7 @@ function CategoriesCardBody({
                 <span>{label}</span>
                 <span
                   className={`rounded-full px-1.5 py-0.5 text-[10px] leading-none ${
-                    active ? 'bg-primary/25 text-primary' : 'bg-muted text-muted-foreground/80'
+                    active ? 'bg-primary/20' : 'bg-muted text-muted-foreground'
                   }`}
                 >
                   {count}
@@ -510,12 +424,9 @@ function CategoriesCardBody({
                           }
                         }}
                         onDetail={hasChildren && onRowClick ? () => onRowClick(parent) : undefined}
-                        detailLabel={t('categories.action.viewDetail')}
                         onEdit={() => onEdit(parent)}
                         onDelete={onDelete ? () => onDelete(parent) : undefined}
                         canManage={canManage}
-                        editLabel={editLabel}
-                        deleteLabel={deleteLabel}
                         draggable={canReorder && parents.length > 1}
                         isDragging={dragState?.group === groupKey && dragState.id === parent.id}
                         isDropTarget={dragState?.group === groupKey && dropTargetId === parent.id && dragState.id !== parent.id}
@@ -554,7 +465,7 @@ function CategoriesCardBody({
                 </div>
                 {/* 展开父级的子类:浅色卡片框起来,跟父级网格区分从属关系 */}
                 {expandedInRow && expandedChildren.length > 0 ? (
-                  <div className="rounded-xl border border-border/50 bg-muted/30 p-3 ring-1 ring-primary/15">
+                  <div className="rounded-[14px] bg-muted/70 p-3">
                     {onRowClick ? (
                       <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-border/40 pb-2 text-xs">
                         <span className="font-medium text-muted-foreground">
@@ -566,7 +477,7 @@ function CategoriesCardBody({
                         <button
                           type="button"
                           onClick={() => onRowClick(expandedInRow)}
-                          className="text-primary hover:underline"
+                          className="shrink-0 rounded-md px-2 py-1.5 font-medium hover:bg-card hover:underline"
                         >
                           {t('categories.action.viewDetail')}
                         </button>
@@ -588,8 +499,6 @@ function CategoriesCardBody({
                             onEdit={() => onEdit(child)}
                             onDelete={onDelete ? () => onDelete(child) : undefined}
                             canManage={canManage}
-                            editLabel={editLabel}
-                            deleteLabel={deleteLabel}
                             draggable={canReorder && expandedChildren.length > 1}
                             isDragging={dragState?.group === childGroupKey && dragState.id === child.id}
                             isDropTarget={dragState?.group === childGroupKey && dropTargetId === child.id && dragState.id !== child.id}
@@ -761,7 +670,7 @@ function IconPickerDialog({
                     className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                       active
                         ? 'bg-primary/15 text-primary ring-1 ring-primary/40'
-                        : 'text-muted-foreground hover:bg-accent/40 hover:text-foreground'
+                        : 'text-muted-foreground hover:bg-muted hover:text-foreground'
                     }`}
                   >
                     {t(group.labelKey)}
@@ -920,7 +829,7 @@ export function CategoriesPanel({
       iconCloudFileId={iconCloudFileId}
       iconPreviewUrlByFileId={iconPreviewUrlByFileId}
       size={20}
-      className="text-primary"
+      className="text-foreground"
     />
   )
 
@@ -972,22 +881,25 @@ export function CategoriesPanel({
       {/* dialogOnlyMode: 全局编辑容器复用 Dialog + picker,不渲染列表 */}
       {!dialogOnlyMode && (
         <>
-          {/* 顶部操作条:右上角"排序" + "新建分类"。即使 rows 为空也保留新建 */}
-          {(onCreate || (onReorder && !isEmpty)) && canManage ? (
-            <div className="mb-4 flex justify-end gap-2">
-              {onReorder && !isEmpty ? (
-                <Button
-                  variant={sortMode ? 'default' : 'outline'}
-                  onClick={() => setSortMode((prev) => !prev)}
-                >
-                  {sortMode ? t('categories.sort.done') : t('categories.sort.start')}
-                </Button>
-              ) : null}
-              {onCreate ? (
-                <Button onClick={startCreate}>{t('categories.button.create')}</Button>
-              ) : null}
-            </div>
-          ) : null}
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{t('nav.categories')}</h1>
+            {canManage && (
+              <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+                {onReorder && !isEmpty && (
+                  <Button
+                    size="sm"
+                    variant={sortMode ? 'default' : 'outline'}
+                    onClick={() => setSortMode((prev) => !prev)}
+                  >
+                    {sortMode ? t('categories.sort.done') : t('categories.sort.start')}
+                  </Button>
+                )}
+                {onCreate && (
+                  <Button size="sm" variant="secondary" onClick={startCreate}>{t('categories.button.create')}</Button>
+                )}
+              </div>
+            )}
+          </div>
 
           {isEmpty ? (
             <EmptyState

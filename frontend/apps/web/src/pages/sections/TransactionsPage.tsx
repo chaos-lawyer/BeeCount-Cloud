@@ -1,5 +1,5 @@
 import { selectionLimit, selectionSnapshot, transactionQuery } from '../../lib/transactionSelection'
-import { financialAmounts, transactionEditDraft, transactionLinks } from '@beecount/web-features'
+import { financialAmounts, orderTransactionPage, transactionEditDraft, transactionLinks } from '@beecount/web-features'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate as useNavigateRR, useSearchParams } from 'react-router-dom'
 
@@ -22,11 +22,17 @@ import { useLedgers } from '../../context/LedgersContext'
 import { useSharedLedgerResources } from '../../context/SharedLedgerResourcesContext'
 import {
   bundleToReadResources,
-  filterTransactionAccounts,
   isSharedEditorLedger,
 } from '../../lib/shared-ledger-mappers'
 
-import { CheckSquare, Download, ReceiptText, SlidersHorizontal } from 'lucide-react'
+import {
+  Bookmark, CalendarDays, CheckSquare, ChevronDown, Download, Ellipsis, List, ListFilter,
+  ListChecks, ReceiptText, Search, Table2,
+} from 'lucide-react'
+import { AmountVisibilityButton, useAmountVisibility } from '../../components/AmountVisibility'
+import { useTransactionAccounts } from '../../hooks/useTransactionAccounts'
+import { useTransactionView } from '../../hooks/useTransactionView'
+import { outstandingMinor } from '../../lib/reimbursementBatch'
 
 import {
   useToast,
@@ -40,6 +46,11 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
   Input,
   Label,
   usePrimaryColor,
@@ -48,7 +59,6 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-  Tooltip,
   useLocale,
   useT
 } from '@beecount/ui'
@@ -67,6 +77,7 @@ import {
   type ProfileMe,
   deleteLedger,
   createTransaction,
+  type WriteCommitMeta,
   deleteTransaction,
   downloadWorkspaceTransactionsCsv,
   fetchAdminUsers,
@@ -103,6 +114,7 @@ import {
 import { useAttachmentPreview } from '../../context/AttachmentPreviewContext'
 import { useAttachmentCache } from '../../context/AttachmentCacheContext'
 import { ReimbursementDialog } from '../../components/tx-batch/ReimbursementDialog'
+import { useDialogAmounts } from '../../components/tx-batch/useDialogAmounts'
 import { SavedFilters } from '../../components/tx-batch/SavedFilters'
 import { BatchEditDialog } from '../../components/tx-batch/BatchEditDialog'
 import { BatchDeleteDialog } from '../../components/tx-batch/BatchDeleteDialog'
@@ -129,7 +141,7 @@ type PendingDelete =
 
 
 // TransactionsPage 是 /app/transactions 的独立 Page,不再接 legacy 桥 props。
-// token / activeLedgerId / onLogout 全走 Auth/Ledgers context,route.section
+// token / activeLedgerId 走 Auth/Ledgers context,route.section
 // 固定为 'transactions'(外层 react-router 已经按 path 分派好了)。
 
 const reviewFilters = ['unattached_card', 'unclassified', 'pending'] as const
@@ -291,7 +303,7 @@ export function TransactionsPage() {
     () => ({ kind: 'app', ledgerId: '', section: 'transactions' }),
     []
   )
-  const { token, logout: onLogout } = useAuth()
+  const { token } = useAuth()
   const t = useT()
   const { locale } = useLocale()
   // mobile 推过来的主题色偏好:本地没 override 时跟随 server。
@@ -414,7 +426,9 @@ export function TransactionsPage() {
   const selectedTxIds = useMemo(() => new Set(selectedRows.keys()), [selectedRows])
   const lastClickIndexRef = useRef<number | null>(null)
   const [reimburseOpen, setReimburseOpen] = useState(false)
-  const [compactTable, setCompactTable] = useState(false)
+  const [savedFiltersOpen, setSavedFiltersOpen] = useState(false)
+  const [hideAmounts, toggleAmounts] = useAmountVisibility()
+  const [failedScope, setFailedScope] = useState<string | null>(null)
   const [batchEditOpen, setBatchEditOpen] = useState(false)
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false)
   const [batchSaving, setBatchSaving] = useState(false)
@@ -498,6 +512,7 @@ export function TransactionsPage() {
     () => ledgers.find((ledger) => ledger.ledger_id === activeLedgerId) || null,
     [activeLedgerId, ledgers]
   )
+  const view = useTransactionView(sessionUserId || 'anonymous', selectedLedger?.ledger_id)
   const txFilterPersistKey = useMemo(
     () => txFilterStorageKey(sessionUserId || 'anonymous', activeLedgerId || '__all__'),
     [sessionUserId, activeLedgerId]
@@ -561,45 +576,24 @@ export function TransactionsPage() {
   const txDictionaryUserId = isAdminUser
     ? (txDraft.editingId && txDraft.editingOwnerUserId.trim()) || txUserId || sessionUserId || undefined
     : undefined
+  // 分类和账户由同一次请求更新。切换用户时不能复用旧字典。
+  const dictionaryReady = txDictionaryCategories.userId === txDictionaryUserId
   const txWriteCategories = txIsSharedEditor
     ? sharedAsRead.categories
-    : txDictionaryCategories.userId === txDictionaryUserId ? txDictionaryCategories.rows : []
+    : dictionaryReady ? txDictionaryCategories.rows : []
   const txForm = useMemo(
     () => txDialogOpen ? withDefaultTxCategory(txDraft, txWriteCategories) : txDraft,
     [txDialogOpen, txDraft, txWriteCategories],
   )
 
-  // v30 多币种(币种优先联动):账户下拉按表单所选币种过滤(默认=账本本位币,
-  // 与旧行为一致;选了 JPY → 只显示 JPY 账户)。
-  // 共享账本非 Owner(Editor)视角过滤 Owner 的 hidden 与 exclude_from_total 账户,
-  // 编辑历史交易时钉住该笔交易当前引用的账户。
   const txFormCurrency = (txForm.currency || txWriteLedgerCurrency).toUpperCase()
-  const txWriteAccounts = useMemo(() => {
-    const source = txIsSharedEditor
-      ? (sharedBundle ? sharedAsRead.accounts : [])
-      : txDictionaryAccounts
-    return filterTransactionAccounts({
-      accounts: source,
-      currency: txFormCurrency,
-      isSharedEditor: txIsSharedEditor,
-      editing: Boolean(txForm.editingId),
-      pinnedAccountNames: [
-        txForm.account_name,
-        txForm.from_account_name,
-        txForm.to_account_name,
-      ],
-    })
-  }, [
-    txDictionaryAccounts,
-    txFormCurrency,
-    txIsSharedEditor,
-    sharedBundle,
-    sharedAsRead.accounts,
-    txForm.editingId,
-    txForm.account_name,
-    txForm.from_account_name,
-    txForm.to_account_name,
-  ])
+  const txWriteAccounts = useTransactionAccounts({
+    accounts: txIsSharedEditor ? sharedAsRead.accounts : dictionaryReady ? txDictionaryAccounts : [],
+    form: txForm,
+    currency: txFormCurrency,
+    isSharedEditor: txIsSharedEditor,
+    dictionaryUserId: txDictionaryUserId,
+  })
   const txWriteTags =
     txIsSharedEditor && sharedBundle ? sharedAsRead.tags : txDictionaryTags
   const txFilterAccountOptions = useMemo(() => {
@@ -622,17 +616,8 @@ export function TransactionsPage() {
     toast.success(message, t('notice.success'))
   }
 
-  const isSessionError = (err: unknown): boolean => {
-    if (!(err instanceof ApiError)) return false
-    if (err.status === 401 || err.status === 403) return true
-    return err.code === 'AUTH_INVALID_TOKEN' || err.code === 'AUTH_INSUFFICIENT_SCOPE'
-  }
-
   const handleTopLevelLoadError = (err: unknown) => {
     setErrorNotice(renderError(err))
-    if (isSessionError(err)) {
-      onLogout()
-    }
   }
 
   const syncRouteWithLedgers = (rows: ReadLedger[]) => {
@@ -860,7 +845,8 @@ export function TransactionsPage() {
   const refreshAllSectionsRef = useRef(refreshAllSections)
   refreshAllSectionsRef.current = refreshAllSections
   useSyncRefresh(() => {
-    void refreshAllSectionsRef.current()
+    // 写入后的显式刷新会单独提示失败。并行的同步通知保留已有列表，等待下次刷新。
+    void refreshAllSectionsRef.current().catch(() => undefined)
   })
 
   useEffect(() => {
@@ -975,9 +961,11 @@ export function TransactionsPage() {
           await loadLedgerBase(activeLedgerId)
         }
         if (cancelled) return
+        setFailedScope(null)
         await refreshSectionData(activeLedgerId || '', section)
       } catch (err) {
         if (!cancelled) {
+          setFailedScope(txReadScope)
           setErrorNotice(renderError(err))
         }
       }
@@ -1165,6 +1153,7 @@ export function TransactionsPage() {
     Number(Boolean(txFilterApplied.categorySyncId)) +
     Number(Boolean(txFilterApplied.tagSyncId))
 
+  const filterAmounts = useDialogAmounts(hideAmounts, txFilterOpen)
   const onOpenTxFilter = () => {
     // draft 必须 mirror 全部 applied 字段(原版只搬 q/txType/accountSyncId,
     // 现在加了 amount/date/category/tag,漏一个就会被默认空值覆盖,等于关闭
@@ -1272,6 +1261,18 @@ export function TransactionsPage() {
     }
   }
 
+  const afterTransactionWrite = (ledgerId: string, result: WriteCommitMeta, message: string) => {
+    if (result.pending) toast.info(t('localSync.saved'))
+    else {
+      if (activeLedgerId === ledgerId) setBaseChangeId(result.new_change_id)
+      setSuccessNotice(message)
+    }
+    // 列表刷新失败不影响已保存的修改，不能让用户再次提交同一笔。
+    void refreshSectionData(activeLedgerId || ledgerId, 'transactions').catch(() => {
+      toast.warning(t('transactions.notice.savedRefreshFailed'))
+    })
+  }
+
   const onSaveTransaction = async (attachments = txForm.attachments): Promise<boolean> => {
     const ledgerId = txWriteLedgerId.trim()
     if (!ledgerId || (txForm.editingLedgerId && txForm.editingLedgerId !== ledgerId)) {
@@ -1357,19 +1358,14 @@ export function TransactionsPage() {
             })
           : createTransaction(token, ledgerId, base, payload)
       )
-      if (activeLedgerId === ledgerId) {
-        setBaseChangeId(res.new_change_id)
-      }
-      setTxForm(txDefaults())
-      const refreshLedger = activeLedgerId || ledgerId
-      await refreshSectionData(refreshLedger, 'transactions')
-      setSuccessNotice(txForm.editingId ? t('notice.txUpdated') : t('notice.txCreated'))
-      return true
+      afterTransactionWrite(ledgerId, res, t(txForm.editingId ? 'notice.txUpdated' : 'notice.txCreated'))
     } catch (err) {
-      if (await handleWriteFailure(err, 'transactions', ledgerId)) return false
+      if (await handleWriteFailure(err, 'transactions', ledgerId).catch(() => false)) return false
       setErrorNotice(renderError(err))
       return false
     }
+
+    return true
   }
 
   const onDeleteTransaction = async (txId: string, ledgerId: string, revision?: number) => {
@@ -1377,11 +1373,7 @@ export function TransactionsPage() {
     const res = await retryOnConflict(ledgerId, (base) =>
       deleteTransaction(token, ledgerId, txId, base, revision)
     )
-    if (activeLedgerId === ledgerId) {
-      setBaseChangeId(res.new_change_id)
-    }
-    await refreshSectionData(activeLedgerId || ledgerId, 'transactions')
-    setSuccessNotice(t('notice.txDeleted'))
+    afterTransactionWrite(ledgerId, res, t('notice.txDeleted'))
   }
 
   // onSaveAccount 已迁到 AccountsPage。onDeleteAccount 走下面的 pendingDelete 链路。
@@ -1457,7 +1449,6 @@ export function TransactionsPage() {
 
   // tagStatsById 已迁到 TagsPage。
 
-  const showTxFilter = route.section === 'transactions'
 
   // ──────────────── 批量选择 ────────────────
   // Pagination/search may hide rows, but never alter their identity, amount or revision.
@@ -1466,6 +1457,14 @@ export function TransactionsPage() {
   const allVisibleSelected = transactions.length > 0 && transactions.every(row => selectedRows.has(row.id))
   const selectionCurrency = ledgers.find(ledger => ledger.ledger_id === activeLedgerId)?.currency || 'CNY'
 
+  const canSelect = !!selectedLedger && txWritableLedgers.some(item => item.ledger_id === selectedLedger.ledger_id)
+  const orderedRows = useMemo(() => view.table
+    ? orderTransactionPage(transactions, selectionCurrency, view.order)
+    : transactions, [transactions, selectionCurrency, view.table, view.order])
+  const canReimburseSelection = selection.valid && selection.items.length > 1 &&
+    selection.items.every(row => row.tx_type === 'expense' && row.financial_details?.reimbursable &&
+      !row.financial_details.reimbursement_closed && outstandingMinor(row) > 0 &&
+      (row.currency_code || selectionCurrency) === (selection.items[0].currency_code || selectionCurrency))
   const exitSelection = useCallback(() => {
     setBatchEditOpen(false)
     setBatchDeleteOpen(false)
@@ -1477,14 +1476,27 @@ export function TransactionsPage() {
   useEffect(exitSelection, [exitSelection, route.section, activeLedgerId, sessionUserId, txUserId])
   useEffect(() => {
     lastClickIndexRef.current = null
-  }, [txReadScope])
+  }, [txReadScope, view.order])
+  useEffect(() => {
+    if (typeof window.matchMedia === 'undefined') return
+    const media = window.matchMedia('(min-width: 768px)')
+    const leaveNarrow = () => { if (!media.matches && !batchSaving && !reimburseOpen) exitSelection() }
+    leaveNarrow()
+    media.addEventListener('change', leaveNarrow)
+    return () => media.removeEventListener('change', leaveNarrow)
+  }, [exitSelection, batchSaving, reimburseOpen])
 
   const enterSelection = () => {
-    if (activeLedgerId) setSelectionMode(true)
+    if (canSelect) setSelectionMode(true)
   }
 
   const selectRows = (rows: ReadTransaction[], remove: boolean) => {
-    if (!scopeReady || batchSaving || batchDeleteOpen) return
+    if (!canSelect || !scopeReady || batchSaving || batchDeleteOpen) return
+    // A merged receipt represents several IDs. Request ungrouped records before selecting.
+    if (rows.some(row => row.reimbursement_group?.length)) {
+      enterSelection()
+      return
+    }
     const next = new Map(selectedRows)
     for (const row of rows) {
       if (remove) next.delete(row.id)
@@ -1495,14 +1507,16 @@ export function TransactionsPage() {
       return
     }
     setSelectedRows(next)
+    if (next.size) enterSelection()
+    else if (view.table) exitSelection()
   }
 
   const handleToggleSelect = (row: ReadTransaction, event: React.MouseEvent) => {
-    const idx = transactions.findIndex(item => item.id === row.id)
+    const idx = orderedRows.findIndex(item => item.id === row.id)
     if (!scopeReady || idx < 0) return
     const start = lastClickIndexRef.current
     if (event.shiftKey && start !== null) {
-      selectRows(transactions.slice(Math.min(start, idx), Math.max(start, idx) + 1), false)
+      selectRows(orderedRows.slice(Math.min(start, idx), Math.max(start, idx) + 1), false)
     } else {
       selectRows([row], selectedRows.has(row.id))
       lastClickIndexRef.current = idx
@@ -1510,13 +1524,15 @@ export function TransactionsPage() {
   }
 
   useEffect(() => {
-    if (!selectionMode || batchSaving || batchEditOpen || batchDeleteOpen || txFilterOpen) return
+    if (!selectionMode || batchSaving || batchEditOpen || batchDeleteOpen || txFilterOpen || reimburseOpen || savedFiltersOpen) return
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') exitSelection()
+      if (e.key === 'Escape' && !document.querySelector('[role="dialog"],[role="menu"]')) exitSelection()
     }
-    window.addEventListener('keydown', handler)
-    return () => window.removeEventListener('keydown', handler)
-  }, [selectionMode, batchSaving, batchEditOpen, batchDeleteOpen, txFilterOpen, exitSelection])
+    // Radix closes dialogs during capture. A newly installed bubbling listener
+    // must not also consume the same Escape and clear the user's selection.
+    window.addEventListener('keydown', handler, true)
+    return () => window.removeEventListener('keydown', handler, true)
+  }, [selectionMode, batchSaving, batchEditOpen, batchDeleteOpen, txFilterOpen, reimburseOpen, savedFiltersOpen, exitSelection])
 
   const handleBatchExport = async () => {
     if (!activeLedgerId || !selection.valid || !scopeReady || batchSaving) return
@@ -1603,72 +1619,67 @@ export function TransactionsPage() {
           {/* overview 已迁出到 OverviewPage */}
 
           {route.section === 'transactions' ? (
-            <div className="space-y-3">
-              {/* 交易搜索简化：keyword + 可选 filter 按钮，去掉 Card 包裹与
-                  admin 用户选择（admin 场景走单独页，普通用户不需要暴露）。
-                  左组 = 搜索输入 + 筛选;右组 = 导出 / 新建,
-                  ml-auto 套在右组上(而不是单按钮),即便其中一个 button 隐藏
-                  另一个仍会贴右,不会跟左组贴在一起。 */}
-              <div className="flex flex-wrap items-center gap-2">
+            <section className="min-w-0 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
+                  <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{t('txViews.title')}</h1>
+                  <AmountVisibilityButton hidden={hideAmounts} onToggle={toggleAmounts} />
+                </div>
+                <Button type="button" variant="outline" size="sm" className="gap-2 bg-card" onClick={onOpenTxFilter}>
+                  <CalendarDays size={16} aria-hidden />
+                  {[txFilterApplied.dateFrom, txFilterApplied.dateTo].filter(Boolean).join(' – ') || t('txViews.allDates')}
+                  <ChevronDown size={15} aria-hidden />
+                </Button>
+              </div>
+              <div className="min-w-0 overflow-hidden rounded-[15px] border bg-card">
+              <div className="flex flex-wrap items-center gap-2 p-3 sm:px-5 sm:py-4">
+                <div className="relative min-w-0 flex-1 sm:max-w-[280px]">
+                  <Search className="pointer-events-none absolute left-3 top-2.5 size-4 text-muted-foreground" aria-hidden />
                   <Input
-                    className="h-9 w-[260px] bg-muted lg:w-[360px]"
-                    placeholder={t('shell.placeholder.keyword')}
+                    className="h-9 min-w-0 w-full bg-card pl-9"
+                    aria-label={t('txViews.search')}
+                    placeholder={t('txViews.search')}
                     value={listQuery}
                     onChange={(event) => setListQuery(event.target.value)}
                   />
-                  {showTxFilter ? (
-                    <div className="relative">
-                      <Tooltip content={t('shell.filter.title')}>
-                        <Button
-                          aria-label={t('shell.filter.title')}
-                          className="h-9 w-9 bg-muted"
-                          size="icon"
-                          variant="outline"
-                          onClick={onOpenTxFilter}
-                        >
-                          <SlidersHorizontal className="h-4 w-4" />
-                        </Button>
-                      </Tooltip>
-                      {txFilterActiveCount > 0 ? (
-                        <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-primary" />
-                      ) : null}
-                    </div>
-                  ) : null}
                 </div>
-                <div className="ml-auto flex items-center gap-2">
-                {canWriteTx && !selectionMode && (
-                  <Button className="h-9 w-9 px-0 md:w-auto md:px-3" aria-label={t('batchReimbursement.title')}
-                    size="sm" variant="outline" onClick={() => setReimburseOpen(true)}>
-                    <ReceiptText className="h-4 w-4 md:hidden" />
-                    <span className="hidden md:inline">{t('batchReimbursement.title')}</span>
-                  </Button>
+                <Button type="button" size="sm" variant="outline" aria-label={t('shell.filter.title')}
+                  className="shrink-0 gap-2 px-2 sm:px-3" onClick={onOpenTxFilter}>
+                  <ListFilter size={16} aria-hidden />
+                  <span className="hidden sm:inline">{t('txViews.filters')}</span>
+                  {txFilterActiveCount > 0 ? <span className="rounded-md bg-secondary px-1.5 text-xs text-secondary-foreground">{txFilterActiveCount}</span>
+                    : <ChevronDown size={14} aria-hidden className="hidden sm:block" />}
+                </Button>
+                {txFilterActiveCount > 0 && (
+                  <Button type="button" variant="ghost" size="sm" className="px-2 text-muted-foreground"
+                    onClick={onResetTxFilter}>{t('shell.filter.reset')}</Button>
                 )}
-                {/* 「批量选择」入口 — 桌面端独占,小屏完全不渲染。点击进选择
-                    模式,toolbar 出现,行首加 checkbox。设计:.docs/web-tx-batch-actions.md */}
-                {canWriteTx && !selectionMode ? (
-                  <Tooltip content={t('txBatch.entryTooltip')}>
-                    <Button
-                      aria-label={t('txBatch.entryTooltip') as string}
-                      className="hidden h-9 md:inline-flex"
-                      size="icon"
-                      variant="outline"
-                      onClick={() => enterSelection()}
-                    >
-                      <CheckSquare className="h-4 w-4" />
+                <div className="ml-auto flex items-center gap-2">
+                  {view.table && !selectionMode && (
+                    <Button type="button" variant="outline" size="sm" className="gap-2"
+                      aria-pressed={view.dense} onClick={view.toggleDensity}>
+                      <List size={16} aria-hidden />{t(view.dense ? 'txViews.standard' : 'txViews.dense')}
                     </Button>
-                  </Tooltip>
-                ) : null}
-                {/* 「导出 CSV」按钮 — 跟新建按钮做一组,布局对称。
-                    复用当前 txFilterApplied 全部字段(date / type / q / amount /
-                    category/tag/account syncId)— 所见即所得。 */}
-                {activeLedgerId ? (
-                  <Tooltip content={t('export.csv.tooltip')}>
-                    <Button
-                      variant="outline"
-                      className="h-9"
-                      disabled={exportingCsv || !scopeReady}
-                      onClick={async () => {
+                  )}
+                  <DropdownMenu modal={false}>
+                    <DropdownMenuTrigger asChild>
+                      <Button type="button" size="icon" variant="ghost" className="size-9" aria-label={t('shell.more')}>
+                        <Ellipsis size={20} />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="max-h-[75dvh] min-w-48 overflow-y-auto [&_[role^=menuitem]]:gap-2">
+                      {view.available && <DropdownMenuItem onSelect={view.toggleTable}>
+                        {view.table ? <List size={16} /> : <Table2 size={16} />}
+                        {t(view.table ? 'txViews.list' : 'txViews.compact')}
+                      </DropdownMenuItem>}
+                      {canSelect && !selectionMode && <DropdownMenuItem className="hidden md:flex" onSelect={enterSelection}>
+                        <CheckSquare size={16} />{t('txBatch.entryTooltip')}
+                      </DropdownMenuItem>}
+                      {canWriteTx && !selectionMode && <DropdownMenuItem onSelect={() => setReimburseOpen(true)}>
+                        <ReceiptText size={16} />{t('batchReimbursement.title')}
+                      </DropdownMenuItem>}
+                      {activeLedgerId && <DropdownMenuItem disabled={exportingCsv || !scopeReady}
+                      onSelect={async () => {
                         if (!activeLedgerId) return
                         setExportingCsv(true)
                         try {
@@ -1684,67 +1695,50 @@ export function TransactionsPage() {
                           setExportingCsv(false)
                         }
                       }}
-                    >
-                      <Download className="mr-1 h-3.5 w-3.5" />
-                      {exportingCsv ? t('export.csv.loading') : t('txBatch.exportFiltered')}
-                    </Button>
-                  </Tooltip>
-                ) : null}
-                {/* "新建交易" — 跟导出 CSV 一组,跟搜索框同一行同高(h-9)。
-                    需要有写权限 + writeLedger 候选可用,否则隐藏。 */}
-                {canWriteTx && txWriteLedgerOptions.length > 0 ? (
-                  <Button
-                    className="h-9"
-                    onClick={() => {
-                      setTxForm(txDefaults())
-                      if (
-                        activeLedgerId &&
-                        txWriteLedgerOptions.some((option) => option.ledger_id === activeLedgerId)
-                      ) {
-                        setTxWriteLedgerId(activeLedgerId)
-                      } else {
-                        setTxWriteLedgerId(txWriteLedgerOptions[0]?.ledger_id || '')
-                      }
-                      setTxDialogOpen(true)
-                    }}
-                  >
-                    {t('transactions.button.create')}
-                  </Button>
-                ) : null}
+                      >
+                        <Download size={16} />
+                        {exportingCsv ? t('export.csv.loading') : t('txBatch.exportFiltered')}
+                      </DropdownMenuItem>}
+                      <DropdownMenuItem onSelect={() => setSavedFiltersOpen(true)}>
+                        <Bookmark size={16} />{t('txViews.savedFilters')} · {t('txViews.save')}
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      {reviewFilters.map(key => <DropdownMenuItem key={key} disabled={batchSaving}
+                        className={txFilterApplied.review === key ? 'bg-muted' : undefined}
+                        onSelect={() => {
+                          const filter = { ...defaultTxFilter(), review: key === txFilterApplied.review ? '' : key }
+                          clearCategoryUrlParams()
+                          setTxFilterApplied(filter)
+                          setTxFilterDraft(filter)
+                          setListQuery('')
+                          setTxPage(1)
+                        }}><ListChecks size={16} />{t('txViews.' + key)}</DropdownMenuItem>)}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 </div>
               </div>
-              <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
-                <div className="flex flex-wrap gap-1">
-                  {reviewFilters.map(key => <Button key={key} type="button" size="sm"
-                    variant={txFilterApplied.review === key ? 'default' : 'outline'} className="h-7 text-xs"
-                    aria-pressed={txFilterApplied.review === key} disabled={batchSaving}
-                    onClick={() => {
-                      const filter = { ...defaultTxFilter(), review: key === txFilterApplied.review ? '' : key }
+              <Dialog open={savedFiltersOpen} onOpenChange={setSavedFiltersOpen}>
+                <DialogContent aria-describedby={undefined}>
+                  <DialogHeader><DialogTitle>{t('txViews.savedFilters')}</DialogTitle></DialogHeader>
+                  <SavedFilters key={txFilterPersistKey} storageKey={txFilterPersistKey + ':saved'}
+                    ready={scopeReady && !batchSaving} query={JSON.stringify({ ...txFilterApplied, q: listQuery })}
+                    onApply={raw => {
+                      const filter = parseStoredTxFilter(raw)
+                      if (!filter) return
                       clearCategoryUrlParams()
                       setTxFilterApplied(filter)
                       setTxFilterDraft(filter)
-                      setListQuery('')
+                      setListQuery(filter.q)
                       setTxPage(1)
-                    }}>{t('txViews.' + key)}</Button>)}
-                </div>
-                <SavedFilters key={txFilterPersistKey} storageKey={txFilterPersistKey + ':saved'}
-                  ready={scopeReady && !batchSaving} query={JSON.stringify({ ...txFilterApplied, q: listQuery })}
-                  onApply={raw => {
-                    const filter = parseStoredTxFilter(raw)
-                    if (!filter) return
-                    clearCategoryUrlParams()
-                    setTxFilterApplied(filter)
-                    setTxFilterDraft(filter)
-                    setListQuery(filter.q)
-                    setTxPage(1)
-                  }} />
-                {selectedLedger && <Button type="button" variant="outline" size="sm" className="hidden h-7 text-xs md:inline-flex"
-                  aria-pressed={compactTable} onClick={() => setCompactTable(prev => !prev)}>
-                  {t(compactTable ? 'txViews.list' : 'txViews.compact')}
-                </Button>}
-              </div>
-              <div className="flex flex-wrap gap-2 text-xs empty:hidden">
+                      setSavedFiltersOpen(false)
+                    }} />
+                </DialogContent>
+              </Dialog>
+              <div className="flex flex-wrap gap-2 px-3 text-xs empty:hidden sm:px-5">
+                {view.table && view.order !== 'none' &&
+                  <span className="mb-2 py-1 text-muted-foreground">{t('txViews.sortPage')}</span>}
                 {([
+                  ['review', txFilterApplied.review && t('txViews.' + txFilterApplied.review)],
                   ['accountSyncId', txFilterAccountOptions.find(row => row.id === txFilterApplied.accountSyncId)?.name || txFilterApplied.accountSyncId],
                   ['txType', txFilterApplied.txType && t(`enum.txType.${txFilterApplied.txType}`)],
                   ['categorySyncId', txFilterApplied.categorySyncId && (
@@ -1753,8 +1747,8 @@ export function TransactionsPage() {
                   ['tagSyncId', txFilterApplied.tagName || txFilterApplied.tagSyncId],
                   ['dateFrom', txFilterApplied.dateFrom && '≥ ' + txFilterApplied.dateFrom],
                   ['dateTo', txFilterApplied.dateTo && '≤ ' + txFilterApplied.dateTo],
-                  ['amountMin', txFilterApplied.amountMin && '≥ ' + txFilterApplied.amountMin],
-                  ['amountMax', txFilterApplied.amountMax && '≤ ' + txFilterApplied.amountMax],
+                  ['amountMin', txFilterApplied.amountMin && (hideAmounts ? t('shell.filter.amountMin') + ' ••••••' : '≥ ' + txFilterApplied.amountMin)],
+                  ['amountMax', txFilterApplied.amountMax && (hideAmounts ? t('shell.filter.amountMax') + ' ••••••' : '≤ ' + txFilterApplied.amountMax)],
                 ] as const).map(([field, label]) => label ? (
                   <button key={field} type="button" aria-label={t('common.remove') + ' ' + label}
                     className="mb-2 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-1"
@@ -1781,27 +1775,50 @@ export function TransactionsPage() {
                   allVisibleSelected={allVisibleSelected}
                   saving={batchSaving || !scopeReady}
                   onToggleAllVisible={() => selectRows(transactions, allVisibleSelected)}
+                  onReimburse={canReimburseSelection ? () => setReimburseOpen(true) : undefined}
                   onEdit={() => setBatchEditOpen(true)}
                   onDelete={() => setBatchDeleteOpen(true)}
                   onExport={handleBatchExport}
                   onExit={exitSelection}
                 />
               ) : null}
-              {batchEditOpen && <BatchEditDialog
+              {batchEditOpen && <BatchEditDialog hideAmounts={hideAmounts}
                 rows={selection.items} hidden={selection.hidden} categories={txWriteCategories} tags={txWriteTags}
                 disabled={batchSaving || !scopeReady || !selection.valid}
                 onClose={() => { if (!batchSaving) setBatchEditOpen(false) }} onApply={handleBatchEdit} />}
+              {failedScope === txReadScope && (
+                <div role="alert" className="flex items-center justify-center gap-2 border-t p-4 text-sm">
+                  {t('notice.failed')}
+                  <Button type="button" variant="outline" size="sm" onClick={() => {
+                    setFailedScope(null)
+                    void refreshSectionData(activeLedgerId || '', 'transactions').catch(err => {
+                      setFailedScope(txReadScope)
+                      handleTopLevelLoadError(err)
+                    })
+                  }}>{t('shell.refresh')}</Button>
+                </div>
+              )}
               <TransactionsPanel
-                tableCurrency={compactTable && selectedLedger ? selectedLedger.currency || 'CNY' : undefined}
+                embedded
+                loadingRows={!scopeReady && !transactions.length && failedScope !== txReadScope}
+                hideAmounts={hideAmounts}
+                tableCurrency={view.table ? selectionCurrency : undefined}
+                tableView={{
+                  dense: view.dense,
+                  order: view.order,
+                  onSort: view.toggleOrder,
+                  selectionDisabled: !scopeReady || batchSaving,
+                  onToggleAll: () => selectRows(transactions, allVisibleSelected),
+                }}
                 baseCurrency={txWriteLedgerCurrency}
                 currencyRates={txCurrencyRates}
                 noteDisplayMode={profileMe?.appearance?.note_display_mode ?? 'category'}
                 showTransactionTime={showTransactionTime}
                 selectionMode={selectionMode}
                 selectedIds={selectedTxIds}
-                onToggleSelect={handleToggleSelect}
+                onToggleSelect={canSelect ? handleToggleSelect : undefined}
                 form={txForm}
-                rows={transactions}
+                rows={orderedRows}
                 total={txTotal}
                 page={txPage}
                 pageSize={txPageSize}
@@ -1868,10 +1885,12 @@ export function TransactionsPage() {
                 }}
               />
               {reimburseOpen && (
-                <ReimbursementDialog ledgers={txWritableLedgers} activeId={activeLedgerId || ''}
+                <ReimbursementDialog hideAmounts={hideAmounts} ledgers={txWritableLedgers} activeId={activeLedgerId || ''}
+                  initialSelection={selectionMode ? selection.items : undefined}
                   onClose={() => setReimburseOpen(false)}
                   onSaved={(count, book) => {
                     setReimburseOpen(false)
+                    exitSelection()
                     toast.success(t('batchReimbursement.saved', { count }))
                     setTxPage(1)
                     if (book !== activeLedgerId) setActiveLedgerId(book)
@@ -1879,7 +1898,7 @@ export function TransactionsPage() {
                     void refreshLedgers()
                   }} />
               )}
-              <BatchDeleteDialog
+              <BatchDeleteDialog hideAmounts={hideAmounts}
                 open={batchDeleteOpen}
                 items={selection.items}
                 hidden={selection.hidden}
@@ -1889,7 +1908,8 @@ export function TransactionsPage() {
                 onConfirm={handleBatchDeleteConfirm}
                 onClose={() => setBatchDeleteOpen(false)}
               />
-            </div>
+              </div>
+            </section>
           ) : null}
 
           {/* accounts 已迁出到 AccountsPage */}
@@ -2005,36 +2025,27 @@ export function TransactionsPage() {
               </div>
             </div>
 
-            {/* 金额范围 — number,允许小数 */}
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <Label>{t('shell.filter.amountMin')}</Label>
-                <Input
-                  type="number"
-                  inputMode="decimal"
-                  step="0.01"
-                  min="0"
-                  placeholder="0"
-                  value={txFilterDraft.amountMin}
-                  onChange={(event) =>
-                    setTxFilterDraft((prev) => ({ ...prev, amountMin: event.target.value }))
-                  }
-                />
-              </div>
-              <div className="space-y-1">
-                <Label>{t('shell.filter.amountMax')}</Label>
-                <Input
-                  type="number"
-                  inputMode="decimal"
-                  step="0.01"
-                  min="0"
-                  placeholder="∞"
-                  value={txFilterDraft.amountMax}
-                  onChange={(event) =>
-                    setTxFilterDraft((prev) => ({ ...prev, amountMax: event.target.value }))
-                  }
-                />
-              </div>
+            <div className="flex items-end gap-2">
+              {(['amountMin', 'amountMax'] as const).map(field => (
+                <div className="min-w-0 flex-1 space-y-1" key={field}>
+                  <Label htmlFor={'filter-' + field}>{t('shell.filter.' + field)}</Label>
+                  <Input
+                    id={'filter-' + field}
+                    type={filterAmounts.masked ? 'text' : 'number'}
+                    inputMode="decimal"
+                    step="0.01"
+                    min="0"
+                    placeholder={field === 'amountMin' ? '0' : '∞'}
+                    readOnly={filterAmounts.masked}
+                    value={filterAmounts.masked && txFilterDraft[field] ? '••••••' : txFilterDraft[field]}
+                    onChange={event => {
+                      const value = event.currentTarget.value
+                      setTxFilterDraft(prev => ({ ...prev, [field]: value }))
+                    }}
+                  />
+                </div>
+              ))}
+              {filterAmounts.toggle}
             </div>
 
             {/* 分类 + 标签 — 简单显示选中名,点 trigger 弹 picker dialog。空 =

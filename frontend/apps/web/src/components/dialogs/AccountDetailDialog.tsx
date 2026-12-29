@@ -7,6 +7,7 @@ import type {
   WorkspaceTransaction
 } from '@beecount/api-client'
 import {
+  Button,
   Dialog,
   DialogContent,
   DialogHeader,
@@ -20,7 +21,8 @@ import {
   formatCreditCycleRange,
   formatCreditMonthDay,
   isCountedInTotal,
-  type CreditCardStatement
+  type CreditCardStatement,
+  useDialogAmounts
 } from '@beecount/web-features'
 import {
   AlertTriangle,
@@ -29,6 +31,7 @@ import {
   ChevronDown,
   CreditCard,
   Info,
+  Plus,
   RotateCcw
 } from 'lucide-react'
 
@@ -36,6 +39,7 @@ import { useAuth } from '../../context/AuthContext'
 import { useShowTransactionTime } from '../../hooks/useShowTransactionTime'
 import type { DetailTransactionActions } from '../../lib/detailTransactions'
 import { dispatchOpenDetailTx, type DetailScope } from '../../lib/txDialogEvents'
+import { useAmountVisibility } from '../AmountVisibility'
 import { CreditPayments } from './CreditPayments'
 import { DetailScopeToggle } from './DetailScopeToggle'
 
@@ -48,6 +52,7 @@ type AccountWithStats = ReadAccount & {
 
 interface Props {
   account: AccountWithStats | null
+  onNewTransaction?: () => void
   scope: DetailScope
   onScopeChange: (next: DetailScope) => void
   transactions: WorkspaceTransaction[]
@@ -67,12 +72,13 @@ interface Props {
   resolveAttachmentPreviewUrl?: (att: AttachmentRef) => Promise<string | null>
 }
 
-const fmtAmount = (v: number) =>
+const formatAmount = (v: number) =>
   v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
 /** 点账户卡片弹出的详情:顶部账户名 + 当前余额/本期应还 + 信用卡账单明细 + 交易列表(无限滚动加载)。 */
 export function AccountDetailDialog({
   account,
+  onNewTransaction,
   scope,
   onScopeChange,
   transactions,
@@ -93,6 +99,8 @@ export function AccountDetailDialog({
 }: Props) {
   const t = useT()
   const { profileMe } = useAuth()
+  const [hideAmounts] = useAmountVisibility()
+  const { masked, toggle } = useDialogAmounts(hideAmounts, Boolean(account))
   const noteDisplayMode = profileMe?.appearance?.note_display_mode ?? 'category'
   const showTransactionTime = useShowTransactionTime()
   const [breakdownOpen, setBreakdownOpen] = useState(false)
@@ -111,9 +119,10 @@ export function AccountDetailDialog({
 
   return (
     <Dialog open={Boolean(account)} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="flex max-h-[85vh] max-w-2xl flex-col gap-0 overflow-hidden p-0">
-        <DialogHeader className="flex flex-row items-center justify-between gap-3 border-b border-border/60 px-6 py-4">
+      <DialogContent className="flex max-h-[85vh] max-w-[760px] flex-col gap-0 overflow-hidden p-0">
+        <DialogHeader className="flex flex-row flex-wrap items-center justify-between gap-2 border-b border-border/60 py-4 pl-5 pr-12">
           <div className="flex min-w-0 items-center gap-2.5">
+            {toggle}
             {account ? (
               <AccountIcon type={accountType} name={account.name} bankName={account.bank_name} brandIcon={account.brand_icon} size={28} />
             ) : null}
@@ -144,6 +153,7 @@ export function AccountDetailDialog({
             {isCreditCard ? (
               <CreditCardStatementHero
                 account={account}
+                masked={masked}
                 statement={creditStatement}
                 statementLoading={creditStatementLoading}
                 statementError={creditStatementError}
@@ -154,23 +164,32 @@ export function AccountDetailDialog({
                 t={t}
               />
             ) : (
-              <AccountStatsHeader account={account} t={t} />
+              <AccountStatsHeader masked={masked} account={account} t={t} />
             )}
 
             {/* 信用卡 / 银行卡专属信息:bank_name / 卡号末 4 / 信用额度 /
                 账单日 / 还款日 + 倒计时。普通账户类型不渲染。 */}
-            <AccountCardInfo account={account} hasStatementHero={Boolean(isCreditCard && creditStatement)} t={t} />
+            <AccountCardInfo masked={masked} account={account} hasStatementHero={Boolean(isCreditCard && creditStatement)} t={t} />
 
-            <a href={`/app/reconciliation?account=${encodeURIComponent(account.id)}`}
-              className="self-end px-5 py-2 text-xs font-medium text-primary hover:underline">
-              {t('nav.reconciliation')} →
-            </a>
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="flex flex-wrap items-center justify-end gap-2 px-5 py-2">
+              {onNewTransaction && !account.hidden ? (
+                <Button type="button" size="sm" className="mr-auto gap-1" onClick={onNewTransaction}>
+                  <Plus size={15} aria-hidden />{t('accounts.button.record')}
+                </Button>
+              ) : null}
+              <a href={`/app/reconciliation?account=${encodeURIComponent(account.id)}`}
+                className="text-xs font-medium text-primary hover:underline">
+                {t('nav.reconciliation')} →
+              </a>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto bg-background">
               <TransactionList
+                dayCards={{ currency: account.currency }}
                 items={transactions}
                 tags={tags}
                 variant="compact"
                 {...transactionActions}
+                hideAmounts={masked}
                 onSelect={(row) => dispatchOpenDetailTx(row as WorkspaceTransaction)}
                 loading={loading}
                 hasMore={transactions.length < total}
@@ -194,6 +213,7 @@ export function AccountDetailDialog({
 }
 
 function CreditCardStatementHero({
+  masked,
   account,
   statement,
   statementLoading,
@@ -204,6 +224,7 @@ function CreditCardStatementHero({
   onToggleBreakdown,
   t,
 }: {
+  masked: boolean
   account: AccountWithStats
   statement: CreditCardStatement | null
   statementLoading: boolean
@@ -214,6 +235,7 @@ function CreditCardStatementHero({
   onToggleBreakdown: () => void
   t: (key: string, params?: Record<string, string | number>) => string
 }) {
+  const fmtAmount = masked ? () => '••••••' : formatAmount
   const hasServerStats = typeof account.balance === 'number'
   const balance = hasServerStats ? account.balance! : account.initial_balance ?? 0
   const amounts = creditCardAmounts(balance, account.credit_limit)
@@ -354,7 +376,7 @@ function CreditCardStatementHero({
         {statement.excessPayment > 0 && <p className="mt-1 text-xs text-muted-foreground">
           {t('accounts.credit.allocation.excess', { amount: fmtAmount(statement.excessPayment) })} {currency}
         </p>}
-        <CreditPayments statement={statement} currency={currency} refresh={onRetry} />
+        {!masked && <CreditPayments statement={statement} currency={currency} refresh={onRetry} />}
         {subtitleParts.length > 0 ? (
           <div className="mt-0.5 text-xs text-muted-foreground">
             {subtitleParts.join(' · ')}
@@ -455,14 +477,14 @@ function CreditCardStatementHero({
             {/* 3. 本期退款 */}
             <StatementBreakdownRow
               label={t('accounts.credit.statement.cycleRefund')}
-              value={statement.refund > 0.005 ? `-${fmtAmount(statement.refund)}` : '0.00'}
+              value={statement.refund > 0.005 ? `-${fmtAmount(statement.refund)}` : fmtAmount(0)}
               tone={statement.refund > 0.005 ? 'positive' : 'muted'}
             />
 
             {/* 4. 周期内还款 */}
             <StatementBreakdownRow
               label={t('accounts.credit.statement.cycleRepayment')}
-              value={statement.repayment > 0.005 ? `-${fmtAmount(statement.repayment)}` : '0.00'}
+              value={statement.repayment > 0.005 ? `-${fmtAmount(statement.repayment)}` : fmtAmount(0)}
               tone={statement.repayment > 0.005 ? 'positive' : 'muted'}
             />
 
@@ -548,12 +570,15 @@ function StatementBreakdownRow({
 }
 
 function AccountStatsHeader({
+  masked,
   account,
   t,
 }: {
+  masked: boolean
   account: AccountWithStats
   t: (key: string) => string
 }) {
+  const fmtAmount = masked ? () => '••••••' : formatAmount
   const hasServerStats = typeof account.balance === 'number'
   const balance = hasServerStats ? account.balance! : account.initial_balance ?? 0
   const isLoan = (account.account_type || '') === 'loan'
@@ -619,14 +644,17 @@ function AccountStatsHeader({
  *   - 其它账户类型(cash / alipay / etc):整块不渲染
  */
 function AccountCardInfo({
+  masked,
   account,
   hasStatementHero,
   t,
 }: {
+  masked: boolean
   account: AccountWithStats
   hasStatementHero: boolean
   t: (key: string, params?: Record<string, string | number>) => string
 }) {
+  const fmtAmount = masked ? () => '••••••' : formatAmount
   const accountType = account.account_type || ''
   const isCreditCard = accountType === 'credit_card'
   const isBankOrCredit = isCreditCard || accountType === 'bank_card'
@@ -703,7 +731,7 @@ function AccountCardInfo({
               />
             ) : null}
           </div>
-          {usedRatio !== null ? (
+          {!masked && usedRatio !== null ? (
             <div className="space-y-1">
               <div className="flex items-center justify-between text-[10px] text-muted-foreground">
                 <span>{t('accounts.credit.statement.usedPct', { pct: usedRatio.toFixed(1) })}</span>

@@ -1,4 +1,4 @@
-import { authedDelete, authedGet, authedPatch, authedPost } from './http'
+import { authedDelete, authedGet, authedPatch, authedPost, localDataFor } from './http'
 import type {
   AccountPayload,
   BudgetCreatePayload,
@@ -41,6 +41,8 @@ export async function createTransaction(
   baseChangeId: number,
   payload: TxPayload
 ): Promise<WriteCommitMeta> {
+  const local = localDataFor(token)
+  if (local) return local.transaction(ledgerId, null, 'POST', { base_change_id: baseChangeId, ...payload })
   return authedPost<WriteCommitMeta>(`/write/ledgers/${encodeURIComponent(ledgerId)}/transactions`, token, {
     base_change_id: baseChangeId,
     ...payload
@@ -54,6 +56,8 @@ export async function updateTransaction(
   baseChangeId: number,
   payload: Partial<TxPayload> & { expected_revision?: number }
 ): Promise<WriteCommitMeta> {
+  const local = localDataFor(token)
+  if (local) return local.transaction(ledgerId, txId, 'PATCH', { base_change_id: baseChangeId, ...payload })
   return authedPatch<WriteCommitMeta>(
     `/write/ledgers/${encodeURIComponent(ledgerId)}/transactions/${encodeURIComponent(txId)}`,
     token,
@@ -71,6 +75,8 @@ export async function deleteTransaction(
   baseChangeId: number,
   expectedRevision?: number
 ): Promise<WriteCommitMeta> {
+  const local = localDataFor(token)
+  if (local) return local.transaction(ledgerId, txId, 'DELETE', { base_change_id: baseChangeId, expected_revision: expectedRevision })
   return authedDelete<WriteCommitMeta>(
     `/write/ledgers/${encodeURIComponent(ledgerId)}/transactions/${encodeURIComponent(txId)}`,
     token,

@@ -17,7 +17,6 @@ import {
   type ExchangeRatesResponse,
   type NetWorthHistory,
   type ReadAccount,
-  type ReadLedger,
   type WorkspaceAccount,
   type WorkspaceTag,
   type WorkspaceTransaction,
@@ -49,6 +48,7 @@ import {
   DEFAULT_EXCLUDE_ADJUSTMENT_TYPES,
   LIABILITY_TYPES,
   accountDefaults,
+  accountGroupId,
   computeCurrencySummary,
   computeTypeGroups,
   effectiveRateToBase,
@@ -62,16 +62,21 @@ import {
   type AssetGroup,
   type CreditCardStatement,
   type CurrencyBucket,
+  useDialogAmounts,
 } from '@beecount/web-features'
 
+import { useAmountVisibility } from '../../components/AmountVisibility'
 import { AccountDeletionDialog } from '../../components/dialogs/AccountDeletionDialog'
 import { AccountGroupManager } from '../../components/dialogs/AccountGroupManager'
+import { assignAccountGroup, canAssignAccountGroup, emptyAccountGroups } from '../../lib/accountGroups'
 import { NetWorthTrend } from '../../components/dashboard/NetWorthTrend'
 import { ASSET_VIEW_KEY, type AssetView } from '../../lib/assetViewPrefs'
 import { CREDIT_ALLOCATION_CHANGED, loadCreditCardStatementsBatch } from '../../lib/creditStatementLoader'
+import { resolveOwnerWriteLedger } from '../../lib/accountTransactions'
 import { routePath } from '../../state/router'
 import {
   dispatchOpenDetailAccount,
+  dispatchOpenNewTx,
   onOpenEditAccount,
   type AccountEditFocusField,
 } from '../../lib/txDialogEvents'
@@ -81,6 +86,8 @@ import { usePageCache } from '../../context/PageDataCacheContext'
 import { useSyncRefresh } from '../../context/SyncSocketContext'
 import { localizeError } from '../../i18n/errors'
 import { useLedgerWrite } from '../../app/useLedgerWrite'
+
+export { resolveOwnerWriteLedger }
 
 const ACCOUNT_DETAIL_PAGE_SIZE = 20
 const BALANCE_SETTLEMENT_CATEGORY_NAME = '平账'
@@ -96,31 +103,6 @@ type BalanceAdjustmentDraft = {
   excludeFromStats: boolean
   excludeFromBudget: boolean
   targetLedgerId: string
-}
-
-/**
- * 解析账户页写操作使用的自有账本：
- * - 优先使用当前激活账本，但仅当当前用户是 Owner 且该账本为个人（非共享）账本；
- * - 否则优先挑选任一非共享的自有账本（避免对加入的共享账本发起写操作 403，
- *   也避免把个人「平账」流水泄露进共享家庭账本）；
- * - 若用户仅拥有共享账本，则退回第一个 role === 'owner' 的账本；
- * - 若用户没有任何自有账本，返回 null（由界面禁用写入口并提示错误）。
- */
-export function resolveOwnerWriteLedger(
-  ledgers: ReadonlyArray<ReadLedger>,
-  activeLedgerId?: string | null,
-): ReadLedger | null {
-  const currentLedger = activeLedgerId
-    ? ledgers.find((l) => l.ledger_id === activeLedgerId) ?? null
-    : null
-  if (currentLedger && currentLedger.role === 'owner' && !currentLedger.is_shared) {
-    return currentLedger
-  }
-  return (
-    ledgers.find((l) => l.role === 'owner' && !l.is_shared) ??
-    ledgers.find((l) => l.role === 'owner') ??
-    null
-  )
 }
 
 /** 仅统计计入总资产账户涉及的币种集合（缺省归一为 CNY，与 splitByCurrency 口径一致）。 */
@@ -260,7 +242,7 @@ export function AccountsPage() {
   const t = useT()
   const toast = useToast()
   const navigate = useNavigate()
-  const { token, profileMe } = useAuth()
+  const { token, profileMe, refreshProfile } = useAuth()
   const { activeLedgerId, ledgers } = useLedgers()
   const { retryOnConflict, isWriteConflict } = useLedgerWrite()
 
@@ -293,6 +275,9 @@ export function AccountsPage() {
 
   // 分币种明细 dialog(折算汇总卡的「详情」入口;单币种时该卡不出详情按钮)。
   const [detailOpen, setDetailOpen] = useState(false)
+  const [hideAmounts, toggleAmounts] = useAmountVisibility()
+  const details = useDialogAmounts(hideAmounts, detailOpen)
+  const adjustment = useDialogAmounts(hideAmounts, balanceAdjustment !== null)
 
   // 资产汇总卡内「构成 / 走势」tab(见 ASSET_VIEW_KEY)。设备级持久化。
   const [trendOrComposition, setTrendOrComposition] = useState<AssetView>(
@@ -503,6 +488,13 @@ export function AccountsPage() {
       toast.error(t('accounts.error.currencyLocked'), t('notice.error'))
       return false
     }
+    const layout = profileMe?.appearance?.account_groups ?? emptyAccountGroups
+    const change = form.groupChange
+    if (change && !canAssignAccountGroup(layout, form.editingId, change)) {
+      setForm({ ...form, groupChange: undefined })
+      toast.warning(t('accounts.groups.reselect'))
+      return false
+    }
     try {
       const isCreditCard = form.account_type === 'credit_card'
       const isBankOrCredit = isCreditCard || form.account_type === 'bank_card'
@@ -532,11 +524,22 @@ export function AccountsPage() {
         // 不计入总资产(BeeCount #651):新建/编辑均可设置。
         exclude_from_total: form.exclude_from_total,
       }
-      await retryOnConflict(ownerWriteLedgerId, (base) =>
+      const commit = await retryOnConflict(ownerWriteLedgerId, (base) =>
         form.editingId
           ? updateAccount(token, ownerWriteLedgerId, form.editingId, base, payload)
           : createAccount(token, ownerWriteLedgerId, base, payload)
       )
+      // 账户已写入。分组保存失败时关闭创建表单，避免再次提交同一个账户。
+      if (change && accountGroupId(layout, form.editingId) !== change.to) {
+        const accountId = form.editingId ?? commit.entity_id
+        const profile = accountId && await assignAccountGroup(token, layout, accountId, change).catch(() => null)
+        if (!profile) {
+          toast.warning(t('accounts.groups.assignmentFailed'))
+          await Promise.all([refreshProfile().catch(() => undefined), refresh()])
+          return true
+        }
+        await refreshProfile(profile)
+      }
       // 刷新期间保留编辑状态。弹窗会在保存完成后关闭，下次打开时再填充表单。
       await refresh()
       notifySuccess(form.editingId ? t('notice.accountUpdated') : t('notice.accountCreated'))
@@ -646,6 +649,7 @@ export function AccountsPage() {
         notifySuccess(t('accounts.balance.adjust.unchanged'))
         return
       }
+      let pending = false
       if (createAdjustment) {
         const transactionType = difference > 0 ? 'income' : 'expense'
         const categories = await fetchWorkspaceCategories(token, {
@@ -683,7 +687,7 @@ export function AccountsPage() {
           amount: Math.abs(difference),
         })
         const currencyFields = resolvedCurrencyFields || {}
-        await retryOnConflict(targetLedgerId, (base) =>
+        const result = await retryOnConflict(targetLedgerId, (base) =>
           createTransaction(token, targetLedgerId, base, {
             tx_type: transactionType,
             amount: Math.abs(difference),
@@ -699,6 +703,7 @@ export function AccountsPage() {
             ...currencyFields,
           }),
         )
+        pending = Boolean(result.pending)
       } else {
         const initial = row.initial_balance ?? 0
         const newInitialBalance = target - (current - initial)
@@ -709,8 +714,9 @@ export function AccountsPage() {
         )
       }
       setBalanceAdjustment(null)
-      await refresh()
-      notifySuccess(t('notice.accountUpdated'))
+      if (pending) toast.info(t('localSync.saved'))
+      else notifySuccess(t('notice.accountUpdated'))
+      await refresh().catch(() => toast.warning(t('transactions.notice.savedRefreshFailed')))
     } catch (err) {
       if (isWriteConflict(err)) await refresh()
       notifyError(err)
@@ -730,159 +736,142 @@ export function AccountsPage() {
     [base, rows, rates, rateOverrides, t],
   )
 
-  return (
-    <>
-      {/* 资产汇总卡(统一折算视图)—— 四态:
-          - converted===null(无账户):不出卡,账户空态由 AccountsPanel 内部引导。
-          - converted.needsBase(多币种未设主币种):出「设置主币种」引导卡,按钮跳设置页。
-          - 否则:折算汇总卡(净资产 + 资产/负债 + 构成/走势 tab)。多币种带 ≈ + 汇率脚注;
-            单币种(rateDate 为空)不显 ≈ / 脚注 / 详情按钮(只有一种币种,无需明细)。
-          分币种「每币种一张卡」整块已下线,统一并入本卡的折算口径。 */}
-      {converted === null ? null : converted.needsBase ? (
-        <Card className="bc-panel mb-4">
-          <CardContent className="flex flex-col items-start gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0 space-y-1">
-              <p className="text-sm font-medium">{t('accounts.needBaseCurrency.title')}</p>
-              <p className="text-xs text-muted-foreground">
-                {t('accounts.needBaseCurrency.desc')}
-              </p>
+  // The unified summary sits between the panel toolbar and the account groups.
+  const summary = converted === null ? null : converted.needsBase ? (
+    <Card className="bc-panel mb-5">
+      <CardContent className="flex flex-col items-start gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0 space-y-1">
+          <p className="text-sm font-medium">{t('accounts.needBaseCurrency.title')}</p>
+          <p className="text-xs text-muted-foreground">
+            {t('accounts.needBaseCurrency.desc')}
+          </p>
+        </div>
+        <Button
+          size="sm"
+          variant="secondary"
+          className="shrink-0"
+          onClick={() =>
+            navigate(routePath({ kind: 'app', ledgerId: '', section: 'settings-profile' }))
+          }
+        >
+          {t('accounts.needBaseCurrency.action')}
+        </Button>
+      </CardContent>
+    </Card>
+  ) : (
+    <Card className="bc-panel mb-5">
+      <CardContent className="space-y-4 p-4 sm:p-5">
+        <div className="grid items-center gap-y-4 sm:grid-cols-3 sm:divide-x sm:divide-border">
+          <div className="min-w-0 sm:pr-4">
+            <p className="text-xs text-muted-foreground">
+              {converted.singleCurrency
+                ? t('accounts.netWorth')
+                : t('accounts.converted.netWorth', { currency: converted.base })}
+            </p>
+            <div className="mt-1 flex items-baseline gap-1 [overflow-wrap:anywhere]">
+              {!converted.singleCurrency && <span className="text-sm text-muted-foreground">≈</span>}
+              <Amount
+                masked={hideAmounts}
+                value={converted.netWorth}
+                currency={converted.base}
+                showCurrency
+                compact={false}
+                size="3xl"
+                bold
+                tone={converted.netWorth < 0 ? 'negative' : 'default'}
+              />
             </div>
-            <Button
-              size="sm"
-              className="shrink-0"
-              onClick={() =>
-                navigate(routePath({ kind: 'app', ledgerId: '', section: 'settings-profile' }))
-              }
-            >
-              {t('accounts.needBaseCurrency.action')}
-            </Button>
-          </CardContent>
-        </Card>
-      ) : (
-        <Card className="bc-panel mb-4">
-          <CardContent className="space-y-3 p-5">
-            <div className="min-w-0 space-y-1">
-              <p className="text-xs text-muted-foreground">
-                {!converted.singleCurrency
-                  ? t('accounts.converted.netWorth', { currency: converted.base })
-                  : t('accounts.netWorth')}
-              </p>
-              <div className="flex items-baseline gap-1">
-                {!converted.singleCurrency ? (
-                  <span className="font-mono text-sm text-muted-foreground">≈</span>
-                ) : null}
-                <Amount
-                  value={converted.netWorth}
-                  currency={converted.base}
-                  showCurrency
-                  size="2xl"
-                  bold
-                  tone={converted.netWorth >= 0 ? 'positive' : 'negative'}
-                />
-              </div>
-            </div>
-
-            {/* 资产 / 负债两个小项(与净资产同口径:缺失汇率币种已剔除)。
-                多币种带 ≈,单币种不带。 */}
-            <div className="grid gap-2 sm:grid-cols-2">
-              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 px-3 py-2">
-                <div className="text-[10px] uppercase tracking-wider text-emerald-600/80 dark:text-emerald-400/80">
-                  {t('accounts.assets')}
-                </div>
-                <div className="mt-0.5 flex items-baseline gap-1">
-                  {!converted.singleCurrency ? (
-                    <span className="font-mono text-xs text-muted-foreground">≈</span>
-                  ) : null}
+          </div>
+          {/* 多币种资产和负债与净资产共用折算口径。 */}
+          <div className="grid grid-cols-2 gap-3 sm:col-span-2 sm:gap-0">
+            {(['assets', 'liabilities'] as const).map((key) => (
+              <div key={key} className="min-w-0 sm:px-4">
+                <div className="text-xs text-muted-foreground">{t(`accounts.${key}`)}</div>
+                <div className="mt-1 flex items-baseline gap-1 [overflow-wrap:anywhere]">
+                  {!converted.singleCurrency && <span className="text-xs text-muted-foreground">≈</span>}
                   <Amount
-                    value={converted.assetTotal}
+                    masked={hideAmounts}
+                    value={key === 'assets' ? converted.assetTotal : Math.abs(converted.liabilityTotal)}
                     currency={converted.base}
-                    size="lg"
-                    bold
                     showCurrency
-                    tone="positive"
+                    compact={false}
+                    size="xl"
+                    bold
+                    tone={key === 'assets' ? 'positive' : 'negative'}
                   />
                 </div>
               </div>
-              <div className="rounded-xl border border-rose-500/30 bg-rose-500/5 px-3 py-2">
-                <div className="text-[10px] uppercase tracking-wider text-rose-600/80 dark:text-rose-400/80">
-                  {t('accounts.liabilities')}
-                </div>
-                <div className="mt-0.5 flex items-baseline gap-1">
-                  {!converted.singleCurrency ? (
-                    <span className="font-mono text-xs text-muted-foreground">≈</span>
-                  ) : null}
-                  <Amount
-                    value={Math.abs(converted.liabilityTotal)}
-                    currency={converted.base}
-                    size="lg"
-                    bold
-                    showCurrency
-                    tone="negative"
-                  />
-                </div>
-              </div>
-            </div>
+            ))}
+          </div>
+        </div>
 
-            {/* 「构成 / 走势」tab —— 构成=各币种分组折算到主币种后按类型聚合
-                (currency=base)的 donut(单币种即本币原值);走势=嵌入式净值走势图。
-                选择设备级持久化(见 ASSET_VIEW_KEY)。无构成数据时构成 tab 退化为空。
-                单币种 approx=false(不显 ≈),多币种 approx=true。 */}
-            <div>
-              <div className="mb-2 flex justify-end gap-1">
-                {(['composition', 'trend'] as AssetView[]).map((v) => (
-                  <button
-                    key={v}
-                    type="button"
-                    onClick={() => setTrendOrComposition(v)}
-                    className={`rounded-full px-2 py-0.5 text-[11px] ${
-                      trendOrComposition === v
-                        ? 'bg-primary/15 text-primary'
-                        : 'text-muted-foreground'
-                    }`}
-                  >
-                    {t(`accounts.trendOrComposition.${v}`)}
-                  </button>
-                ))}
-              </div>
-              {trendOrComposition === 'trend' ? (
-                <NetWorthTrend data={netWorthHistory} embedded />
-              ) : converted.mergedGroups.length > 0 ? (
-                <AssetsCompositionMini
-                  groups={converted.mergedGroups}
-                  currency={converted.base}
-                  showCurrency
-                  embedded
-                  approx={!converted.singleCurrency}
-                />
+        {/* 「构成 / 走势」tab —— 构成=各币种分组折算到主币种后按类型聚合
+            (currency=base)的 donut(单币种即本币原值);走势=嵌入式净值走势图。
+            选择设备级持久化(见 ASSET_VIEW_KEY)。无构成数据时构成 tab 退化为空。
+            单币种 approx=false(不显 ≈),多币种 approx=true。 */}
+        {!hideAmounts && <div>
+          <div className="mb-2 flex justify-end gap-1 border-t border-border/70 pt-3">
+            {(['composition', 'trend'] as AssetView[]).map((v) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => setTrendOrComposition(v)}
+                aria-pressed={trendOrComposition === v}
+                className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                  trendOrComposition === v
+                    ? 'bg-secondary text-secondary-foreground'
+                    : 'text-muted-foreground hover:bg-muted'
+                }`}
+              >
+                {t(`accounts.trendOrComposition.${v}`)}
+              </button>
+            ))}
+          </div>
+          {trendOrComposition === 'trend' ? (
+            <NetWorthTrend data={netWorthHistory} embedded />
+          ) : converted.mergedGroups.length > 0 ? (
+            <AssetsCompositionMini
+              groups={converted.mergedGroups}
+              currency={converted.base}
+              showCurrency
+              embedded
+              approx={!converted.singleCurrency}
+            />
+          ) : null}
+        </div>}
+
+        {/* 脚注 + 详情:仅多币种折算态出现(单币种 rateDate 为空,
+            既无汇率脚注也无分币种明细可看)。 */}
+        {!converted.singleCurrency ? (
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pt-1">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+              {converted.rateDate ? <span className="text-[11px] text-muted-foreground">
+                {t('accounts.converted.footnote', { date: converted.rateDate })}
+              </span> : null}
+              {converted.missing.length > 0 ? (
+                <span className="text-[11px] text-amber-600 dark:text-amber-500">
+                  {t('accounts.converted.missing', {
+                    currencies: converted.missing.join(', '),
+                  })}
+                </span>
               ) : null}
             </div>
+            <Button variant="outline" size="sm" onClick={() => setDetailOpen(true)}>
+              {t('accounts.converted.detail')}
+            </Button>
+          </div>
+        ) : null}
+      </CardContent>
+    </Card>
+  )
 
-            {/* 脚注 + 详情:仅多币种折算态出现(单币种 rateDate 为空,
-                既无汇率脚注也无分币种明细可看)。 */}
-            {!converted.singleCurrency ? (
-              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pt-1">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
-                  {converted.rateDate ? <span className="text-[11px] text-muted-foreground">
-                    {t('accounts.converted.footnote', { date: converted.rateDate })}
-                  </span> : null}
-                  {converted.missing.length > 0 ? (
-                    <span className="text-[11px] text-amber-600 dark:text-amber-500">
-                      {t('accounts.converted.missing', {
-                        currencies: converted.missing.join(', '),
-                      })}
-                    </span>
-                  ) : null}
-                </div>
-                <Button variant="outline" size="sm" onClick={() => setDetailOpen(true)}>
-                  {t('accounts.converted.detail')}
-                </Button>
-              </div>
-            ) : null}
-          </CardContent>
-        </Card>
-      )}
+  return (
+    <>
       <AccountsPanel
+        summary={summary}
         accountGroups={profileMe?.appearance?.account_groups}
+        hideAmounts={hideAmounts}
+        onToggleAmounts={toggleAmounts}
         groupManagement={<AccountGroupManager rows={rows} />}
         form={form}
         rows={rows}
@@ -896,6 +885,9 @@ export function AccountsPage() {
         onEdit={populateEditForm}
         onRestore={(row) => void onRestore(row)}
         onAdjustBalance={(row) => openBalanceAdjustment(row)}
+        onNewTransaction={ownerWriteLedgerId
+          ? (row) => dispatchOpenNewTx({ ledgerId: ownerWriteLedgerId, accountId: row.id })
+          : undefined}
         onClickAccount={(row) =>
           dispatchOpenDetailAccount(row as WorkspaceAccount, { defaultScope: 'all' })
         }
@@ -915,7 +907,10 @@ export function AccountsPage() {
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{t('accounts.balance.adjust.title')}</DialogTitle>
+            <div className="flex items-center gap-2 pr-6">
+              <DialogTitle>{t('accounts.balance.adjust.title')}</DialogTitle>
+              {adjustment.toggle}
+            </div>
           </DialogHeader>
           {balanceAdjustment ? (
             <div className="grid gap-3">
@@ -933,13 +928,13 @@ export function AccountsPage() {
                       <div className="text-sm text-muted-foreground">
                         {isLiability && balanceAdjustment.current <= 0
                           ? t('accounts.balance.adjust.currentOwed', {
-                              value: formatAmountInput(
+                              value: adjustment.masked ? '••••••' : formatAmountInput(
                                 Math.abs(balanceAdjustment.current),
                                 balanceAdjustment.row.currency,
                               ),
                             })
                           : t('accounts.balance.adjust.current', {
-                              value: formatAmountInput(
+                              value: adjustment.masked ? '••••••' : formatAmountInput(
                                 balanceAdjustment.current,
                                 balanceAdjustment.row.currency,
                               ),
@@ -986,7 +981,8 @@ export function AccountsPage() {
                         <Input
                           autoFocus
                           inputMode="decimal"
-                          value={balanceAdjustment.target}
+                          readOnly={adjustment.masked}
+                          value={adjustment.masked ? '••••••' : balanceAdjustment.target}
                           onChange={(event) =>
                             setBalanceAdjustment({
                               ...balanceAdjustment,
@@ -1017,7 +1013,7 @@ export function AccountsPage() {
                     <>
                       <div className="text-sm">
                         {t('accounts.balance.adjust.difference', {
-                          value: formatAmountInput(
+                          value: adjustment.masked ? '••••••' : formatAmountInput(
                             balanceAdjustment.difference ?? 0,
                             balanceAdjustment.row.currency,
                           ),
@@ -1112,15 +1108,15 @@ export function AccountsPage() {
               {t('dialog.cancel')}
             </Button>
             {balanceAdjustment?.step === 'input' ? (
-              <Button onClick={continueBalanceAdjustment}>
+              <Button disabled={adjustment.masked} onClick={continueBalanceAdjustment}>
                 {t('common.next')}
               </Button>
             ) : (
               <>
-                <Button variant="outline" onClick={() => void commitBalanceAdjustment(false)}>
+                <Button disabled={adjustment.masked} variant="outline" onClick={() => void commitBalanceAdjustment(false)}>
                   {t('accounts.balance.adjust.baseline')}
                 </Button>
-                <Button onClick={() => void commitBalanceAdjustment(true)}>
+                <Button disabled={adjustment.masked} onClick={() => void commitBalanceAdjustment(true)}>
                   {t('accounts.balance.adjust.transaction')}
                 </Button>
               </>
@@ -1148,12 +1144,15 @@ export function AccountsPage() {
       <Dialog open={detailOpen} onOpenChange={setDetailOpen}>
         <DialogContent className="max-h-[88vh] w-[92vw] max-w-3xl overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{t('accounts.converted.detailTitle')}</DialogTitle>
+            <div className="flex items-center gap-2 pr-6">
+              <DialogTitle>{t('accounts.converted.detailTitle')}</DialogTitle>
+              {details.toggle}
+            </div>
           </DialogHeader>
           {converted && !converted.needsBase ? (
             <div className="grid gap-3 sm:grid-cols-2">
               {converted.buckets.map((entry) => (
-                <CurrencyAssetCard key={entry.currency} entry={entry} />
+                <CurrencyAssetCard key={entry.currency} entry={entry} hideAmounts={details.masked} />
               ))}
             </div>
           ) : null}

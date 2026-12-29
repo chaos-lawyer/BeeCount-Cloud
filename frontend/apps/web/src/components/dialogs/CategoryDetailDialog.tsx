@@ -15,7 +15,7 @@ import {
   useLocale,
   useT,
 } from '@beecount/ui'
-import { Amount, CategoryIcon, categoryParent, periodLabel, TransactionList } from '@beecount/web-features'
+import { Amount, CategoryIcon, categoryParent, periodLabel, TransactionList, useDialogAmounts } from '@beecount/web-features'
 import { ArrowLeft, ArrowRight, ChevronRight, Edit3, TrendingDown, TrendingUp } from 'lucide-react'
 
 import { useAuth } from '../../context/AuthContext'
@@ -24,6 +24,7 @@ import { formatCompactTick } from '../../i18n/format'
 import { categoryPosting, type CategoryPosting } from '../../lib/categoryPosting'
 import type { DetailTransactionActions } from '../../lib/detailTransactions'
 import { dispatchOpenDetailTx, type DetailScope } from '../../lib/txDialogEvents'
+import { useAmountVisibility } from '../AmountVisibility'
 import { DetailScopeToggle } from './DetailScopeToggle'
 import {
   Bar,
@@ -139,6 +140,8 @@ export function CategoryDetailDialog({
   const { locale } = useLocale()
   const chinese = locale.startsWith('zh')
   const { profileMe } = useAuth()
+  const [hideAmounts] = useAmountVisibility()
+  const { masked, toggle } = useDialogAmounts(hideAmounts, Boolean(category))
   const noteDisplayMode = profileMe?.appearance?.note_display_mode ?? 'category'
   const showTransactionTime = useShowTransactionTime()
 
@@ -252,9 +255,10 @@ export function CategoryDetailDialog({
 
   return (
     <Dialog open={Boolean(category)} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="flex max-h-[88vh] max-w-2xl flex-col gap-0 overflow-hidden p-0">
-        <DialogHeader className="flex flex-row items-start justify-between gap-3 border-b border-border/60 bg-gradient-to-br from-muted/40 to-transparent px-6 py-4">
-          <DialogTitle className="flex items-center gap-3">
+      <DialogContent className="flex max-h-[88vh] max-w-[760px] flex-col gap-0 overflow-hidden p-0">
+        <DialogHeader className="flex flex-row flex-wrap items-center justify-between gap-2 border-b border-border/60 py-4 pl-5 pr-12">
+          <DialogTitle className="flex min-w-0 items-center gap-3">
+            {toggle}
             {category ? (
               <span
                 className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl ${
@@ -341,6 +345,7 @@ export function CategoryDetailDialog({
 
               <KpiRow
                 stats={stats}
+                masked={masked}
                 statsLoading={statsLoading}
                 currency={currency}
                 amountTone={kindAmountTone}
@@ -367,7 +372,7 @@ export function CategoryDetailDialog({
                         <li
                           key={sub.id || sub.name}
                           className={`rounded-md px-2 py-1.5 transition-colors ${
-                            clickable ? 'cursor-pointer hover:bg-muted/50' : ''
+                            clickable ? 'cursor-pointer hover:bg-background' : ''
                           }`}
                           onClick={() => {
                             if (sub.category && onSelectCategory) {
@@ -385,6 +390,7 @@ export function CategoryDetailDialog({
                             </span>
                             <span className="inline-flex shrink-0 items-center gap-1.5">
                               <Amount
+                                masked={masked}
                                 value={sub.amount}
                                 currency={currency}
                                 size="xs"
@@ -418,7 +424,7 @@ export function CategoryDetailDialog({
                       <li
                         key="__direct_unspecified__"
                         className={`rounded-md px-2 py-1.5 transition-colors ${
-                          onDirectOnlyChange ? 'cursor-pointer hover:bg-muted/50' : ''
+                          onDirectOnlyChange ? 'cursor-pointer hover:bg-background' : ''
                         }`}
                         onClick={() => onDirectOnlyChange?.(true)}
                       >
@@ -434,6 +440,7 @@ export function CategoryDetailDialog({
                           </span>
                           <span className="inline-flex shrink-0 items-center gap-1.5">
                             <Amount
+                              masked={masked}
                               value={subBreakdown.directAmount}
                               currency={currency}
                               size="xs"
@@ -481,6 +488,7 @@ export function CategoryDetailDialog({
               ) : null}
 
               <TrendBars
+                masked={masked}
                 monthly={stats?.monthly || []}
                 kind={category.kind}
                 currency={currency}
@@ -491,6 +499,7 @@ export function CategoryDetailDialog({
 
               <div className="grid gap-4 border-b border-border/60 px-6 py-4 sm:grid-cols-2">
                 <TopList
+                  masked={masked}
                   title={t('detail.category.topAccounts')}
                   empty={t('detail.category.topEmpty')}
                   items={stats?.topAccounts || []}
@@ -499,6 +508,7 @@ export function CategoryDetailDialog({
                   countLabel={t('home.topCat.countUnit')}
                 />
                 <TopList
+                  masked={masked}
                   title={t('detail.category.topTags')}
                   empty={t('detail.category.topEmpty')}
                   items={(stats?.topTags || []).map((tg) => ({
@@ -532,7 +542,10 @@ export function CategoryDetailDialog({
               </div>
 
               <TransactionList
+                className="bg-background"
                 items={transactions}
+                dayCards={{ currency, postingFor }}
+                hideAmounts={masked}
                 ledgerCurrencyFor={row => ledgerCurrencies.get(row.ledger_id ?? '') ?? currency}
                 renderMeta={row => {
                   const entry = postingFor(row)
@@ -540,7 +553,7 @@ export function CategoryDetailDialog({
                   if (!row.financial_details?.splits && !row.settlement_totals && !row.settlement_excess_native) return null
                   return <span className="inline-flex items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 text-foreground">
                     {t('detail.category.applied')}
-                    <Amount compact={false} value={entry.amount} currency={currency} size="xs" />
+                    <Amount masked={masked} compact={false} value={entry.amount} currency={currency} size="xs" />
                   </span>
                 }}
                 tags={tags}
@@ -579,12 +592,14 @@ export function CategoryDetailDialog({
 
 function KpiRow({
   stats,
+  masked,
   statsLoading,
   currency,
   amountTone,
   t,
 }: {
   stats: StatsAgg | null
+  masked: boolean
   statsLoading: boolean
   currency: string
   amountTone: 'negative' | 'positive' | 'default'
@@ -598,6 +613,7 @@ function KpiRow({
       </KpiCell>
       <KpiCell label={t('detail.category.kpi.total')} loading={statsLoading} empty={empty}>
         <Amount
+          masked={masked}
           value={stats?.total ?? 0}
           currency={currency}
           size="md"
@@ -607,6 +623,7 @@ function KpiRow({
       </KpiCell>
       <KpiCell label={t('detail.category.kpi.avg')} loading={statsLoading} empty={empty}>
         <Amount
+          masked={masked}
           value={stats?.avg ?? 0}
           currency={currency}
           size="md"
@@ -616,6 +633,7 @@ function KpiRow({
       </KpiCell>
       <KpiCell label={t('detail.category.kpi.max')} loading={statsLoading} empty={empty}>
         <Amount
+          masked={masked}
           value={stats?.max.amount ?? 0}
           currency={currency}
           size="md"
@@ -655,6 +673,7 @@ function KpiCell({
 }
 
 function TrendBars({
+  masked,
   monthly,
   kind,
   currency,
@@ -662,6 +681,7 @@ function TrendBars({
   chinese,
   startDay = 1,
 }: {
+  masked: boolean
   monthly: { bucket: string; amount: number; count: number }[]
   kind: WorkspaceCategory['kind']
   currency: string
@@ -694,6 +714,7 @@ function TrendBars({
             <span className="text-muted-foreground">{t('detail.category.trend.peak')}</span>
             <span className="font-mono tabular-nums text-foreground">{peak.bucket}</span>
             <Amount
+              masked={masked}
               value={peak.amount}
               currency={currency}
               size="xs"
@@ -706,9 +727,9 @@ function TrendBars({
         ) : null}
       </div>
       <div className="mt-2 h-32">
-        {!hasData ? (
+        {masked || !hasData ? (
           <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
-            {t('detail.category.trend.empty')}
+            {masked ? '••••••' : t('detail.category.trend.empty')}
           </div>
         ) : (
           <ResponsiveContainer width="100%" height="100%">
@@ -774,6 +795,7 @@ function TrendBars({
 }
 
 function TopList({
+  masked,
   title,
   empty,
   items,
@@ -781,6 +803,7 @@ function TopList({
   amountTone,
   countLabel,
 }: {
+  masked: boolean
   title: string
   empty: string
   items: { name: string; amount: number; count: number; accentColor?: string }[]
@@ -828,6 +851,7 @@ function TopList({
                     </span>
                   </span>
                   <Amount
+                    masked={masked}
                     value={row.amount}
                     currency={currency}
                     size="xs"

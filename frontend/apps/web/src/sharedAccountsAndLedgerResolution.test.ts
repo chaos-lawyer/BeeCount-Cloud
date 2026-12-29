@@ -6,12 +6,16 @@ import type {
   WorkspaceAccount,
 } from '@beecount/api-client'
 import { LocaleProvider } from '@beecount/ui'
-import { AccountsPanel, accountDefaults } from '@beecount/web-features'
+import {
+  AccountsPanel, accountDefaults, transactionLinks, txDefaults,
+} from '@beecount/web-features'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { switchTransactionMode } from '../../../packages/web-features/src/lib/transactionEditor'
 import { dictionaries } from './i18n'
+import { accountTransactionFields, accountTransactionLedger } from './lib/accountTransactions'
 import {
   bundleToReadResources,
   filterTransactionAccounts,
@@ -188,6 +192,51 @@ describe('isSharedEditorLedger & filterTransactionAccounts', () => {
       'Owner Private Deposit',
       'Hidden Private',
     ])
+  })
+})
+
+describe('recording from an account', () => {
+  it('keeps personal accounts out of joined books and respects the current-only scope', () => {
+    const own = makeLedger()
+    const editor = makeLedger({ ledger_id: 'family', role: 'editor', is_shared: true })
+    const viewer = makeLedger({ ledger_id: 'readonly', role: 'viewer', is_shared: true })
+    const ledgers = [viewer, editor, own]
+    expect(accountTransactionLedger(ledgers, 'family', 'all')).toBe(own)
+    expect(accountTransactionLedger([editor], 'family', 'all')).toBeNull()
+    expect(accountTransactionLedger(ledgers, 'family', 'current')).toBe(editor)
+    expect(accountTransactionLedger(ledgers, 'readonly', 'current')).toBeNull()
+    expect(accountTransactionLedger(ledgers, null, 'current')).toBeNull()
+  })
+
+  it('uses the current account ID, name and currency for income, expense and transfer', () => {
+    const accounts = [
+      makeAccount({ id: 'other', name: 'Wallet' }),
+      makeAccount({ id: 'selected', name: 'Wallet', currency: ' usd ' }),
+    ]
+    const fields = accountTransactionFields(makeLedger(), accounts, 'selected')
+    expect(fields).toEqual({ account_id: 'selected', account_name: 'Wallet', currency: 'USD' })
+    const draft = { ...txDefaults(), ...fields }
+    const income = switchTransactionMode(draft, 'income', {})
+    expect(transactionLinks(draft, accounts, [], []).account_id).toBe('selected')
+    expect(transactionLinks(income, accounts, [], []).account_id).toBe('selected')
+    const transfer = switchTransactionMode(draft, 'transfer', {})
+    expect(transactionLinks(transfer, accounts, [], [])).toMatchObject({
+      from_account_id: 'selected', account_id: null, to_account_id: null,
+    })
+    expect(accountTransactionFields(makeLedger(), [makeAccount({ name: 'Renamed' })], 'acc-1'))
+      .toEqual({ account_id: 'acc-1', account_name: 'Renamed', currency: '' })
+  })
+
+  it('does not substitute missing, hidden or shared private accounts', () => {
+    const rows = [
+      makeAccount({ id: 'h', hidden: true }),
+      makeAccount({ id: 'own', exclude_from_total: true }),
+    ]
+    expect(accountTransactionFields(makeLedger(), rows, 'missing')).toBeNull()
+    expect(accountTransactionFields(makeLedger(), rows, 'h')).toBeNull()
+    expect(accountTransactionFields(makeLedger(), rows, 'own')?.account_id).toBe('own')
+    const editor = makeLedger({ role: 'editor', is_shared: true })
+    expect(accountTransactionFields(editor, rows, 'own')).toBeNull()
   })
 })
 
@@ -373,7 +422,20 @@ describe('AccountsPanel disables mutations when canManage is false', () => {
     vi.unstubAllGlobals()
   })
 
-  it('disables create, adjust balance, edit, and delete controls when user owns no ledger', () => {
+  it('offers quick entry on active cards only', () => {
+    vi.stubGlobal('window', { localStorage: { getItem: () => 'zh-CN' } })
+    const html = renderToStaticMarkup(createElement(LocaleProvider, { dictionaries },
+      createElement(AccountsPanel, {
+        form: accountDefaults(), canManage: true, hideCurrencyCards: true,
+        rows: [makeAccount(), makeAccount({ id: 'old', name: 'Old', hidden: true })],
+        onNewTransaction: vi.fn(), onEdit: vi.fn(), onReset: vi.fn(),
+        onFormChange: vi.fn(), onSave: async () => true,
+      }),
+    ))
+    expect(html.match(/记一笔/g)).toHaveLength(1)
+  })
+
+  it('disables create and omits the management menu when user owns no ledger', () => {
     vi.stubGlobal('window', { localStorage: { getItem: () => 'zh-CN' } })
     const rows: WorkspaceAccount[] = [
       {
@@ -411,9 +473,10 @@ describe('AccountsPanel disables mutations when canManage is false', () => {
       ),
     )
     expect(html).toContain('disabled=""')
+    expect(html).not.toContain('记一笔')
     // Ensure create button is disabled
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>新建账户<\/button>/)
-    // Ensure adjust balance button is disabled
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>修改余额<\/button>/)
+    expect(html).not.toContain('aria-haspopup="menu"')
+    expect(html).not.toMatch(/修改余额|现金更多操作/)
   })
 })

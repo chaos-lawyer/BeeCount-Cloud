@@ -36,10 +36,11 @@ import { useAttachmentCache } from '../context/AttachmentCacheContext'
 import { useAuth } from '../context/AuthContext'
 import { useLedgers } from '../context/LedgersContext'
 import { useNotifyTransactionChange } from '../context/SyncSocketContext'
+import { useTransactionAccounts } from '../hooks/useTransactionAccounts'
 import { localizeError } from '../i18n/errors'
+import { accountTransactionFields } from '../lib/accountTransactions'
 import {
   bundleToReadResources,
-  filterTransactionAccounts,
   isSharedEditorLedger,
 } from '../lib/shared-ledger-mappers'
 import { onOpenEditCategory, onOpenEditTx, onOpenNewTx } from '../lib/txDialogEvents'
@@ -133,35 +134,36 @@ export function GlobalEditDialogs() {
       setEditTxAccounts([])
       setEditTxTags([])
       setRefsLoading(Boolean(ledgerId))
-      if (!ledgerId) return true
+      if (!ledgerId) return []
       try {
         const targetLedger = ledgers.find((l) => l.ledger_id === ledgerId)
         if (isSharedEditorLedger(targetLedger)) {
           // 共享账本（非 Owner 成员）必须使用账本 Owner 的分类 / 账户 / 标签，避免混入当前 Editor 自己的资源
           const bundle = await fetchSharedResources(token, ledgerId)
-          if (request !== refsRequest.current) return false
+          if (request !== refsRequest.current) return null
           const mapped = bundleToReadResources(bundle)
           setEditTxAccounts(mapped.accounts as unknown as WorkspaceAccount[])
           setEditTxCategories(mapped.categories as unknown as WorkspaceCategory[])
           setEditTxTags(mapped.tags as unknown as WorkspaceTag[])
+          return mapped.accounts
         } else {
           const [accts, cats, tagsList] = await Promise.all([
             fetchWorkspaceAccounts(token, { ledgerId, limit: 2000 }),
             fetchWorkspaceCategories(token, { ledgerId, limit: 2000 }),
             fetchWorkspaceTags(token, { ledgerId, limit: 2000 }),
           ])
-          if (request !== refsRequest.current) return false
+          if (request !== refsRequest.current) return null
           setEditTxAccounts(accts)
           setEditTxCategories(cats)
           setEditTxTags(tagsList)
+          return accts
         }
       } catch (err) {
         if (request === refsRequest.current) notifyError(err)
-        return false
+        return null
       } finally {
         if (request === refsRequest.current) setRefsLoading(false)
       }
-      return request === refsRequest.current
     },
     [token, ledgers, notifyError],
   )
@@ -195,10 +197,27 @@ export function GlobalEditDialogs() {
           ? activeLedgerId
           : writableLedgers[0]?.ledger_id) ||
         ''
-      setEditTxLedgerId(ledgerId)
       const defaults = txDefaults()
+      const ledger = writableLedgers.find((l) => l.ledger_id === ledgerId)
+      if (prefill?.accountId && !ledger) {
+        notifyError(new Error(t('transactions.editor.unavailableLedger')))
+        return
+      }
+      setEditTxLedgerId(ledgerId)
+      const accounts = await loadRefsForLedger(ledgerId)
+      if (!accounts) return
+      // Use the just-loaded dictionary. React state may still belong to the
+      // previous ledger, and the account may have been renamed or hidden.
+      const account = prefill?.accountId && ledger
+        ? accountTransactionFields(ledger, accounts, prefill.accountId)
+        : null
+      if (prefill?.accountId && !account) {
+        notifyError(new Error(t('accounts.error.recordUnavailable')))
+        return
+      }
       setEditTxForm({
         ...defaults,
+        ...account,
         happened_at: prefill?.happenedAt || defaults.happened_at,
         ...(prefill?.settlement ? {
           tx_type: 'income',
@@ -218,9 +237,9 @@ export function GlobalEditDialogs() {
           },
         } : {}),
       })
-      if (await loadRefsForLedger(ledgerId)) setEditTxOpen(true)
+      setEditTxOpen(true)
     })
-  }, [loadRefsForLedger, writableLedgers, activeLedgerId])
+  }, [loadRefsForLedger, writableLedgers, activeLedgerId, notifyError, t])
 
   // ledger 切换(理论上编辑模式下 ledger 不可改,新建模式下才能切)
   const handleLedgerChange = useCallback(
@@ -304,19 +323,15 @@ export function GlobalEditDialogs() {
     }
 
     try {
-      if (editTxForm.editingId) {
-        await retryOnConflict(ledgerId, (base) =>
-          updateTransaction(token, ledgerId, editTxForm.editingId!, base, {
-            ...payload, expected_revision: editTxForm.editingRevision,
-          }),
-        )
-        notifySuccess(t('notice.txUpdated'))
-      } else {
-        await retryOnConflict(ledgerId, (base) =>
-          createTransaction(token, ledgerId, base, payload),
-        )
-        notifySuccess(t('notice.txCreated'))
-      }
+      const result = await retryOnConflict(ledgerId, (base) =>
+        editTxForm.editingId
+          ? updateTransaction(token, ledgerId, editTxForm.editingId, base, {
+              ...payload, expected_revision: editTxForm.editingRevision,
+            })
+          : createTransaction(token, ledgerId, base, payload),
+      )
+      if (result.pending) toast.info(t('localSync.saved'))
+      else notifySuccess(t(editTxForm.editingId ? 'notice.txUpdated' : 'notice.txCreated'))
       notifyTransactionChange(ledgerId)
       return true
     } catch (err) {
@@ -340,6 +355,7 @@ export function GlobalEditDialogs() {
     t,
     notifyError,
     notifySuccess,
+    toast,
   ])
 
   void currency
@@ -425,16 +441,11 @@ export function GlobalEditDialogs() {
 
   const editTxTargetLedger = ledgers.find((l) => l.ledger_id === editTxLedgerId)
   const editTxIsSharedEditor = isSharedEditorLedger(editTxTargetLedger)
-  const filteredEditTxAccounts = filterTransactionAccounts({
+  const filteredEditTxAccounts = useTransactionAccounts({
     accounts: editTxAccounts,
+    form: editTxForm,
     currency: editTxForm.currency || editTxBase,
     isSharedEditor: editTxIsSharedEditor,
-    editing: Boolean(editTxForm.editingId),
-    pinnedAccountNames: [
-      editTxForm.account_name,
-      editTxForm.from_account_name,
-      editTxForm.to_account_name,
-    ],
   })
 
   return (

@@ -1,21 +1,31 @@
-import type {
-  ReadBudget,
-  WorkspaceAccount,
-  WorkspaceAnalytics,
-  WorkspaceAnalyticsSeriesItem,
-  WorkspaceAnalyticsSummary,
-  WorkspaceLedgerCounts,
-  WorkspaceTag
+import { useEffect, useRef, useState } from 'react'
+import { ChevronDown } from 'lucide-react'
+
+import {
+  fetchWorkspaceAnalytics,
+  type ReadBudget,
+  type WorkspaceAccount,
+  type WorkspaceAnalytics,
+  type WorkspaceAnalyticsSeriesItem,
+  type WorkspaceAnalyticsSummary,
+  type WorkspaceCategory,
+  type WorkspaceLedgerCounts,
+  type WorkspaceTag,
 } from '@beecount/api-client'
 import { useT } from '@beecount/ui'
-import type { BudgetUsage } from '@beecount/web-features'
+import { currentMonthRange, type BudgetUsage } from '@beecount/web-features'
 
 import { useAuth } from '../../context/AuthContext'
+import { useSyncRefresh } from '../../context/SyncSocketContext'
 import { useLedgers } from '../../context/LedgersContext'
 import {
   dispatchOpenDetailAccount,
   dispatchOpenDetailTag,
 } from '../../lib/txDialogEvents'
+import { priorPeriods } from '../../lib/budgetPeriods'
+import { useAmountVisibility } from '../AmountVisibility'
+import { OverviewRecentTransactions } from '../dashboard/OverviewRecentTransactions'
+import { HeroInsightsRow } from '../dashboard/HeroInsightsRow'
 import { CategoryChanges } from '../dashboard/CategoryChanges'
 import { AnalysisArea } from '../dashboard/AnalysisArea'
 import { HomeTasks } from '../dashboard/HomeTasks'
@@ -31,6 +41,7 @@ import { TopCategoriesList } from '../dashboard/TopCategoriesList'
 
 interface Props {
   accounts: WorkspaceAccount[]
+  categories?: WorkspaceCategory[]
   tags: WorkspaceTag[]
   currentMonthSummary: WorkspaceAnalyticsSummary | null
   currentMonthSeries: WorkspaceAnalyticsSeriesItem[]
@@ -56,20 +67,30 @@ interface Props {
   ) => void
 }
 
-/**
- * 首页 overview dashboard —— 从 AppPage.tsx 抽出独立组件。
- *
- * 渲染顺序对应 mobile 首页对标 + Web 独有扩展分析:
- *   - HomeHero:核心指标(本月/本年/全期)+ 账本列表 hero
- *   - HomeHabitStats:习惯画像(连续记账天数等)
- *   - [扩展分析分割线]
- *   - HomeMonthCategoryDonut + HomeYearHeatmap 并排
- *   - AssetCompositionDonut + MonthlyTrendBars 并排
- *   - TopCategoriesList(支出 + 收入)并排
- *   - HomeTopTags + HomeTopAccounts 并排
- */
+// A missing previous period removes just the comparison line. Never display
+// another ledger's analytics while waiting for the new request.
+function usePriorSeries(ledgerId: string | null, day: number) {
+  const { token } = useAuth()
+  const period = priorPeriods(currentMonthRange(day).start)[0]
+  const [revision, setRevision] = useState(0)
+  useSyncRefresh(() => setRevision(value => value + 1))
+  const bucket = ledgerId + ':' + day + ':' + period
+  const [data, setData] = useState<{bucket: string; series: WorkspaceAnalyticsSeriesItem[]}>()
+  useEffect(() => {
+    if (!ledgerId) return
+    let active = true
+    fetchWorkspaceAnalytics(token, { ledgerId, period, scope: 'month', metric: 'expense',
+      tzOffsetMinutes: -new Date().getTimezoneOffset() })
+      .then(result => { if (active) setData({bucket, series: result.series ?? []}) })
+      .catch(() => { if (active) setData(undefined) })
+    return () => { active = false }
+  }, [ledgerId, token, period, bucket, revision])
+  return data?.bucket === bucket ? data.series : undefined
+}
+
 export function OverviewSection({
   accounts,
+  categories = [],
   tags,
   currentMonthSummary,
   currentMonthSeries,
@@ -90,69 +111,102 @@ export function OverviewSection({
   const {sessionUserId} = useAuth()
   const { ledgers, activeLedgerId, currentLedger, currency } = useLedgers()
 
+  const [hidden, toggleAmounts] = useAmountVisibility()
+  const previous = usePriorSeries(activeLedgerId, currentLedger?.month_start_day ?? 1)
+  const settings = useRef<HTMLDetailsElement>(null)
+  const organize = () => {
+    if (!settings.current) return
+    settings.current.open = true
+    settings.current.querySelector('summary')?.focus({preventScroll: true})
+    settings.current.scrollIntoView({block: 'start'})
+  }
   const preference = 'analysis:' + sessionUserId + ':' + activeLedgerId
   const category = (kind: 'expense' | 'income') => (name: string, id?: string | null, directOnly?: boolean) =>
     onCategoryClickFromTop ? onCategoryClickFromTop(name, kind, id, directOnly) : onJumpToTransactionsWithQuery(name)
-  // 预算 + 异常归因被合并进 HomeHero 顶部 chip(hover 出详情),不再独占
-  // 卡片占首页空间。月份够算 baseline 的判定跟 server 算法一致(已发生月份 ≥ 3)。
   const yearOccurredMonths = (analyticsData?.series || []).filter(
     (s) => s.expense > 0,
   ).length
 
+  const tasks = currentLedger && <HomeTasks key={currentLedger.ledger_id} ledger={currentLedger}
+    accounts={accounts} budgets={budgets} usage={budgetUsageById} hidden={hidden}
+    days={currentMonthSummary?.recorded_days ?? currentMonthSummary?.distinct_days} />
   return (
     <div className="space-y-4">
-      <HomeHero
-        ledgers={ledgers}
-        currentLedgerId={activeLedgerId || undefined}
-        monthSummary={currentMonthSummary || undefined}
-        monthSeries={currentMonthSeries}
-        yearSummary={currentYearSummary || undefined}
-        yearSeries={currentYearSeries}
-        allSummary={allTimeSummary || undefined}
-        allSeries={allTimeSeries}
-        ledgerCounts={ledgerCounts || undefined}
-        budgets={budgets}
-        budgetUsageById={budgetUsageById}
-        anomalyMonths={analyticsData?.anomaly_months || []}
-        hasEnoughMonthsForAnomaly={yearOccurredMonths >= 3}
-      />
-
-      {currentLedger && <HomeTasks key={currentLedger.ledger_id} ledger={currentLedger}
-        accounts={accounts} budgets={budgets} usage={budgetUsageById} />}
-
-      <HomeHabitStats
-        monthStartDay={currentLedger?.month_start_day}
-        monthSummary={currentMonthSummary || undefined}
-        ledgerCounts={ledgerCounts || undefined}
-        currency={currency}
-      />
-
-      <AnalysisArea key={preference} preference={preference} blocks={[
-        { id: 'categories', title: t('home.monthDonut.title'),
-          content: <HomeMonthCategoryDonut ranks={currentMonthCategoryRanks} currency={currency} /> },
-        { id: 'heatmap', title: t('home.heatmap.title', {year: new Date().getFullYear()}),
-          content: <HomeYearHeatmap yearSeries={currentYearSeries} currency={currency} /> },
-        { id: 'assets', title: t('home.assetComp.title'),
-          content: <AssetCompositionDonut accounts={accounts} /> },
-        { id: 'trend', title: t('home.trendBars.title'), content:
-          <MonthlyTrendBars data={analyticsData?.series || []}>
-            {activeLedgerId && currentMonthSummary &&
-              <CategoryChanges ledger={activeLedgerId} currency={currency} day={currentLedger?.month_start_day ?? 1}
-                rows={currentMonthCategoryRanks} onSelect={category('expense')} />}
-          </MonthlyTrendBars> },
-        { id: 'expenses', title: t('analytics.expenseTop5'), content:
-          <TopCategoriesList ranks={analyticsData?.category_ranks || []} variant="expense"
-            title={t('analytics.expenseTop5')} onClickCategory={category('expense')} /> },
-        { id: 'income', title: t('analytics.incomeTop5'), content:
-          <TopCategoriesList ranks={analyticsIncomeRanks} variant="income"
-            title={t('analytics.incomeTop5')} onClickCategory={category('income')} /> },
-        { id: 'tags', title: t('home.topTags.title'), content:
-          <HomeTopTags tags={tags} currency={currency}
-            onSelectTag={tag => dispatchOpenDetailTag(tag, {defaultScope: 'current'})} /> },
-        { id: 'accounts', title: t('home.topAccounts.title'), content:
-          <HomeTopAccounts accounts={accounts} currency={currency}
-            onSelectAccount={acc => dispatchOpenDetailAccount(acc, {defaultScope: 'current'})} /> },
-      ]} />
+      <AnalysisArea settingsRef={settings} key={preference} preference={preference}
+        hidden={hidden} renderOverview={featured => <>
+          <HomeHero
+            ledgers={ledgers}
+            currentLedgerId={activeLedgerId || undefined}
+            monthSummary={currentMonthSummary || undefined}
+            monthSeries={currentMonthSeries}
+            yearSummary={currentYearSummary || undefined}
+            yearSeries={currentYearSeries}
+            allSummary={allTimeSummary || undefined}
+            allSeries={allTimeSeries}
+            ledgerCounts={ledgerCounts || undefined}
+            budgets={budgets}
+            budgetUsageById={budgetUsageById}
+            hidden={hidden}
+            toggleAmounts={toggleAmounts}
+            organize={organize}
+            lastMonthSeries={previous}
+            sidePanel={featured ?? tasks}
+          />
+          <div className={featured && tasks ? 'grid items-start gap-4 xl:grid-cols-[minmax(0,1.65fr)_minmax(370px,1fr)]' : undefined}>
+            {currentLedger && <OverviewRecentTransactions key={currentLedger.ledger_id} ledger={currentLedger}
+              categories={categories} hidden={hidden} />}
+            {featured && tasks}
+          </div>
+          {!hidden && (
+            <details className="group rounded-2xl border bg-card px-4 lg:px-[22px]">
+              <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold [&::-webkit-details-marker]:hidden">
+                {t('home.details')}<ChevronDown className="size-4 group-open:rotate-180" aria-hidden />
+              </summary>
+              <div className="pb-4">
+                <HomeHabitStats
+                  monthStartDay={currentLedger?.month_start_day}
+                  monthSummary={currentMonthSummary || undefined}
+                  ledgerCounts={ledgerCounts || undefined}
+                  currency={currency}
+                />
+                <HeroInsightsRow
+                  budgets={budgets.filter(row => budgetUsageById[row.id] != null)}
+                  budgetUsageById={budgetUsageById}
+                  anomalyMonths={analyticsData?.anomaly_months || []}
+                  hasEnoughMonths={yearOccurredMonths >= 3}
+                  currency={currency}
+                  ledgerMonthStartDay={currentLedger?.month_start_day ?? 1}
+                />
+              </div>
+            </details>
+          )}
+        </>}
+        blocks={[
+          { id: 'categories', title: t('home.monthDonut.title'),
+            content: <HomeMonthCategoryDonut ranks={currentMonthCategoryRanks} currency={currency} /> },
+          { id: 'heatmap', title: t('home.heatmap.title', {year: new Date().getFullYear()}),
+            content: <HomeYearHeatmap yearSeries={currentYearSeries} currency={currency} /> },
+          { id: 'assets', title: t('home.assetComp.title'),
+            content: <AssetCompositionDonut accounts={accounts} /> },
+          { id: 'trend', title: t('home.trendBars.title'), content:
+            <MonthlyTrendBars data={analyticsData?.series || []}>
+              {activeLedgerId && currentMonthSummary &&
+                <CategoryChanges ledger={activeLedgerId} currency={currency} day={currentLedger?.month_start_day ?? 1}
+                  rows={currentMonthCategoryRanks} onSelect={category('expense')} />}
+            </MonthlyTrendBars> },
+          { id: 'expenses', title: t('analytics.expenseTop5'), content:
+            <TopCategoriesList ranks={analyticsData?.category_ranks || []} variant="expense"
+              title={t('analytics.expenseTop5')} onClickCategory={category('expense')} /> },
+          { id: 'income', title: t('analytics.incomeTop5'), content:
+            <TopCategoriesList ranks={analyticsIncomeRanks} variant="income"
+              title={t('analytics.incomeTop5')} onClickCategory={category('income')} /> },
+          { id: 'tags', title: t('home.topTags.title'), content:
+            <HomeTopTags tags={tags} currency={currency}
+              onSelectTag={tag => dispatchOpenDetailTag(tag, {defaultScope: 'current'})} /> },
+          { id: 'accounts', title: t('home.topAccounts.title'), content:
+            <HomeTopAccounts accounts={accounts} currency={currency}
+              onSelectAccount={acc => dispatchOpenDetailAccount(acc, {defaultScope: 'current'})} /> },
+        ]} />
     </div>
   )
 }

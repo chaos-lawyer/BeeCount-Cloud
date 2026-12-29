@@ -26,6 +26,7 @@ type Props = {
   ledgerId: string
   attachments: AttachmentRef[]
   disabled: boolean
+  localOnly?: boolean
   onSelectingChange: (selecting: boolean) => void
   upload: (file: File) => Promise<AttachmentRef>
   resolvePreview: (ref: AttachmentRef) => Promise<string | null>
@@ -35,10 +36,22 @@ export const TransactionAttachmentEditor = forwardRef<
   TransactionAttachmentEditorHandle,
   Props
 >(function TransactionAttachmentEditor(
-  { ledgerId, attachments, disabled, upload, resolvePreview, onSelectingChange },
+  { ledgerId, attachments, disabled, localOnly, upload, resolvePreview, onSelectingChange },
   handle
 ) {
   const t = useT()
+  const [offline, setOffline] = useState(() => typeof navigator !== 'undefined' && navigator.onLine === false)
+  useEffect(() => {
+    const update = () => setOffline(navigator.onLine === false)
+    window.addEventListener('online', update)
+    window.addEventListener('offline', update)
+    update()
+    return () => {
+      window.removeEventListener('online', update)
+      window.removeEventListener('offline', update)
+    }
+  }, [])
+  const uploadBlocked = localOnly || offline
   const [drafts, setDrafts] = useState<AttachmentDraft[]>(() =>
     attachments.map((ref) => ({ id: draftId(), ref }))
   )
@@ -76,6 +89,12 @@ export const TransactionAttachmentEditor = forwardRef<
     () => ({
       prepare: async () => {
         setError('')
+        // A file may have been picked while connected. Never silently drop it
+        // or block saving unchanged references that are already on the server.
+        if (uploadBlocked && drafts.some(draft => draft.file && !draft.ref)) {
+          setError(t('localSync.uploadPending'))
+          return null
+        }
         try {
           return await prepareTransactionAttachments(
             drafts,
@@ -88,7 +107,7 @@ export const TransactionAttachmentEditor = forwardRef<
         }
       }
     }),
-    [drafts, upload, t]
+    [drafts, upload, uploadBlocked, t]
   )
 
   useEffect(() => {
@@ -195,7 +214,7 @@ export const TransactionAttachmentEditor = forwardRef<
           type="button"
           variant="ghost"
           size="sm"
-          disabled={disabled || drafts.length >= 9}
+          disabled={disabled || uploadBlocked || drafts.length >= 9}
           onClick={() => choose(null)}
         >
           <ImagePlus className="mr-1.5 h-4 w-4" />
@@ -267,7 +286,7 @@ export const TransactionAttachmentEditor = forwardRef<
                       variant="ghost"
                       size="sm"
                       className="h-7 px-2 text-xs"
-                      disabled={disabled}
+                      disabled={disabled || uploadBlocked}
                       onClick={() => choose(draft.id)}
                       aria-label={`${t('transactions.attachment.replace')} ${name}`}
                     >
@@ -297,7 +316,7 @@ export const TransactionAttachmentEditor = forwardRef<
         </div>
       ) : null}
       <p className="text-xs text-muted-foreground">
-        {t('transactions.attachment.saveHint')}
+        {t(uploadBlocked ? 'localSync.uploadHint' : 'transactions.attachment.saveHint')}
       </p>
       {error ? (
         <p role="alert" className="text-sm text-destructive">

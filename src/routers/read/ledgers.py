@@ -48,7 +48,8 @@ def list_ledgers(
 
     if _is_admin(current_user):
         rows = list(db.scalars(select(Ledger).order_by(Ledger.created_at.desc())).all())
-        memberships: list[tuple[Ledger, str | None]] = [(lg, None) for lg in rows]
+        roles = {lg.id: role for lg, role in list_accessible_memberships(db, user_id=current_user.id)}
+        memberships: list[tuple[Ledger, str | None]] = [(lg, roles.get(lg.id)) for lg in rows]
     else:
         memberships = list_accessible_memberships(db, user_id=current_user.id)
 
@@ -78,6 +79,7 @@ def list_ledgers(
                 balance=balance_all,
                 exported_at=now,
                 updated_at=now,
+                is_member=bool(role) or ledger.user_id == current_user.id,
                 role=cast("Any", effective_role),
                 is_shared=member_count > 1,
                 member_count=member_count,

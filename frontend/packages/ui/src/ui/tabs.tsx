@@ -26,9 +26,9 @@ export function TabsTrigger({ className, active = false, ...props }: TabsTrigger
   return (
     <button
       className={cn(
-        'inline-flex items-center rounded-sm px-3 py-1.5 text-sm transition-all',
+        'inline-flex items-center rounded-sm px-3 py-1.5 text-sm transition-colors',
         active
-          ? 'bg-primary text-primary-foreground font-semibold shadow-md'
+          ? 'bg-card text-foreground font-semibold shadow-sm'
           : 'font-medium text-muted-foreground hover:bg-accent/40 hover:text-foreground',
         className
       )}

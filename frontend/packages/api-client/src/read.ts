@@ -1,5 +1,5 @@
 import type { DebtSummary } from './types'
-import { API_BASE, authedGet, resolveApiUrl } from './http'
+import { authedFetch, authedGet, resolveApiUrl } from './http'
 import { extractApiError } from './errors'
 import type {
   AnalyticsMetric,
@@ -469,10 +469,7 @@ export async function downloadWorkspaceTransactionsCsv(
   query.set('tz_offset_minutes', `${tzOffset}`)
   if (options.lang) query.set('lang', options.lang)
 
-  const url = `${API_BASE}/read/workspace/transactions.csv?${query.toString()}`
-  const response = await fetch(url, {
-    headers: { Authorization: `Bearer ${token}` },
-  })
+  const response = await authedFetch(`/read/workspace/transactions.csv?${query.toString()}`, token)
   if (!response.ok) {
     throw await extractApiError(response)
   }

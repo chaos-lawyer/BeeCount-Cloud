@@ -13,7 +13,7 @@ from uuid import NAMESPACE_URL, uuid5
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.engine import CursorResult
 
 from ..config import get_settings
@@ -66,6 +66,9 @@ class ClassificationRule(Fields):
     confirmed: bool = False
 
 
+_EXECUTION_DEFAULTS = {"execution_mode": "auto", "reminder_days": None, "notify_after": False}
+
+
 class RecurringRule(Fields):
     name: str = Field(min_length=1, max_length=255)
     transaction: BatchTransactionItem
@@ -78,6 +81,9 @@ class RecurringRule(Fields):
     month_of_year: int | None = Field(default=None, ge=1, le=12)
     ends_at: str | None = None
     enabled: bool = True
+    execution_mode: Literal["auto", "confirm", "remind"] = "auto"
+    reminder_days: int | None = Field(default=None, ge=0, le=365, strict=True)
+    notify_after: bool = False
     allow_backfill: bool = False
     dst_policy: Literal["skip", "first", "second"] = "skip"
 
@@ -364,6 +370,7 @@ async def change_recurring_rule(
     client_id=None,
     consumed_through=None,
     last_generated_date=None,
+    last_skipped_date=None,
     migration=False,
     automatic=False,
     distinct=False,
@@ -407,9 +414,14 @@ async def change_recurring_rule(
             create_id = str(
                 uuid5(NAMESPACE_URL, f"beecount:recurring:{ledger.id}:{user.id}:{client_id}")
             )
+            # Explicit and implicit defaults must both replay pre-upgrade create keys.
+            identity = dict(config)
+            for option, default in _EXECUTION_DEFAULTS.items():
+                if identity[option] == default:
+                    del identity[option]
             fingerprint = hashlib.sha256(
                 json.dumps(
-                    [config, consumed_through],
+                    [identity, consumed_through],
                     sort_keys=True,
                 ).encode()
             ).hexdigest()
@@ -428,12 +440,7 @@ async def change_recurring_rule(
                 return dict(status="operation_pending")
             previous = row.data_json
             if action == "update" and row.next_due_at is not None:
-                occurrence_key = (
-                    "recurring:"
-                    + row.id
-                    + ":"
-                    + as_utc(row.next_due_at).strftime("%Y%m%dT%H%M%SZ")
-                )
+                occurrence_key = _occurrence_key(row.id, row.next_due_at)
                 pending = db.scalar(
                     select(MCPWriteOperation).where(
                         MCPWriteOperation.user_id == row.user_id,
@@ -463,6 +470,11 @@ async def change_recurring_rule(
             and date_boundary(data.ends_at, end=True, time_zone=data.time_zone) <= anchor
         ):
             raise ValueError("End must follow start")
+        # A legacy client editing a label must not opt the user into automatic posting.
+        if previous:
+            for option, default in _EXECUTION_DEFAULTS.items():
+                if option not in data.model_fields_set:
+                    config[option] = previous["rule"].get(option, default)
         transaction = config["transaction"]
         previous_tx = previous["rule"]["transaction"] if previous else {}
         previous_ids = previous_tx.get("tag_ids") or []
@@ -488,6 +500,8 @@ async def change_recurring_rule(
             execution_owner="cloud",
             executed_count=(previous or {}).get("executed_count", 0),
         )
+        if not config["notify_after"]:
+            _clear_notice(payload)
         if migration and action == "create":
             payload["migration_origin"] = migration_signature(payload["rule"])
         if fingerprint:
@@ -514,7 +528,7 @@ async def change_recurring_rule(
                 anchor, date_boundary(consumed_through, end=True, time_zone=data.time_zone)
             )
         # A handoff's consumed_through may only position the first occurrence.
-        # Only actual local or Cloud postings can close the rest of a billing period.
+        # Only an actual posting or an explicit skip closes a billing period.
         last = None
         if migration or (previous and not same_schedule):
             local_day = payload.get("last_local_generated_date")
@@ -530,9 +544,19 @@ async def change_recurring_rule(
             if local_day:
                 payload["last_local_generated_date"] = local_day
                 last = datetime.fromisoformat(local_day).replace(tzinfo=tz)
-            if payload.get("last_due_at"):
-                cloud_posting = datetime.fromisoformat(payload["last_due_at"]).astimezone(tz)
-                last = max(last or cloud_posting, cloud_posting)
+            # A handoff cursor may merely suppress old history. An explicitly
+            # skipped local date, however, closes that period across future edits.
+            skipped = payload.get("last_local_skipped_date")
+            if migration and last_skipped_date:
+                skipped = max(skipped or last_skipped_date, last_skipped_date)
+                payload["last_local_skipped_date"] = skipped
+            if skipped:
+                local_skip = datetime.fromisoformat(skipped).replace(tzinfo=tz)
+                last = max(last or local_skip, local_skip)
+            for field in ("last_due_at", "last_skipped_at"):
+                if payload.get(field):
+                    consumed = datetime.fromisoformat(payload[field]).astimezone(tz)
+                    last = max(last or consumed, consumed)
         if last:
             boundary = last + timedelta(microseconds=1)
             if not previous or previous["rule"]["frequency"] == data.frequency:
@@ -657,7 +681,9 @@ async def change_recurring_rule(
         return None
 
     result = await asyncio.to_thread(
-        save_record, user, ledger,
+        save_record,
+        user,
+        ledger,
         kind="recurring_rule",
         create_id=create_id,
         check_create=check_create if create_id else None,
@@ -668,6 +694,7 @@ async def change_recurring_rule(
         status=state,
         next_due_at=due,
     )
+    await _broadcast_rule_change(ledger)
     return {**result, "next_occurrences": preview}
 
 
@@ -693,14 +720,249 @@ def check_recurring_accounts(ledger, transaction):
                 raise ValueError("A recurring account is hidden")
 
 
-async def execute_due_rules(*, now=None, only_record_id=None, limit=20):
-    """Scheduler entry. Every occurrence revalidates user/ledger role and uses a stable write key."""
-    now = now or datetime.now(timezone.utc)
-    lease_cutoff = datetime.now(timezone.utc) - timedelta(minutes=5)
-    claimable = or_(
-        MCPStateRecord.status == "active",
-        and_(MCPStateRecord.status == "executing", MCPStateRecord.updated_at < lease_cutoff),
+def _occurrence_key(record_id, due):
+    return "recurring:" + record_id + ":" + as_utc(due).strftime("%Y%m%dT%H%M%SZ")
+
+
+def _clear_notice(data):
+    for field in ("posted_notice_at", "posted_notice_amount", "posted_notice_currency"):
+        data.pop(field, None)
+
+
+async def _broadcast_rule_change(ledger):
+    # The transaction write has its own event, sent BEFORE the rule cursor advances.
+    # Signal a second read after the cursor/notice commit, including non-financial skips.
+    from ..main import app
+    from ..websocket_manager import broadcast_to_ledger
+
+    try:
+        with wt.SessionLocal() as db:
+            await broadcast_to_ledger(
+                db=db,
+                ws_manager=app.state.ws_manager,
+                ledger_id=ledger.id,
+                payload={
+                    "type": "sync_change",
+                    "resource": "recurring_rule",
+                    "ledgerId": ledger.external_id,
+                    "serverTimestamp": datetime.now(timezone.utc).isoformat(),
+                },
+            )
+    except Exception:
+        # Never turn a failed notification into an apparent failure of a committed write.
+        logging.getLogger(__name__).exception("Recurring rules refresh failed")
+
+
+def _scheduler_claimable():
+    # Filter BEFORE applying the batch limit: human decisions can stay pending for months.
+    data = MCPStateRecord.data_json
+    mode = func.coalesce(data["rule"]["execution_mode"].as_string(), "auto")
+    return or_(
+        and_(MCPStateRecord.status == "active", mode == "auto"),
+        and_(
+            MCPStateRecord.status == "executing",
+            MCPStateRecord.updated_at < datetime.now(timezone.utc) - timedelta(minutes=5),
+            or_(
+                mode == "auto",
+                and_(mode == "confirm", data["approved_amount"].as_float().is_not(None)),
+            ),
+        ),
     )
+
+
+async def resolve_recurring_occurrence(
+    user, ledger_id, action, record_id, expected_revision, due_at, amount=None
+):
+    """Only the owner may resolve the exact occurrence shown on a device."""
+    with wt.SessionLocal() as db:
+        ledger = require_ledger(db, user, ledger_id, write=True)
+        row, _ = load_record(db, user, record_id, kind="recurring_rule", write=True)
+        if row.ledger_id != ledger.id or row.user_id != user.id:
+            raise ValueError("Only the schedule creator can resolve an occurrence")
+        if row.status == "deleted":
+            raise ValueError("Record not found")
+        if row.revision != expected_revision:
+            raise ValueError("REVISION_CONFLICT: recurring rule changed")
+        data = dict(row.data_json)
+        due = as_utc(due_at)
+        if action == "dismiss_notice":
+            notice = data.get("posted_notice_at")
+            if not notice or datetime.fromisoformat(notice) != due:
+                raise ValueError("REVISION_CONFLICT: notice changed")
+        elif row.next_due_at is None or as_utc(row.next_due_at) != due:
+            raise ValueError("REVISION_CONFLICT: occurrence changed")
+        if row.status == "executing":
+            return dict(status="operation_pending")
+        if action != "dismiss_notice" and row.status != "active":
+            raise ValueError("REVISION_CONFLICT: rule is inactive")
+        if action == "skip_occurrence" and db.scalar(
+            select(MCPWriteOperation.id).where(
+                MCPWriteOperation.user_id == user.id,
+                MCPWriteOperation.request_key == _occurrence_key(row.id, due),
+            )
+        ):
+            return dict(status="operation_pending")
+        db.expunge(row)
+        db.expunge(ledger)
+
+    state, next_due = row.status, row.next_due_at
+    if action == "confirm_occurrence":
+        if data["rule"].get("execution_mode") != "confirm":
+            raise ValueError("This rule does not allow confirmation")
+        if due > datetime.now(timezone.utc):
+            raise ValueError("Occurrence is not yet due")
+        result = await _post_occurrence(
+            row,
+            user,
+            ledger,
+            due,
+            MCPStateRecord.status == "active",
+            approved_amount=amount if amount is not None else data["rule"]["transaction"]["amount"],
+        )
+        if result is None or result["status"] != "created":
+            return dict(status="operation_pending")
+        with wt.SessionLocal() as db:
+            return record_out(db.get(MCPStateRecord, row.id))
+
+    if action == "skip_occurrence":
+        index, next_due = next_occurrence(data, data["next_index"] + 1)
+        data.update(next_index=index, last_skipped_at=due.isoformat())
+        state = "active" if next_due else "completed"
+    elif action == "dismiss_notice":
+        _clear_notice(data)
+    else:
+        raise ValueError("Unknown occurrence action")
+    # Same optimistic update as editing a schedule. An intervening scheduler
+    # claim changes status to executing, so skip cannot race a posted charge.
+    result = await asyncio.to_thread(
+        save_record,
+        user,
+        ledger,
+        kind="recurring_rule",
+        record_id=row.id,
+        expected_revision=row.revision,
+        data=data,
+        status=state,
+        next_due_at=next_due,
+    )
+    await _broadcast_rule_change(ledger)
+    return result
+
+
+async def _post_occurrence(row, user, ledger, due, claimable, *, approved_amount=None):
+    """One durable claim, one immutable transaction key for both manual and automatic writes."""
+    data = dict(row.data_json)
+    if approved_amount is not None:
+        # Freeze the user's amount WITH the lease. A crash before/after the actual
+        # write must never let a worker retry using the template's normal amount.
+        data["approved_amount"] = approved_amount
+    raw = {**data["rule"]["transaction"], "happened_at": due.isoformat()}
+    if "approved_amount" in data and raw["amount"] != data["approved_amount"]:
+        if raw.get("native_amount") is not None:
+            raw["native_amount"] *= data["approved_amount"] / raw["amount"]
+        raw["amount"] = data["approved_amount"]
+    claim_time = datetime.now(timezone.utc)
+    with wt.SessionLocal() as db:
+        claim = db.execute(
+            update(MCPStateRecord)
+            .where(
+                MCPStateRecord.id == row.id,
+                MCPStateRecord.revision == row.revision,
+                MCPStateRecord.next_due_at == due,
+                claimable,
+            )
+            .values(status="executing", updated_at=claim_time, data_json=data)
+        )
+        db.commit()
+        if not cast("CursorResult[Any]", claim).rowcount:
+            return None
+
+    def finish(**values):
+        with wt.SessionLocal() as db:
+            changed = db.execute(
+                update(MCPStateRecord)
+                .where(
+                    MCPStateRecord.id == row.id,
+                    MCPStateRecord.revision == row.revision,
+                    MCPStateRecord.updated_at == claim_time,
+                    MCPStateRecord.status == "executing",
+                    MCPStateRecord.next_due_at == due,
+                )
+                .values(**values, updated_at=datetime.now(timezone.utc))
+            )
+            db.commit()
+            return cast("CursorResult[Any]", changed).rowcount
+
+    key = _occurrence_key(row.id, due)
+    operation = select(MCPWriteOperation.id).where(
+        MCPWriteOperation.user_id == user.id,
+        MCPWriteOperation.request_key == key,
+    )
+    try:
+        if data.get("creation_hash"):
+            with wt.SessionLocal() as db:
+                started = db.scalar(operation)
+            if not started:
+                body = await prepare_transaction(user, ledger, raw, add_mcp_tag=False)
+                check_recurring_accounts(ledger, body)
+        outcome = await wt.create_transactions(
+            user,
+            ledger_id=ledger.external_id,
+            transactions=[raw],
+            idempotency_key=key,
+            add_mcp_tag=not data.get("creation_hash"),
+        )
+    except ValueError:
+        # Invalid resource before an operation exists: allow the creator to fix the rule.
+        with wt.SessionLocal() as db:
+            started = db.scalar(operation)
+        if not started:
+            data.pop("approved_amount", None)
+            finish(status="active", data_json=data)
+        raise
+    if outcome.get("status") != "created":
+        if "approved_amount" not in data:
+            finish(status="active")
+        # Preserve the executing claim for a manual posting with an uncertain
+        # outcome. Only a worker resuming its original approval can complete it.
+        return outcome
+
+    next_index, next_due = next_occurrence(data, data["next_index"] + 1)
+    data.pop("approved_amount", None)
+    data.update(
+        next_index=next_index,
+        executed_count=data.get("executed_count", 0) + 1,
+        last_operation_id=outcome["operation_id"],
+        last_due_at=due.isoformat(),
+    )
+    if data["rule"].get("notify_after"):
+        with wt.SessionLocal() as db:
+            currency = db.scalar(
+                select(ReadTxProjection.currency_code).where(
+                    ReadTxProjection.ledger_id == ledger.id,
+                    ReadTxProjection.sync_id == outcome["sync_ids"][0],
+                )
+            )
+        data.update(
+            posted_notice_at=due.isoformat(),
+            posted_notice_amount=raw["amount"],
+            posted_notice_currency=currency or raw.get("currency") or ledger.currency,
+        )
+    if not finish(
+        data_json=data,
+        next_due_at=next_due,
+        revision=row.revision + 1,
+        status="active" if next_due else "completed",
+    ):
+        return None
+    await _broadcast_rule_change(ledger)
+    return outcome
+
+
+async def execute_due_rules(*, now=None, only_record_id=None, limit=20):
+    """Scheduler entry. Only automatic rules and already approved retries are eligible."""
+    now = now or datetime.now(timezone.utc)
+    claimable = _scheduler_claimable()
     with wt.SessionLocal() as db:
         query = (
             select(MCPStateRecord)
@@ -732,107 +994,10 @@ async def execute_due_rules(*, now=None, only_record_id=None, limit=20):
                     continue
                 db.expunge(user)
                 db.expunge(ledger)
-            data = dict(row.data_json)
-            index, due = next_occurrence(data, data["next_index"])
-            if due is None or due > now:
-                continue
-            # A committed claim excludes edits while the ordinary transaction is written.
-            # After a worker crash the next holder resumes the same immutable operation key.
-            claim_time = datetime.now(timezone.utc)
-            with wt.SessionLocal() as db:
-                claim = db.execute(
-                    update(MCPStateRecord)
-                    .where(
-                        MCPStateRecord.id == row.id,
-                        MCPStateRecord.revision == row.revision,
-                        MCPStateRecord.next_due_at == due,
-                        claimable,
-                    )
-                    .values(status="executing", updated_at=claim_time)
-                )
-                db.commit()
-                if not cast("CursorResult[Any]", claim).rowcount:
-                    continue
-            raw = {**data["rule"]["transaction"], "happened_at": due.isoformat()}
-            key = "recurring:" + row.id + ":" + due.strftime("%Y%m%dT%H%M%SZ")
-            try:
-                if data.get("creation_hash"):
-                    with wt.SessionLocal() as db:
-                        started = db.scalar(
-                            select(MCPWriteOperation.id).where(
-                                MCPWriteOperation.user_id == user.id,
-                                MCPWriteOperation.request_key == key,
-                            )
-                        )
-                    if not started:
-                        body = await prepare_transaction(user, ledger, raw, add_mcp_tag=False)
-                        check_recurring_accounts(ledger, body)
-                outcome = await wt.create_transactions(
-                    user,
-                    ledger_id=ledger.external_id,
-                    transactions=[raw],
-                    idempotency_key=key,
-                    add_mcp_tag=not data.get("creation_hash"),
-                )
-            except ValueError:
-                # Invalid resource before an operation exists: allow the creator to fix the rule.
-                with wt.SessionLocal() as db:
-                    if not db.scalar(
-                        select(MCPWriteOperation.id).where(
-                            MCPWriteOperation.user_id == user.id,
-                            MCPWriteOperation.request_key == key,
-                        )
-                    ):
-                        db.execute(
-                            update(MCPStateRecord)
-                            .where(
-                                MCPStateRecord.id == row.id,
-                                MCPStateRecord.updated_at == claim_time,
-                            )
-                            .values(status="active", updated_at=datetime.now(timezone.utc))
-                        )
-                        db.commit()
-                raise
-            results.append(dict(rule_id=row.id, due=due.isoformat(), operation=outcome))
-            if outcome.get("status") != "created":
-                with wt.SessionLocal() as db:
-                    db.execute(
-                        update(MCPStateRecord)
-                        .where(
-                            MCPStateRecord.id == row.id,
-                            MCPStateRecord.status == "executing",
-                            MCPStateRecord.updated_at == claim_time,
-                        )
-                        .values(status="active", updated_at=datetime.now(timezone.utc))
-                    )
-                    db.commit()
-                continue
-            next_index, next_due = next_occurrence(data, index + 1)
-            data.update(
-                next_index=next_index,
-                executed_count=data.get("executed_count", 0) + 1,
-                last_operation_id=outcome["operation_id"],
-                last_due_at=due.isoformat(),
-            )
-            with wt.SessionLocal() as db:
-                db.execute(
-                    update(MCPStateRecord)
-                    .where(
-                        MCPStateRecord.id == row.id,
-                        MCPStateRecord.revision == row.revision,
-                        MCPStateRecord.updated_at == claim_time,
-                        MCPStateRecord.status == "executing",
-                        MCPStateRecord.next_due_at == due,
-                    )
-                    .values(
-                        data_json=data,
-                        next_due_at=next_due,
-                        revision=row.revision + 1,
-                        status="active" if next_due else "completed",
-                        updated_at=datetime.now(timezone.utc),
-                    )
-                )
-                db.commit()
+            due = as_utc(row.next_due_at)
+            outcome = await _post_occurrence(row, user, ledger, due, claimable)
+            if outcome is not None:
+                results.append(dict(rule_id=row.id, due=due.isoformat(), operation=outcome))
         except Exception as exc:
             # A stale account/category must not starve unrelated users' schedules.
             # Report a safe code; transaction/provider exception text may contain source data.
@@ -852,7 +1017,7 @@ async def run_due_recurring_rules(user: User, ledger_id: str) -> dict[str, Any]:
                 MCPStateRecord.ledger_id == ledger.id,
                 MCPStateRecord.user_id == user.id,
                 MCPStateRecord.kind == "recurring_rule",
-                MCPStateRecord.status.in_(["active", "executing"]),
+                _scheduler_claimable(),
                 MCPStateRecord.next_due_at <= datetime.now(timezone.utc),
             )
             .order_by(MCPStateRecord.next_due_at)

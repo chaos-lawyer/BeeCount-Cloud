@@ -5,10 +5,11 @@ import {
   patchAccountGroups, patchProfileMe, type AccountGroups, type ReadAccount
 } from '@beecount/api-client'
 import {
-  AccountIcon, AccountGroupIcon, accountEmoji, buildAccountSections, isValidAccountIcon, thumbnailFromFile
+  AccountIcon, AccountGroupIcon, accountDefaults, accountEmoji, accountGroupId, buildAccountSections,
+  isValidAccountIcon, switchAccountFormType, thumbnailFromFile
 } from '@beecount/web-features'
 import {
-  emptyAccountGroups, isDuplicateGroupName, removeAccountGroup, reorderVisible, saveAccountGroup,
+  assignAccountGroup, canAssignAccountGroup, emptyAccountGroups, isDuplicateGroupName, removeAccountGroup, reorderVisible, saveAccountGroup,
   setDefaultGroupRemoved, setSystemGroupIcon
 } from './lib/accountGroups'
 
@@ -35,6 +36,76 @@ const rows = [
 const t = (key: string) => key
 
 afterEach(() => vi.unstubAllGlobals())
+
+describe('account form group choice', () => {
+  const choice = { from: null, to: 'empty' }
+
+  it('follows the current membership until explicitly changed, independently of the account type', () => {
+    expect(accountDefaults().groupChange).toBeUndefined()
+    expect(accountGroupId(layout, null)).toBeNull()
+    expect(accountGroupId(layout, 'h')).toBe('out')
+    const form = switchAccountFormType({ ...accountDefaults(), groupChange: choice }, 'credit_card')
+    expect(form.groupChange).toEqual(choice)
+    expect(form.account_type).toBe('credit_card')
+    expect(accountDefaults().groupChange).toBeUndefined()
+  })
+
+  it('assigns the created ID to an empty group and preserves all other members and sort settings', async () => {
+    const base: AccountGroups = {
+      ...layout, group_order: ['empty', 'out'], account_order: ['h', 'a'], removed_defaults: ['daily'],
+      groups: [layout.groups[0], { ...layout.groups[1], account_ids: [] }]
+    }
+    const fetch = vi.fn(async (_url, init) => Response.json({
+      appearance: { account_groups: { ...JSON.parse(init.body).account_groups, version: 5 } }
+    }))
+    vi.stubGlobal('fetch', fetch)
+    const assigned = await assignAccountGroup('token', base, 'new-id', choice)
+    const updated = assigned?.appearance?.account_groups
+    expect(updated).toEqual({ ...base, version: 5, groups: [base.groups[0], { ...base.groups[1], account_ids: ['new-id'] }] })
+    expect(base.groups[1].account_ids).toEqual([])
+    const sections = buildAccountSections([account('new-id', 'CNY', -33, { account_type: 'credit_card' })], updated, t)
+    expect(sections[0]).toMatchObject({ id: 'empty', subtotals: [{ currency: 'CNY', value: -33 }] })
+  })
+
+  it('moves a single account or restores automatic grouping without disturbing unsynced accounts', async () => {
+    const fetch = vi.fn(async (_url, init) => Response.json({
+      appearance: { account_groups: { ...JSON.parse(init.body).account_groups, version: 5 } }
+    }))
+    vi.stubGlobal('fetch', fetch)
+    for (const to of ['empty', null]) {
+      const result = await assignAccountGroup('token', layout, 'c', { from: 'out', to })
+      const updated = result!.appearance!.account_groups!
+      expect(updated.groups[0].account_ids).toEqual(['a', 'b', 'd', 'h'])
+      expect(updated.groups[1].account_ids).toEqual(to ? ['not-yet-synced', 'c'] : ['not-yet-synced'])
+      expect(buildAccountSections([rows[2]], updated, t)[0].id).toBe(to ?? 'liability')
+    }
+  })
+
+  it('retries only the group update once on an unrelated concurrent edit', async () => {
+    const latest = { ...layout, version: 5, account_order: ['b', 'a'] }
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ detail: 'ACCOUNT_GROUPS_CHANGED' }, { status: 409 }))
+      .mockResolvedValueOnce(Response.json({ appearance: { account_groups: latest } }))
+      .mockResolvedValueOnce(Response.json({ appearance: { account_groups: { ...latest, version: 6 } } }))
+    vi.stubGlobal('fetch', fetch)
+    await assignAccountGroup('token', layout, 'new-id', choice)
+    expect(fetch.mock.calls.map(([, init]) => init.method ?? 'GET')).toEqual(['PATCH', 'GET', 'PATCH'])
+    expect(JSON.parse(fetch.mock.calls[2][1].body).account_groups).toMatchObject({ version: 5, account_order: ['b', 'a'] })
+  })
+
+  it('does not recreate a deleted group or overwrite a simultaneous move on another device', async () => {
+    const move = { from: 'out', to: 'empty' }
+    for (const newer of [removeAccountGroup(layout, 'empty'), removeAccountGroup(layout, 'out')]) {
+      expect(canAssignAccountGroup(newer, 'a', move)).toBe(false)
+      const fetch = vi.fn()
+        .mockResolvedValueOnce(Response.json({ detail: 'ACCOUNT_GROUPS_CHANGED' }, { status: 409 }))
+        .mockResolvedValueOnce(Response.json({ appearance: { account_groups: { ...newer, version: 5 } } }))
+      vi.stubGlobal('fetch', fetch)
+      expect(await assignAccountGroup('token', layout, 'a', move)).toBeNull()
+      expect(fetch).toHaveBeenCalledTimes(2)
+    }
+  })
+})
 
 describe('account display groups', () => {
   it('keeps historical custom ID ungrouped separate from the fallback section', () => {

@@ -11,8 +11,7 @@
 //   POST   /invites/{code}/preview           preview_invite(未登录也能调)
 //   POST   /invites/{code}/accept            accept_invite
 
-import { API_BASE, authedGet } from './http'
-import { extractApiError } from './errors'
+import { authedDelete, authedGet, authedPost } from './http'
 
 // === Types ===
 
@@ -126,14 +125,7 @@ export async function removeLedgerMember(
   ledgerId: string,
   userId: string,
 ): Promise<void> {
-  const res = await fetch(
-    `${API_BASE}/ledgers/${encodeURIComponent(ledgerId)}/members/${encodeURIComponent(userId)}`,
-    {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${token}` },
-    },
-  )
-  if (!res.ok) throw await extractApiError(res)
+  return authedDelete(`/ledgers/${encodeURIComponent(ledgerId)}/members/${encodeURIComponent(userId)}`, token)
 }
 
 // === Invites ===
@@ -143,22 +135,10 @@ export async function createLedgerInvite(
   ledgerId: string,
   options?: { role?: 'editor'; expires_in_hours?: number },
 ): Promise<LedgerInviteCreateResponse> {
-  const res = await fetch(
-    `${API_BASE}/ledgers/${encodeURIComponent(ledgerId)}/invites`,
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        role: options?.role || 'editor',
-        expires_in_hours: options?.expires_in_hours ?? 24,
-      }),
-    },
-  )
-  if (!res.ok) throw await extractApiError(res)
-  return res.json()
+  return authedPost(`/ledgers/${encodeURIComponent(ledgerId)}/invites`, token, {
+    role: options?.role || 'editor',
+    expires_in_hours: options?.expires_in_hours ?? 24,
+  })
 }
 
 export async function fetchLedgerInvites(
@@ -178,42 +158,19 @@ export async function revokeLedgerInvite(
 ): Promise<void> {
   // server: DELETE /ledgers/{ledger_external_id}/invites/{code}
   // (并非 /invites/{code} — 那条路径不存在,会 404)
-  const res = await fetch(
-    `${API_BASE}/ledgers/${encodeURIComponent(ledgerId)}/invites/${encodeURIComponent(code)}`,
-    {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${token}` },
-    },
-  )
-  if (!res.ok) throw await extractApiError(res)
+  return authedDelete(`/ledgers/${encodeURIComponent(ledgerId)}/invites/${encodeURIComponent(code)}`, token)
 }
 
 export async function previewLedgerInvite(
   token: string,
   code: string,
 ): Promise<LedgerInvitePreview> {
-  const res = await fetch(
-    `${API_BASE}/invites/${encodeURIComponent(code)}/preview`,
-    {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
-    },
-  )
-  if (!res.ok) throw await extractApiError(res)
-  return res.json()
+  return authedPost(`/invites/${encodeURIComponent(code)}/preview`, token)
 }
 
 export async function acceptLedgerInvite(
   token: string,
   code: string,
 ): Promise<LedgerInviteAcceptResponse> {
-  const res = await fetch(
-    `${API_BASE}/invites/${encodeURIComponent(code)}/accept`,
-    {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
-    },
-  )
-  if (!res.ok) throw await extractApiError(res)
-  return res.json()
+  return authedPost(`/invites/${encodeURIComponent(code)}/accept`, token)
 }

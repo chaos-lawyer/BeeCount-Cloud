@@ -1,0 +1,169 @@
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it, vi } from 'vitest'
+import type { WorkspaceTransaction } from '@beecount/api-client'
+import { LocaleProvider } from '@beecount/ui'
+import { orderTransactionPage, TransactionList, TransactionTable } from '@beecount/web-features'
+import { dictionaries } from './i18n'
+import { readTransactionView } from './hooks/useTransactionView'
+
+const row: WorkspaceTransaction = {
+  id: 'first', ledger_id: 'main', ledger_name: 'Daily',
+  created_by_email: null, created_by_user_id: null,
+  tx_index: 0, tx_type: 'expense', amount: 1234.5, happened_at: '2026-12-20T04:00:00Z',
+  note: 'Lunch', category_name: 'Food', category_kind: 'expense',
+  account_name: 'Card', from_account_name: null, to_account_name: null,
+  tags: null, tags_list: [], attachments: null, currency_code: 'CNY', last_change_id: 1,
+}
+const receipt = { ...row, tx_type: 'income' as const, id: 'one', amount: 500.05 }
+const group = { ...receipt, reimbursement_group: [receipt, { ...receipt, id: 'two', amount: 750.15 }] }
+const foreign = { ...row, id: 'foreign', amount: 198.25, currency_code: 'USD', native_amount: 1377.84 }
+
+function table(rows: WorkspaceTransaction[], hideAmounts = false) {
+  return renderToStaticMarkup(<LocaleProvider dictionaries={dictionaries}>
+    <TransactionTable currency="CNY" rows={rows} selectionMode={false}
+      onSelect={vi.fn()} onToggleSelect={vi.fn()} onSort={vi.fn()} hideAmounts={hideAmounts} />
+  </LocaleProvider>)
+}
+
+describe('desktop transactions', () => {
+  it('keeps grouped reimbursements out of individual selection and uses the full total', () => {
+    const html = table([group, row])
+    expect(html).toContain('1,250.20')
+    expect(html).not.toContain('500.05')
+    expect(html.match(/role="checkbox"/g)).toHaveLength(1)
+    expect(html).toContain('1,234.50')
+    expect(html).toContain('aria-sort="none"')
+  })
+  it('sorts by ledger value without mutating pagination snapshots or changing ties', () => {
+    const rows = [{ ...foreign, native_amount: null, id: 'missing' }, foreign, row, group, { ...row, id: 'tie' }]
+    expect(orderTransactionPage(rows, 'CNY', 'descending').map(r => r.id)).toEqual(['foreign','one','first','tie','missing'])
+    expect(orderTransactionPage(rows, 'CNY', 'ascending').map(r => r.id)).toEqual(['first','tie','one','foreign','missing'])
+    expect(orderTransactionPage(rows, 'CNY', 'none')).toBe(rows)
+    expect(rows[0].id).toBe('missing')
+  })
+  it('masks amounts consistently for desktop and touch including group and converted amounts', () => {
+    const rows = [row, group, foreign]
+    const list = renderToStaticMarkup(<LocaleProvider dictionaries={dictionaries}>
+      <TransactionList items={rows} hideAmounts ledgerCurrencyFor={() => 'CNY'} />
+    </LocaleProvider>)
+    for (const html of [table(rows, true), list]) {
+      expect(html.match(/••••••/g)).toHaveLength(3)
+      expect(html).not.toMatch(/1,234\.50|1,250\.20|198\.25|1,377\.84|500\.05/)
+    }
+  })
+  it('falls back to the table when no preference, an invalid preference or disabled storage is encountered', () => {
+    try {
+      for (const value of [null, 'stale', 'list', 'dense']) {
+        vi.stubGlobal('localStorage', { getItem: () => value })
+        expect(readTransactionView('view')).toBe(value === 'list' || value === 'dense' ? value : 'table')
+      }
+      vi.stubGlobal('localStorage', { getItem: () => { throw new Error('disabled') } })
+      expect(readTransactionView('view')).toBe('table')
+    } finally { vi.unstubAllGlobals() }
+  })
+})
+
+const category = {
+  id: 'food', name: 'Food', kind: 'expense' as const, icon: 'restaurant', icon_type: 'material',
+  level: null, sort_order: null, parent_name: null, last_change_id: 0,
+}
+
+function presentations(tx: WorkspaceTransaction, hideAmounts = false) {
+  const props = { categories: [category], hideAmounts }
+  return [
+    table([tx], hideAmounts),
+    ...(['default', 'compact'] as const).map(variant => renderToStaticMarkup(
+      <LocaleProvider dictionaries={dictionaries}>
+        <TransactionList {...props} items={[tx]} variant={variant} />
+      </LocaleProvider>
+    )),
+  ]
+}
+
+describe('账单颜色和账户位置', () => {
+  const transfer = { ...row, tx_type: 'transfer' as const, category_name: null,
+    from_account_name: 'Bank', to_account_name: 'Cash', account_name: null }
+  function settlement(settlement_kind: 'refund' | 'reimbursement_receipt'): WorkspaceTransaction {
+    return { ...receipt, financial_details: {
+      settlement_kind, original_transaction_id: row.id, reimbursable: false,
+      discount_minor: 0, fee_minor: 0, fee_mode: 'added',
+    } }
+  }
+
+  it.each([
+    ['支出', row, 'text-expense'],
+    ['收入', receipt, 'text-income'],
+    ['转账', transfer, 'text-foreground'],
+    ['退款', settlement('refund'), 'text-muted-foreground'],
+    ['报销到账', settlement('reimbursement_receipt'), 'text-sky-600 dark:text-sky-400'],
+    ['合并报销', group, 'text-sky-600 dark:text-sky-400'],
+  ] as const)('%s 的图标与金额在表格、列表和弹窗中同色', (_, tx, color) => {
+    for (const html of presentations(tx)) {
+      const icon = html.match(/<(?:span|svg)[^>]*aria-hidden="true"[^>]*>/)?.[0]
+      const amount = html.match(/<span class="[^"]*">(?:<span class="[^"]*text-inherit[^"]*">)?[+−⇄¥0-9-][^<]*[.][0-9]{2}</)?.[0]
+      expect(icon).toContain(color)
+      expect(amount).toContain(color)
+    }
+  })
+
+  it('账户紧跟金额，隐藏模式也保留账户、转账路径和多账户说明', () => {
+    const different = { ...group, reimbursement_group: [receipt, { ...receipt, id: 'other', account_name: 'Cash' }] }
+    for (const [tx, name] of [[row, 'Card'], [transfer, 'Bank → Cash'],
+      [different, dictionaries.en['settlementView.multipleAccounts']]] as const) {
+      for (const hide of [false, true]) {
+        for (const html of presentations(tx, hide)) {
+          const amount = html.indexOf(hide ? '••••••' : tx === different ? '1,000.10' : '1,234.50')
+          expect(amount).toBeGreaterThan(-1)
+          expect(html.indexOf('title="' + name + '"')).toBeGreaterThan(amount)
+          expect(html).not.toContain('· ' + name)
+          if (hide) expect(html).not.toMatch(/1,000\.10|1,234\.50|500\.05/)
+        }
+      }
+    }
+  })
+
+  it('自定义分类图片仍使用原图，账单不保留空的账户列', () => {
+    const props = { categories: [{ ...category, icon_type: 'custom', icon: '/images/custom.png' }] }
+    const html = renderToStaticMarkup(<LocaleProvider dictionaries={dictionaries}>
+      <TransactionList {...props} items={[row]} />
+      <TransactionTable {...props} currency="CNY" rows={[row]} selectionMode={false} />
+    </LocaleProvider>)
+    expect(html.match(/src="\/images\/custom.png"/g)).toHaveLength(2)
+    expect(html).not.toContain('>' + dictionaries.en['transactions.table.account'] + '</th>')
+    expect(html).not.toMatch(/text-(amber|violet|teal)-[789]00/)
+  })
+})
+
+describe('桌面交易明细按本地自然日分组', () => {
+  const rows = [row, receipt, { ...row, id: 'previous', amount: 3 }].map((entry, i) => ({
+    ...entry, happened_at: new Date(2026, 0, i < 2 ? 2 : 1, 12 - i, 30).toISOString(),
+  }))
+  const render = (previous = false, next = false, sorted = false, hide = false) => renderToStaticMarkup(
+    <LocaleProvider dictionaries={dictionaries}>
+      <TransactionTable rows={rows} dayRange={{ previous, next }} currency="CNY" selectionMode={false}
+        hideAmounts={hide} showTransactionTime={!sorted} order={sorted ? 'ascending' : 'none'} />
+    </LocaleProvider>,
+  )
+  const headers = (html: string) => html.match(/<th scope="rowgroup".*?<\/th>/g) ?? []
+  it('同日一组，日小计包含当天收支，时间只显示一次', () => {
+    const html = render()
+    expect(html.match(/data-transaction-day="[^"]+"/g)).toEqual([
+      'data-transaction-day="2026-01-02"', 'data-transaction-day="2026-01-01"',
+    ])
+    expect(headers(html)[0]).toContain('1,234.50')
+    expect(headers(html)[0]).toContain('500.05')
+    expect(headers(html)[1]).toContain('3.00')
+    expect(html).toContain('12:30:00')
+  })
+  it('跨页日不误报小计，隐藏金额后不显示日小计或交易金额', () => {
+    expect(headers(render(true))[0]).not.toContain('1,234.50')
+    expect(headers(render(false, true))[1]).not.toContain('3.00')
+    expect(render(false, false, false, true)).not.toMatch(/1,234\.50|500\.05|3\.00/)
+  })
+  it('金额排序恢复单笔日期，维持原有排名', () => {
+    const html = render(false, false, true)
+    expect(headers(html)).toHaveLength(0)
+    expect(html).toContain('2026-01-01')
+    expect(html.indexOf('1,234.50')).toBeLessThan(html.indexOf('500.05'))
+  })
+})

@@ -51,7 +51,15 @@ export type AccountGroups = {
   removed_defaults?: SystemAccountGroup[]
 }
 
-export type ProfileAppearance = {
+export type NavigationPatch = {
+  web_navigation?: { key: string; visible: boolean }[]
+  /** Keyed by ledger external ID. Null explicitly resets an icon. */
+  ledger_icons?: Record<string, string | null>
+}
+
+export type ProfileAppearance = NavigationPatch & {
+  web_navigation_version?: number
+  ledger_icons_version?: number
   /** 读自 appearance，更新走独立的顶层 account_groups 并携带 version。 */
   account_groups?: AccountGroups
   /** 顶部皮肤 id:'none' | 'aurora' | 'mountains' | … 详见 mobile kHeaderSkins */
@@ -135,6 +143,7 @@ export type ProfileMe = {
 }
 
 export type WriteCommitMeta = {
+  pending?: boolean
   ledger_id: string
   base_change_id: number
   new_change_id: number
@@ -168,6 +177,7 @@ export type LedgerMetaPayload = {
 }
 
 export type ReadLedger = {
+  is_member?: boolean
   ledger_id: string
   ledger_name: string
   currency: string

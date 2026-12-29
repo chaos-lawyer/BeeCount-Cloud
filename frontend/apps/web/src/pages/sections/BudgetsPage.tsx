@@ -13,7 +13,7 @@ import {
   type ReadBudgetUsage,
   type WorkspaceCategory,
 } from '@beecount/api-client'
-import { Button, Card, CardContent, CardHeader, useT, useToast } from '@beecount/ui'
+import { Button, useT, useToast } from '@beecount/ui'
 import {
   BudgetsPanel,
   budgetDefaults,
@@ -22,6 +22,7 @@ import {
   type BudgetUsage,
 } from '@beecount/web-features'
 
+import { AmountVisibilityButton, useAmountVisibility } from '../../components/AmountVisibility'
 import { useAttachmentCache } from '../../context/AttachmentCacheContext'
 import { useAuth } from '../../context/AuthContext'
 import { useLedgers } from '../../context/LedgersContext'
@@ -51,6 +52,7 @@ function LedgerBudgets({ preference }: { preference: string }) {
   const toast = useToast()
   const [params] = useSearchParams()
   const { token } = useAuth()
+  const [hideAmounts, toggleAmounts] = useAmountVisibility()
   const { activeLedgerId, currency, currentLedger } = useLedgers()
   const { previewMap: iconPreviewByFileId, ensureLoadedMany } = useAttachmentCache()
   const { retryOnConflict, isWriteConflict } = useLedgerWrite()
@@ -271,11 +273,12 @@ function LedgerBudgets({ preference }: { preference: string }) {
   }
 
   return (
-    <Card className="bc-panel">
-      <CardHeader>
-        <h1 tabIndex={-1} className="text-lg font-semibold tracking-tight">{t('nav.budgets')}</h1>
-      </CardHeader>
-      <CardContent>
+    <section className="space-y-4">
+      <header className="flex min-h-11 items-center gap-2">
+        <h1 tabIndex={-1} className="text-xl font-semibold tracking-tight sm:text-2xl">{t('nav.budgets')}</h1>
+        <AmountVisibilityButton hidden={hideAmounts} onToggle={toggleAmounts} />
+      </header>
+      <div className="bc-panel p-4 sm:p-5">
         {reserve === null && <div role="alert" className="mb-4 flex items-center gap-2 text-sm">
           {t('budgets.usageError')}
           <Button size="sm" variant="outline" onClick={() => void refresh()}>{t('recon.retry')}</Button>
@@ -286,6 +289,7 @@ function LedgerBudgets({ preference }: { preference: string }) {
           reserve !== null && <p role="status">{t('common.loading')}</p>
         ) : (
           <BudgetsPanel
+            hideAmounts={hideAmounts}
             budgets={budgets}
             categories={categories}
             usageById={usageById}
@@ -307,7 +311,7 @@ function LedgerBudgets({ preference }: { preference: string }) {
             onReserveChange={toggleReserve}
           />
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   )
 }

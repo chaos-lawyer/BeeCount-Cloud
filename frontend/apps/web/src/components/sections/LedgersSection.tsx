@@ -9,7 +9,6 @@ import {
   Card,
   CardContent,
   CardHeader,
-  CardTitle,
   Dialog,
   DialogContent,
   DialogFooter,
@@ -62,8 +61,8 @@ export function LedgersSection({ onEdit, onCreate, onDelete }: Props) {
   return (
     <div className="space-y-4">
       <Card className="bc-panel">
-        <CardHeader className="flex flex-row items-center justify-between space-y-0">
-          <CardTitle>{t('ledgers.title')}</CardTitle>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0">
+          <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{t('ledgers.title')}</h1>
           <div className="flex gap-2">
             {/* §7 共享账本:全局"加入共享账本"入口 — 跟 mobile 设置页一致 */}
             <Button size="sm" variant="outline" onClick={() => setJoinOpen(true)}>
@@ -129,7 +128,7 @@ function LedgerGrid({
   const t = useT()
   const navigate = useNavigate()
   return (
-    <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+    <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
       {ledgers.map((ledger) => (
         <LedgerCard
           key={ledger.ledger_id}
@@ -212,7 +211,7 @@ function LedgerCard({ ledger, isActive, roleLabel, onEdit, onDelete, onImport, o
               }
             }
       }
-      className={`group relative overflow-hidden rounded-2xl border text-left transition ${
+      className={`group relative overflow-hidden rounded-[14px] border text-left transition ${
         editDisabled ? '' : 'cursor-pointer hover:-translate-y-0.5 hover:shadow-lg'
       } ${
         isActive

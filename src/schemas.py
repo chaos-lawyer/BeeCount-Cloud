@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .services.account_icons import AccountGroupLayout, AccountIcon, validate_icon
 from .services.financial_details import FinancialDetails
-
+from .services.navigation_preferences import NavigationPatch
 
 # 6 位 hex，开头必须有 #；字母大小写都接受，validator 会归一化成大写。
 _HEX6_PATTERN = re.compile(r"^#[0-9A-Fa-f]{6}$")
@@ -94,7 +94,7 @@ class UserProfileOut(BaseModel):
     primary_currency: str | None = None
 
 
-class UserProfilePatchRequest(BaseModel):
+class UserProfilePatchRequest(NavigationPatch):
     # 所有字段都可选：mobile 改配色时只送 `income_is_red`，web 改昵称时只送
     # `display_name`。handler 只更新非 None 字段。
     display_name: str | None = None
@@ -508,6 +508,8 @@ DataCleanupResult.model_rebuild()
 
 
 class ReadLedgerOut(BaseModel):
+    # 管理员可以在线查看非成员账本，Web 不应把它们同步到本机。
+    is_member: bool = True
     ledger_id: str
     ledger_name: str
     currency: str

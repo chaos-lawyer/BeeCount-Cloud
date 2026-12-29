@@ -3,7 +3,7 @@ import { RefreshCw, X } from 'lucide-react'
 
 import { Button, useT } from '@beecount/ui'
 
-import { acceptServiceWorkerUpdate, SW_UPDATE_EVENT } from '../lib/pwa-sw-update'
+import { acceptServiceWorkerUpdate, hasServiceWorkerUpdate, SW_UPDATE_EVENT } from '../lib/pwa-sw-update'
 
 /**
  * 检测到 SW 新版本可用时的顶部 banner —— 替代以前 SW skipWaiting 直接静默
@@ -28,6 +28,7 @@ export function PwaUpdateBanner() {
   useEffect(() => {
     const sessionDismissed = sessionStorage.getItem(DISMISS_KEY) === '1'
     if (sessionDismissed) return
+    if (hasServiceWorkerUpdate()) setVisible(true)
 
     const onUpdate = () => setVisible(true)
     window.addEventListener(SW_UPDATE_EVENT, onUpdate)

@@ -1,6 +1,43 @@
-import type { AccountGroups, CustomAccountGroup, SystemAccountGroup } from '@beecount/api-client'
+import {
+  ApiError, fetchProfileMe, patchAccountGroups,
+  type AccountGroups, type CustomAccountGroup, type SystemAccountGroup
+} from '@beecount/api-client'
+import { accountGroupId, type AccountGroupChange } from '@beecount/web-features'
 
 export const emptyAccountGroups: AccountGroups = { version: 0, groups: [], default_icons: {} }
+
+export function canAssignAccountGroup(layout: AccountGroups, accountId: string | null, change: AccountGroupChange) {
+  const current = accountGroupId(layout, accountId)
+  return (current === change.from || current === change.to) &&
+    (change.to === null || layout.groups.some((group) => group.id === change.to))
+}
+
+/** Only update this account's membership. Rebase once on unrelated profile edits, never replay the account write. */
+export async function assignAccountGroup(
+  token: string, layout: AccountGroups, accountId: string, change: AccountGroupChange
+) {
+  if (!canAssignAccountGroup(layout, accountId, change)) return null
+  const update = (base: AccountGroups) => patchAccountGroups(token, {
+    ...base,
+    groups: base.groups.map((group) => {
+      if (group.id === change.to) {
+        return group.account_ids.includes(accountId) ? group : { ...group, account_ids: [...group.account_ids, accountId] }
+      }
+      if (group.id === change.from) return { ...group, account_ids: group.account_ids.filter((id) => id !== accountId) }
+      return group
+    })
+  })
+  try {
+    return await update(layout)
+  } catch (error) {
+    if (!(error instanceof ApiError && error.status === 409)) throw error
+    const profile = await fetchProfileMe(token)
+    const latest = profile.appearance?.account_groups
+    if (!latest || !canAssignAccountGroup(latest, accountId, change)) return null
+    if (accountGroupId(latest, accountId) === change.to) return profile
+    return update(latest)
+  }
+}
 
 export function newAccountGroup(): CustomAccountGroup {
   // crypto.randomUUID requires HTTPS; private network deployments can use getRandomValues.

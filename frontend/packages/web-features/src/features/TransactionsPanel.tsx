@@ -1,4 +1,4 @@
-import { TransactionTable } from '../components/TransactionTable'
+import { TransactionTable, type TableView } from '../components/TransactionTable'
 import { ExpenseAllocation } from '../components/ExpenseAllocation'
 import type { DebtKind } from '@beecount/api-client'
 import { useEffect, useId, useRef, useState } from 'react'
@@ -33,9 +33,9 @@ import type {
 
 import { TransactionAttachmentEditor, type TransactionAttachmentEditorHandle } from '../components/TransactionAttachmentEditor'
 import { CurrencySelectorTrigger } from '../components/CurrencySelector'
-import { TransactionAccountSelect, TransactionCategoryGrid } from '../components/TransactionChoices'
+import { TransactionAccountGrid, TransactionCategoryGrid } from '../components/TransactionChoices'
 import { TagChip } from '../components/TagChip'
-import { sameTransferAccount, swapTransferAccounts, switchTransactionMode, type TransactionModeMemory } from '../lib/transactionEditor'
+import { canRecordAgain, copyTransactionDraft, nextTransactionDraft, sameTransferAccount, swapTransferAccounts, switchTransactionMode, type TransactionModeMemory } from '../lib/transactionEditor'
 import { TagPickerDialog } from '../components/TagPickerDialog'
 import { TransactionList } from '../components/TransactionList'
 import { useSingleFlight } from '../lib/singleFlight'
@@ -98,6 +98,10 @@ type TransactionsPanelProps = {
   dialogOnlyMode?: boolean
   /** 批量选择模式 —— 透传到 TransactionList。 */
   tableCurrency?: string
+  tableView?: TableView
+  hideAmounts?: boolean
+  embedded?: boolean
+  loadingRows?: boolean
   selectionMode?: boolean
   selectedIds?: Set<string>
   onToggleSelect?: (row: ReadTransaction, event: React.MouseEvent) => void
@@ -285,6 +289,10 @@ export function TransactionsPanel({
   onSelect,
   dialogOnlyMode,
   tableCurrency,
+  tableView,
+  hideAmounts,
+  embedded,
+  loadingRows,
   selectionMode = false,
   selectedIds,
   onToggleSelect,
@@ -297,7 +305,8 @@ export function TransactionsPanel({
   const open = dialogOpen
   const setOpen = (next: boolean) => { if (!saving) onDialogOpenChange(next) }
   // #166:时间控件选不到未来时间 —— 上限定格在弹窗打开时刻。
-  const openedAtLocal = useOpenedAtLocal(open)
+  const [draftNumber, setDraftNumber] = useState(0)
+  const openedAtLocal = useOpenedAtLocal(open ? draftNumber : null)
   // 进入时间控件时的表单值。键入是逐位进行的(例如在年份段键入 2027,中途会出现
   // 0002 / 0020 这些进行中的值),一旦最终越界被丢弃,要回到的是这个值而不是中途值。
   const timeEditBaseRef = useRef<string | null>(null)
@@ -352,11 +361,32 @@ export function TransactionsPanel({
     })
     setAdjustment(null)
   }
-  const submit = () => {
-    if (!canSubmit || !amounts) return
+  const allowAgain = canRecordAgain(form)
+  useEffect(() => {
+    if (!draftNumber) return
+    const frame = requestAnimationFrame(() => {
+      const amount = document.getElementById(amountId)
+      amount?.focus({ preventScroll: true })
+      amount?.scrollIntoView({ block: 'nearest' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [draftNumber, amountId])
+
+  const submit = (again = false) => {
+    if (!canSubmit || !amounts || (again && !allowAgain)) return
     void guard(async () => {
       const refs = await attachmentEditor.current?.prepare()
-      if (refs && await onSave(refs)) onDialogOpenChange(false)
+      if (!refs || !await onSave(refs)) return
+      if (!again) {
+        onDialogOpenChange(false)
+        onReset()
+        return
+      }
+      modes.current = {}
+      timeEditBaseRef.current = null
+      onFormChange(nextTransactionDraft(form))
+      // Remount the draft fields to release attachment URLs, searches and local allocation edits.
+      setDraftNumber((value) => value + 1)
     })
   }
   const changeCurrency = (code: string) => {
@@ -386,11 +416,28 @@ export function TransactionsPanel({
       {/* dialogOnlyMode: 全局编辑容器复用本 panel 的 Dialog + picker 联动,
           不渲染列表 / 分页。 */}
       {dialogOnlyMode ? null : (
-        <div className="rounded-xl border border-border/50 bg-card">
-          {tableCurrency && rows.length > 0 && <TransactionTable rows={rows} currency={tableCurrency}
-            selectionMode={selectionMode} selectedIds={selectedIds} onToggleSelect={onToggleSelect} onSelect={onSelect} />}
-          <TransactionList
-            className={tableCurrency && rows.length ? 'md:hidden' : undefined}
+        <div className={embedded ? undefined : "rounded-xl border border-border/50 bg-card"}>
+          {tableCurrency && rows.length > 0 ? (
+            <TransactionTable {...tableView} rows={rows} currency={tableCurrency} categories={categories}
+              dayRange={{ previous: page > 1, next: page * pageSize < total }}
+              actions={{
+                canManage: row => canWrite && !tableView?.selectionDisabled && ledgerOptions.some(option => option.ledger_id === row.ledger_id),
+                edit: onEdit,
+                remove: onDelete,
+                copy: row => {
+                  const draft = copyTransactionDraft(row)
+                  if (!draft || !row.ledger_id) return
+                  onWriteLedgerIdChange(row.ledger_id)
+                  onFormChange(draft)
+                  setOpen(true)
+                },
+              }}
+              iconPreviewUrlByFileId={iconPreviewUrlByFileId} hideAmounts={hideAmounts}
+              showTransactionTime={showTransactionTime} showCreator={showCreator} currentUserId={currentUserId}
+              selectionMode={selectionMode} selectedIds={selectedIds} onToggleSelect={onToggleSelect} onSelect={onSelect} />
+          ) : <TransactionList
+            loading={loadingRows}
+            hideAmounts={hideAmounts}
             items={rows}
             tags={tags}
             categories={categories}
@@ -412,7 +459,7 @@ export function TransactionsPanel({
             selectionMode={selectionMode}
             selectedIds={selectedIds}
             onToggleSelect={onToggleSelect}
-          />
+          />}
           <Pagination
             page={page}
             pageSize={pageSize}
@@ -425,7 +472,7 @@ export function TransactionsPanel({
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent
-          className={`flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 ${linkedReceipt ? 'max-w-lg' : 'max-w-4xl'}`}
+          className={`flex max-h-[92dvh] flex-col gap-0 overflow-hidden p-0 ${linkedReceipt ? 'max-w-lg' : 'max-w-4xl'}`}
           onOpenAutoFocus={(event) => {
             if (!window.matchMedia('(pointer: fine)').matches) return
             const amount = document.getElementById(amountId) as HTMLInputElement | null
@@ -441,7 +488,7 @@ export function TransactionsPanel({
             submit()
           }}
         >
-          <DialogHeader className="border-b border-border/60 px-4 py-3 md:px-6">
+          <DialogHeader className="border-b border-border/70 px-4 py-4 md:px-6">
             <div className="flex items-center justify-between gap-2 pr-6">
               <DialogTitle className="shrink-0">{linkedReceipt
                 ? t(linkedReceipt === 'refund' ? 'recording.registerRefund' : 'recording.registerReimbursement')
@@ -467,11 +514,11 @@ export function TransactionsPanel({
             </div>
             {!linkedReceipt && !linkedDebt && (
               <div role="group" aria-label={t('transactions.table.type')}
-                className="grid grid-cols-3 gap-1 self-center rounded-xl bg-muted p-1 sm:w-96">
+                className="grid w-full grid-cols-3 gap-1 self-center rounded-xl bg-muted/80 p-1 sm:w-96">
                 {(['expense', 'income', 'transfer'] as const).map((type) => (
                   <button key={type} type="button" aria-pressed={form.tx_type === type}
                     disabled={saving || selectingImages}
-                    className="rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm"
+                    className="rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-secondary aria-pressed:text-secondary-foreground"
                     onClick={() => onFormChange(switchTransactionMode(form, type, modes.current))}>
                     {t('enum.txType.' + type)}
                   </button>
@@ -480,10 +527,10 @@ export function TransactionsPanel({
             )}
           </DialogHeader>
           <div className="min-h-0 overflow-y-auto">
-            <fieldset disabled={saving || selectingImages} className={`grid min-w-0 gap-4 p-4 md:gap-6 md:p-6 ${linkedReceipt ? '' : 'md:grid-cols-2'}`}>
+            <fieldset key={draftNumber} disabled={saving || selectingImages} className={`grid min-w-0 gap-4 p-4 md:gap-6 md:p-6 ${linkedReceipt ? '' : 'md:grid-cols-2'}`}>
               {isTransfer ? (
                 <div className="min-w-0 space-y-3">
-                  <TransactionAccountSelect label={t('transactions.placeholder.fromAccountName')} rows={accounts}
+                  <TransactionAccountGrid label={t('transactions.placeholder.fromAccountName')} rows={accounts}
                     name={form.from_account_name} id={form.from_account_id} disabled={dictionariesLoading}
                     onSelect={(row) => {
                       if (!row) return
@@ -499,7 +546,7 @@ export function TransactionsPanel({
                     </Button>
                     <div className="h-px flex-1 bg-border" />
                   </div>
-                  <TransactionAccountSelect label={t('transactions.placeholder.toAccountName')} rows={accounts}
+                  <TransactionAccountGrid label={t('transactions.placeholder.toAccountName')} rows={accounts}
                     name={form.to_account_name} id={form.to_account_id} disabled={dictionariesLoading}
                     excludeId={form.from_account_id || accounts.find((row) => row.name === form.from_account_name)?.id}
                     onSelect={(row) => row && onFormChange({ ...form, to_account_name: row.name, to_account_id: row.id })} />
@@ -536,16 +583,16 @@ export function TransactionsPanel({
                 <div className="space-y-1">
                   <Label htmlFor={amountId}>{t('transactions.table.amount')}</Label>
                   <div className="flex items-center gap-2">
-                    <Input id={amountId} inputMode="decimal" className="h-12 min-w-0 flex-1 text-2xl font-semibold tabular-nums"
+                    <Input id={amountId} inputMode="decimal" className="h-14 min-w-0 flex-1 rounded-xl border-transparent bg-muted/70 text-2xl font-semibold tracking-tight tabular-nums focus-visible:bg-card sm:text-[28px]"
                       placeholder={t('transactions.placeholder.amount')} value={form.amount}
                       onChange={(e) => onFormChange({ ...form, amount: e.target.value })} />
-                    <CurrencySelectorTrigger className="h-12 w-[42%] shrink-0" value={form.currency || baseCurrency}
+                    <CurrencySelectorTrigger className="h-14 w-[38%] shrink-0 rounded-xl" value={form.currency || baseCurrency}
                       disabled={!!linkedReceipt || linkedDebt} onChange={changeCurrency}
                       ratesToBase={currencyRates} rateBase={baseCurrency} />
                   </div>
                 </div>
                 {!isTransfer && (
-                  <TransactionAccountSelect label={t('transactions.table.account')} rows={accounts}
+                  <TransactionAccountGrid label={t('transactions.table.account')} rows={accounts}
                     name={form.account_name} id={form.account_id} optional={!linkedReceipt}
                     disabled={dictionariesLoading}
                     onSelect={(row) => onFormChange({ ...form, account_name: row?.name || '', account_id: row?.id || '' })} />
@@ -591,26 +638,26 @@ export function TransactionsPanel({
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   {!hideRecordingTags && (
-                    <Button type="button" size="sm" className="gap-1.5" variant={selectedTags.length ? 'default' : 'outline'}
+                    <Button type="button" size="sm" className="gap-1.5" variant={selectedTags.length ? 'secondary' : 'outline'}
                       disabled={dictionariesLoading} title={t('transactions.placeholder.tags')}
                       aria-label={t('transactions.placeholder.tags')} aria-pressed={selectedTags.length > 0}
                       onClick={() => setTagPickerOpen(true)}><Tag size={16} aria-hidden />{t('detail.transaction.tags')}</Button>
                   )}
                   {form.tx_type === 'expense' && (
-                    <Button type="button" size="sm" className="gap-1.5" variant={financial.reimbursable ? 'default' : 'outline'}
+                    <Button type="button" size="sm" className="gap-1.5" variant={financial.reimbursable ? 'secondary' : 'outline'}
                       title={t('recording.reimburse')} aria-label={t('recording.reimburse')} aria-pressed={financial.reimbursable}
                       onClick={() => onFormChange({ ...form, financial_details: { ...financial, reimbursable: !financial.reimbursable, reimbursement_closed: false } })}>
                       <Receipt size={16} aria-hidden />{t('recording.reimburse')}
                     </Button>
                   )}
                   {isTransfer && (
-                    <Button type="button" size="sm" className="gap-1.5" variant={financial.fee_minor ? 'default' : 'outline'}
+                    <Button type="button" size="sm" className="gap-1.5" variant={financial.fee_minor ? 'secondary' : 'outline'}
                       title={t('recording.fee')} aria-label={t('recording.fee')} aria-pressed={financial.fee_minor > 0}
                       onClick={() => openAdjustment('fee_minor')}><Coins size={16} aria-hidden />{t('recording.fee')}
                       {financial.fee_minor > 0 && (financial.fee_minor / 100).toFixed(2)}</Button>
                   )}
                   {form.tx_type !== 'income' && (
-                    <Button type="button" size="sm" className="gap-1.5" variant={financial.discount_minor ? 'default' : 'outline'}
+                    <Button type="button" size="sm" className="gap-1.5" variant={financial.discount_minor ? 'secondary' : 'outline'}
                       title={t('recording.discount')} aria-label={t('recording.discount')} aria-pressed={financial.discount_minor > 0}
                       onClick={() => openAdjustment('discount_minor')}><TicketPercent size={16} aria-hidden />{t('recording.discount')}
                       {financial.discount_minor > 0 && (financial.discount_minor / 100).toFixed(2)}</Button>
@@ -656,18 +703,20 @@ export function TransactionsPanel({
                   attachments={form.attachments}
                   disabled={!canWrite || saving || selectingImages || !writeLedgerId}
                   onSelectingChange={setSelectingImages}
+                  localOnly={form.editingId?.startsWith('local:')}
                   upload={onUploadAttachment}
                   resolvePreview={resolveAttachmentPreviewUrl}
                 /> : null}
               </div>
             </fieldset>
           </div>
-          <DialogFooter className="shrink-0 border-t border-border/60 bg-card px-4 py-3 md:px-6">
+          <DialogFooter className="shrink-0 flex-wrap gap-1.5 border-t border-border bg-card px-3 py-3 sm:gap-2 md:px-6 md:py-4">
             <span className="mr-auto hidden items-center gap-1.5 text-xs text-muted-foreground sm:flex">
               <kbd className="rounded border px-1.5 py-0.5">Ctrl / ⌘ + Enter</kbd>{t('common.save')}
             </span>
             <Button
               variant="outline"
+              className="px-2.5 sm:px-4"
               disabled={saving}
               onClick={() => {
                 onReset()
@@ -676,7 +725,13 @@ export function TransactionsPanel({
             >
               {t('dialog.cancel')}
             </Button>
-            <Button disabled={!canSubmit || !amounts} onClick={submit} aria-keyshortcuts="Control+Enter Meta+Enter">
+            {allowAgain && (
+              <Button type="button" variant="secondary" className="px-2.5 sm:px-4"
+                disabled={!canSubmit || !amounts} onClick={() => submit(true)}>
+                {t('transactions.button.saveNext')}
+              </Button>
+            )}
+            <Button className="px-2.5 sm:px-4" disabled={!canSubmit || !amounts} onClick={() => submit()} aria-keyshortcuts="Control+Enter Meta+Enter">
               {form.editingId ? t('transactions.button.update') : t('transactions.button.create')}
             </Button>
           </DialogFooter>
@@ -717,19 +772,19 @@ export function TransactionsPanel({
 }
 
 /**
- * 弹窗每次打开时定格「打开时刻」(datetime-local 的本地字符串,精确到秒),作为时间
+ * 每次打开弹窗或再记一笔时定格「打开时刻」(datetime-local 的本地字符串,精确到秒),作为时间
  * 控件的上限 —— 选不到未来时间,对齐 App 记账转盘的 `maxDate: DateTime.now()`。
  * 弹窗开着期间不随时间推进(App 同样是打开即定格);关闭时清空。
  *
  * 用「渲染期间调整 state」而不是 ref:首帧就要拿到定格值,否则刚打开的那一帧 max
  * 还是上一次的旧值。
  */
-function useOpenedAtLocal(open: boolean): string | null {
+function useOpenedAtLocal(draft: number | null): string | null {
   const [openedAt, setOpenedAt] = useState<string | null>(null)
-  const [wasOpen, setWasOpen] = useState(false)
-  if (open !== wasOpen) {
-    setWasOpen(open)
-    setOpenedAt(open ? isoToDatetimeLocal(new Date().toISOString()) : null)
+  const [previous, setPrevious] = useState<number | null>(null)
+  if (draft !== previous) {
+    setPrevious(draft)
+    setOpenedAt(draft !== null ? isoToDatetimeLocal(new Date().toISOString()) : null)
   }
   return openedAt
 }

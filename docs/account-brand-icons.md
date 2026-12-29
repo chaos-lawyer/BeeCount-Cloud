@@ -43,14 +43,15 @@ The account write APIs use `brand_icon` and sync payloads use `brandIcon`. Omit 
 
 ## General icons
 
-BeeCount includes ten original 200 × 200 WebP icons for everyday accounts. The App and Web bundles use the same files and keys.
+The 13 everyday presets use [Lucide](https://lucide.dev/icons/) v1.17.0 with a 2.2-unit stroke and tinted backgrounds. See the [Lucide and Feather notices](../frontend/apps/web/public/icons/account/LUCIDE-LICENSE.txt). App and Web bundle identical 200 × 200 WebP tiles. The cash account type uses the same banknote in SVG. Choosing cash manually also works for groups and ledgers.
 
 | Icon keys | Account names |
 | --- | --- |
+| `cash`, `medical`, `laundry` | 现金、医疗卡、洗衣卡 |
 | `vip`, `meal`, `haircut`, `transit`, `topup` | VIP卡、饭卡、理发、公交卡、充值卡 |
 | `gift`, `shopping`, `fuel`, `fitness`, `parking` | 礼品卡、购物卡、加油卡、健身卡、停车卡 |
 
-Automatic matching uses the longest matching name or alias in the general catalog after existing bank, merchant and payment matches. Cash accounts only use the general catalog. Vehicles and real estate keep their type icons. These icons are separate from the list of banks.
+Cash is available as a manual override. Medical and laundry aliases include 医保卡、就诊卡、干洗卡 and 洗衣店会员卡. Automatic matching uses the longest matching name or alias in the general catalog after existing bank, merchant and payment matches. Cash accounts only use the general catalog. Vehicles and real estate keep their type icons. These icons are separate from the list of banks.
 
 ## Brand artwork
 

@@ -44,7 +44,7 @@ function DropdownMenuSubContent({
   return (
     <DropdownMenuPrimitive.SubContent
       className={cn(
-        'z-50 min-w-[8rem] overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-soft',
+        'z-50 min-w-[8rem] bc-menu overflow-hidden rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-soft',
         className
       )}
       {...props}
@@ -62,7 +62,7 @@ function DropdownMenuContent({
       <DropdownMenuPrimitive.Content
         sideOffset={sideOffset}
         className={cn(
-          'z-50 min-w-[8rem] overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-soft',
+          'z-50 min-w-[8rem] bc-menu overflow-hidden rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-soft',
           className
         )}
         {...props}

@@ -30,6 +30,7 @@ import { sharedCategoryToReadCategory } from '../lib/shared-ledger-mappers'
 import {
   dispatchOpenEditAccount,
   dispatchOpenEditCategory,
+  dispatchOpenNewTx,
   dispatchOpenEditTx,
   onOpenDetailAccount,
   onOpenDetailCategory,
@@ -39,6 +40,7 @@ import {
   type DetailScope,
 } from '../lib/txDialogEvents'
 import { AccountDetailDialog } from './dialogs/AccountDetailDialog'
+import { accountTransactionLedger } from '../lib/accountTransactions'
 import { CategoryDetailDialog } from './dialogs/CategoryDetailDialog'
 import { TagDetailDialog } from './dialogs/TagDetailDialog'
 import { TransactionDetailDialog } from './dialogs/TransactionDetailDialog'
@@ -455,10 +457,11 @@ export function GlobalEntityDialogs() {
     const closeViewedTransaction = () => setTx((current) => current === tx ? null : current)
     setDeleting(true)
     try {
-      await retryOnConflict(ledger_id, (base) => deleteTransaction(token, ledger_id, id, base, revision))
+      const result = await retryOnConflict(ledger_id, (base) => deleteTransaction(token, ledger_id, id, base, revision))
       closeViewedTransaction()
       notifyTransactionChange(ledger_id)
-      toast.success(t('notice.txDeleted'), t('notice.success'))
+      if (result.pending) toast.info(t('localSync.saved'))
+      else toast.success(t('notice.txDeleted'), t('notice.success'))
     } catch (err) {
       if (err instanceof ApiError && (err.code === 'REVISION_CONFLICT' || err.status === 404)) {
         closeViewedTransaction()
@@ -518,6 +521,10 @@ export function GlobalEntityDialogs() {
     [navigate, activeLedgerId, categoryScope],
   )
 
+  const recordLedger = account && !account.hidden
+    ? accountTransactionLedger(ledgers, activeLedgerId, accountScope)
+    : null
+
   return (
     <>
       <TransactionDetailDialog
@@ -530,6 +537,9 @@ export function GlobalEntityDialogs() {
       />
       <AccountDetailDialog
         account={account}
+        onNewTransaction={account && recordLedger
+          ? () => dispatchOpenNewTx({ accountId: account.id, ledgerId: recordLedger.ledger_id })
+          : undefined}
         scope={accountScope}
         onScopeChange={handleAccountScopeChange}
         transactions={accountTxs}
@@ -586,6 +596,8 @@ export function GlobalEntityDialogs() {
       />
       <TagDetailDialog
         tag={tag}
+        currency={activeCurrency}
+        ledgers={ledgers}
         scope={tagScope}
         onScopeChange={handleTagScopeChange}
         transactions={tagTxs}

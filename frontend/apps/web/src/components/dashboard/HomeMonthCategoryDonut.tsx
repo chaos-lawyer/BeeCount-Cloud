@@ -58,8 +58,8 @@ export function HomeMonthCategoryDonut({ ranks, currency = 'CNY' }: Props) {
   }, [slices, total, otherLabel])
 
   return (
-    <Card className="bc-panel overflow-hidden">
-      <CardHeader className="flex flex-row items-end justify-between">
+    <Card className="bc-panel flex min-w-0 flex-col overflow-hidden">
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-1">
         <CardTitle className="text-base">{t('home.monthDonut.title')}</CardTitle>
         <span className="text-[11px] text-muted-foreground">
           {t('home.monthDonut.total')}{' '}
@@ -73,14 +73,14 @@ export function HomeMonthCategoryDonut({ ranks, currency = 'CNY' }: Props) {
           />
         </span>
       </CardHeader>
-      <CardContent>
+      <CardContent className="grid flex-1 items-center">
         {slices.length === 0 ? (
           <div className="flex h-48 items-center justify-center text-xs text-muted-foreground">
             {t('home.monthDonut.empty')}
           </div>
         ) : (
-          <div className="flex items-center gap-5">
-            <div className="relative h-40 w-40 shrink-0">
+          <div className="flex flex-wrap items-center justify-center gap-4">
+            <div className="relative size-36 shrink-0">
               <div
                 className="absolute inset-0 rounded-full"
                 style={{ background: conic }}
@@ -104,7 +104,7 @@ export function HomeMonthCategoryDonut({ ranks, currency = 'CNY' }: Props) {
                 </div>
               </div>
             </div>
-            <ul className="min-w-0 flex-1 space-y-1.5">
+            <ul className="min-w-[164px] flex-1 space-y-1.5">
               {slices.map((s, i) => {
                 const color =
                   s.name === otherLabel ? OTHER_COLOR : PALETTE[i % PALETTE.length]

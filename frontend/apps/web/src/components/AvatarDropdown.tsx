@@ -1,25 +1,19 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import {
   Activity,
-  Images,
   Archive,
-  BookOpen,
   Bot,
   Brush,
-  ClipboardCheck,
   Info,
   Key,
   Languages,
   LogOut,
   Moon,
-  Pin,
-  Repeat2,
   Smartphone,
-  Sparkles,
+  ScrollText,
   Sun,
   User,
   Users,
-  Wallet,
   type LucideIcon,
 } from 'lucide-react'
 
@@ -36,27 +30,6 @@ const SETTINGS_ICONS: Record<string, LucideIcon> = {
   'settings-developer': Key,
 }
 
-/**
- * 头像悬浮下拉菜单 —— 从 AppPage.tsx 抽出独立组件。
- *
- * 分组结构(从上到下):
- *   - 头部:display_name + email
- *   - Tools:预算 / 账本
- *   - Settings:个人资料 / AI / 健康 / 设备(通过 avatarMenuItems 动态传入)
- *   - Admin(仅 isAdmin):用户管理
- *   - Info:关于(版本对比 + 仓库链接 + 更新日志,合并自旧的「更新日志」+「GitHub 仓库」)
- *   - Actions:退出登录
- *
- * 显式管理触摸、键盘和悬浮打开状态，离开工具页后不靠 CSS 焦点继续显示。
- */
-export const TOOLS = [
-  { key: 'budgets', icon: Wallet, label: 'nav.budgets' },
-  { key: 'recurring', icon: Repeat2, label: 'nav.recurring' },
-  { key: 'reconciliation', icon: ClipboardCheck, label: 'nav.reconciliation' },
-  { key: 'ledgers', icon: BookOpen, label: 'nav.ledgers' },
-  { key: 'attachments', icon: Images, label: 'attachments.title' },
-] as const
-
 interface Props {
   profileMe: {
     email: string
@@ -68,11 +41,9 @@ interface Props {
   isAdminUser: boolean
   avatarMenuItems: NavItem[]
   onNavigate: (section: AppSection) => void
-  pinned?: readonly AppSection[]
-  onPin?: (section: AppSection) => void
   onLogout: () => void
   onOpenAbout: () => void
-  onOpenAnnualReport: () => void
+  onOpenLogs: () => void
 }
 
 export function AvatarDropdown({
@@ -81,11 +52,9 @@ export function AvatarDropdown({
   isAdminUser,
   avatarMenuItems,
   onNavigate: navigate,
-  pinned = [],
-  onPin,
   onLogout,
   onOpenAbout,
-  onOpenAnnualReport,
+  onOpenLogs,
 }: Props) {
   const t = useT()
   const { locale, setLocale } = useLocale()
@@ -132,7 +101,7 @@ export function AvatarDropdown({
         aria-controls={menuId}
         aria-label={profileMe.display_name || profileMe.email}
         onClick={() => setOpen(value => value === 'pinned' ? null : 'pinned')}
-        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+        className="flex size-9 shrink-0 items-center justify-center rounded-full outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
         title={profileMe.display_name || profileMe.email}
       >
         {avatarSrc ? (
@@ -142,30 +111,30 @@ export function AvatarDropdown({
             key={profileMe.avatar_version ?? 0}
             src={avatarSrc}
             alt=""
-            className="h-8 w-8 rounded-full border border-border/40 object-cover"
+            className="h-8 w-8 shrink-0 rounded-full border border-border/40 object-cover"
           />
         ) : (
-          <div className="flex h-8 w-8 items-center justify-center rounded-full border border-border/40 bg-muted text-[11px] font-semibold text-muted-foreground">
-            {profileMe.email.slice(0, 1).toUpperCase()}
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border/40 bg-muted text-[11px] font-semibold text-muted-foreground">
+            {(profileMe.display_name || profileMe.email).slice(0, 1).toUpperCase()}
           </div>
         )}
       </button>
       <div id={menuId} hidden={!open} onFocus={() => setOpen('pinned')}
-        className="absolute right-0 top-full z-50 w-64 pt-2">
-        <div className="max-h-[calc(100dvh-5rem)] overflow-y-auto overscroll-contain rounded-xl border border-border/60 bg-card/95 p-1.5 shadow-xl backdrop-blur">
+        className="absolute right-0 top-full z-50 w-64 max-w-[calc(100vw-2rem)] pt-2 text-foreground">
+        <div className="max-h-[calc(100dvh-6rem)] overflow-y-auto overscroll-contain rounded-xl border border-border/60 bg-card/95 p-1.5 shadow-xl backdrop-blur">
           {/* 头部:角色标识 + email。display_name 跟 email 重复已删;
               admin/user 用 ShieldCheck/UserRound 区分 + tooltip 显示完整角色名。 */}
           <div className="flex items-center gap-1.5 px-2 py-2">
             <span
-              className="min-w-0 flex-1 truncate text-[12px] font-medium text-muted-foreground"
+              className="min-w-0 flex-1 truncate text-[13px] font-medium text-muted-foreground"
               title={profileMe.email}
             >
               {profileMe.email}
             </span>
             <span
-              className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold leading-none ${
+              className={`shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-semibold leading-none ${
                 isAdminUser
-                  ? 'bg-primary/15 text-primary'
+                  ? 'bg-secondary text-secondary-foreground'
                   : 'bg-muted text-muted-foreground'
               }`}
             >
@@ -175,28 +144,6 @@ export function AvatarDropdown({
             </span>
           </div>
           <div className="mx-1 h-px bg-border/60" />
-
-          {/* Tools 组:预算 + 账本 + 年度报告。访问频率低,不进顶部 nav */}
-          <GroupLabel>{t('nav.group.tools')}</GroupLabel>
-          {[...TOOLS].sort((a, b) => Number(pinned.includes(b.key)) - Number(pinned.includes(a.key))).map(tool => (
-            <div className="flex items-center" key={tool.key}>
-              <MenuButton icon={tool.icon} active={currentSection === tool.key} onClick={() => onNavigate(tool.key)}>
-                {t(tool.label)}
-              </MenuButton>
-              {onPin && <button type="button" aria-pressed={pinned.includes(tool.key)}
-                title={t('tools.pin', { name: t(tool.label) })}
-                aria-label={t('tools.pin', { name: t(tool.label) })}
-                className="rounded-md p-2 text-muted-foreground hover:bg-accent aria-pressed:text-primary"
-                onClick={() => onPin(tool.key)}>
-                <Pin aria-hidden className="size-3.5" fill={pinned.includes(tool.key) ? 'currentColor' : 'none'} />
-              </button>}
-            </div>
-          ))}
-          <MenuButton icon={Sparkles} onClick={() => { setOpen(null); onOpenAnnualReport() }}>
-            {t('nav.annualReport')}
-          </MenuButton>
-
-          <Divider />
 
           {/* Settings 组:avatarMenuItems 动态传入 */}
           <GroupLabel>{t('nav.group.settings')}</GroupLabel>
@@ -236,6 +183,9 @@ export function AvatarDropdown({
                 onClick={() => onNavigate('admin-data-cleanup')}
               >
                 {t('nav.dataCleanup')}
+              </MenuButton>
+              <MenuButton icon={ScrollText} onClick={() => { setOpen(null); onOpenLogs() }}>
+                {t('logs.open')}
               </MenuButton>
             </>
           ) : null}
@@ -302,7 +252,7 @@ export function AvatarDropdown({
           <GroupLabel>{t('avatar.group.actions')}</GroupLabel>
           <button
             type="button"
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12px] text-destructive hover:bg-destructive/10"
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] text-destructive hover:bg-destructive/10"
             onClick={() => { setOpen(null); onLogout() }}
           >
             <LogOut className="h-3.5 w-3.5" />
@@ -334,7 +284,7 @@ function withAvatarCacheBust(
 
 function GroupLabel({ children }: { children: React.ReactNode }) {
   return (
-    <div className="px-1 pb-1 pt-1 text-[10px] uppercase tracking-wider text-muted-foreground">
+    <div className="px-1 pb-1 pt-1 text-[11px] uppercase tracking-wider text-muted-foreground">
       {children}
     </div>
   )
@@ -359,10 +309,10 @@ function MenuButton({
   return (
     <button
       type="button"
-      className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12px] ${
+      className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] ${
         active
-          ? 'bg-primary/10 text-primary'
-          : 'text-muted-foreground hover:bg-primary/15 hover:text-primary'
+          ? 'bg-secondary text-secondary-foreground'
+          : 'text-muted-foreground hover:bg-muted hover:text-foreground'
       }`}
       onClick={onClick}
     >
@@ -383,7 +333,7 @@ function PreferenceRow({
   children: React.ReactNode
 }) {
   return (
-    <div className="flex items-center gap-2 px-2.5 py-1.5 text-[12px] text-muted-foreground">
+    <div className="flex items-center gap-2 px-2.5 py-1.5 text-[13px] text-muted-foreground">
       <Icon className="h-3.5 w-3.5 shrink-0" />
       <span className="flex-1 truncate">{label}</span>
       <div className="inline-flex items-center overflow-hidden rounded-md border border-border/60">
@@ -410,9 +360,9 @@ function Segment({
       type="button"
       title={title}
       onClick={onClick}
-      className={`flex h-6 min-w-[26px] items-center justify-center px-1.5 text-[10px] font-medium transition-colors first:border-l-0 [&+button]:border-l [&+button]:border-border/60 ${
+      className={`flex h-6 min-w-[26px] items-center justify-center px-1.5 text-[11px] font-medium transition-colors first:border-l-0 [&+button]:border-l [&+button]:border-border/60 ${
         active
-          ? 'bg-primary/15 text-primary'
+          ? 'bg-secondary text-secondary-foreground'
           : 'bg-card text-muted-foreground hover:bg-muted'
       }`}
     >

@@ -1,5 +1,6 @@
 import path from 'node:path'
-import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 
@@ -16,6 +17,28 @@ const pkg = JSON.parse(
 const appVersion = process.env.VITE_APP_VERSION || pkg.version
 
 export default defineConfig({
+  plugins: [{
+    name: 'beecount-offline-shell',
+    apply: 'build',
+    writeBundle({ dir }, bundle) {
+      if (!dir || !bundle['index.html']) throw new Error('Missing web app entry')
+      const template = readFileSync(path.join(__dirname, 'public/sw.js'), 'utf8')
+      const files = readdirSync(dir, { recursive: true, encoding: 'utf8' })
+        .map(name => name.split(path.sep).join('/'))
+        .filter(name => name === 'index.html' || name === 'manifest.webmanifest'
+          || /^assets\//.test(name) && !!bundle[name] && !name.endsWith('.map')
+          || /^(branding|icons|fonts)\/.+\.(png|svg|webp|woff2?)$/.test(name))
+        .sort()
+      const manifest: Record<string, string> = {}
+      for (const name of files) {
+        const digest = createHash('sha256').update(readFileSync(path.join(dir, name))).digest('base64')
+        manifest['/' + name] = 'sha256-' + digest
+      }
+      const worker = template.replace('/* __SHELL_MANIFEST__ */ {}', JSON.stringify(manifest))
+      const revision = createHash('sha256').update(worker).digest('hex').slice(0, 20)
+      writeFileSync(path.join(dir, 'sw.js'), worker.replace('__SHELL_REVISION__', revision))
+    },
+  }],
   define: {
     __APP_VERSION__: JSON.stringify(appVersion),
     // 本地 dev 时 process.env.VITE_APP_VERSION 为空,Vite 自动注入也拿不到值。

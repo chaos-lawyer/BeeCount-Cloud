@@ -1,4 +1,6 @@
 import type { ReactNode } from 'react'
+import { useAuth } from '../context/AuthContext'
+import { NavigationPreferences } from './NavigationPreferences'
 
 type AppLayoutProps = {
   header: ReactNode
@@ -6,10 +8,13 @@ type AppLayoutProps = {
 }
 
 export function AppLayout({ header, children }: AppLayoutProps) {
+  const { sessionUserId } = useAuth()
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      {header}
-      <main className="w-full px-4 pb-6 md:px-6">{children}</main>
-    </div>
+    <NavigationPreferences key={sessionUserId} userId={sessionUserId}>
+      <div className="mx-auto min-h-screen max-w-[1648px] bg-background px-3 pb-6 text-foreground md:px-6">
+        {header}
+        <main className="w-full">{children}</main>
+      </div>
+    </NavigationPreferences>
   )
 }
