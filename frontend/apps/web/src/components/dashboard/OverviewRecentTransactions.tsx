@@ -1,90 +1,75 @@
-import type { ReadTransaction } from '@beecount/api-client'
-import { Card, CardContent, CardHeader, CardTitle, useT } from '@beecount/ui'
+import { ChevronRight } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 
-interface Props {
-  transactions: ReadTransaction[]
-  onClickTransaction?: (tx: ReadTransaction) => void
-}
+import { fetchWorkspaceTransactions, type ReadCategory, type ReadLedger, type ReadTransaction, type WorkspaceTransaction } from '@beecount/api-client'
+import { useT } from '@beecount/ui'
+import { TransactionList, TransactionTable } from '@beecount/web-features'
+import { useAttachmentCache } from '../../context/AttachmentCacheContext'
+import { useAuth } from '../../context/AuthContext'
+import { usePageCache } from '../../context/PageDataCacheContext'
+import { useSyncRefresh } from '../../context/SyncSocketContext'
+import { useShowTransactionTime } from '../../hooks/useShowTransactionTime'
+import { dispatchOpenDetailTx } from '../../lib/txDialogEvents'
 
-function formatDate(s: string): string {
-  try {
-    const d = new Date(s)
-    const mm = String(d.getMonth() + 1).padStart(2, '0')
-    const dd = String(d.getDate()).padStart(2, '0')
-    const hh = String(d.getHours()).padStart(2, '0')
-    const mi = String(d.getMinutes()).padStart(2, '0')
-    return `${mm}/${dd} ${hh}:${mi}`
-  } catch {
-    return s
-  }
-}
+const limit = 5
 
-export function OverviewRecentTransactions({ transactions, onClickTransaction }: Props) {
+export function OverviewRecentTransactions({ledger, categories, hidden}: {
+  ledger: ReadLedger
+  categories: ReadCategory[]
+  hidden: boolean
+}) {
   const t = useT()
-  const top = transactions.slice(0, 8)
+  const { token, sessionUserId, profileMe } = useAuth()
+  const showTransactionTime = useShowTransactionTime()
+  const { previewMap } = useAttachmentCache()
+  const id = ledger.ledger_id
+  const [rows, setRows] = usePageCache<WorkspaceTransaction[] | null>('overview:' + id + ':recent', null)
+  const [failed, setFailed] = useState(false)
+  const [revision, setRevision] = useState(0)
+  const retry = () => setRevision(value => value + 1)
+  useSyncRefresh(retry)
 
-  return (
-    <Card className="bc-panel overflow-hidden">
-      <CardHeader>
-        <CardTitle className="text-base">{t('overview.recent.title')}</CardTitle>
-      </CardHeader>
-      <CardContent className="p-0">
-        {top.length === 0 ? (
-          <div className="flex h-32 items-center justify-center text-xs text-muted-foreground">
-            {t('overview.recent.empty')}
-          </div>
-        ) : (
-          <ul className="divide-y divide-border/50">
-            {top.map((tx) => {
-              const sign =
-                tx.tx_type === 'expense' ? '-' : tx.tx_type === 'income' ? '+' : ''
-              const amountColor =
-                tx.tx_type === 'expense'
-                  ? 'text-expense'
-                  : tx.tx_type === 'income'
-                    ? 'text-income'
-                    : 'text-foreground'
-              return (
-                <li
-                  key={tx.id}
-                  className={`group flex items-center gap-3 px-4 py-2.5 text-sm transition hover:bg-accent/40 ${
-                    onClickTransaction ? 'cursor-pointer' : ''
-                  }`}
-                  onClick={() => onClickTransaction?.(tx)}
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="truncate font-medium">
-                        {tx.category_name ||
-                          (tx.tx_type === 'transfer'
-                            ? t('overview.recent.transfer')
-                            : t('overview.recent.uncategorized'))}
-                      </span>
-                      {tx.tags_list && tx.tags_list.length > 0 ? (
-                        <span className="truncate text-[11px] text-muted-foreground">
-                          · {tx.tags_list.join(',')}
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="mt-0.5 flex items-center gap-2 text-[11px] text-muted-foreground">
-                      <span>{formatDate(tx.happened_at)}</span>
-                      {tx.account_name ? <span>· {tx.account_name}</span> : null}
-                      {tx.ledger_name ? <span>· {tx.ledger_name}</span> : null}
-                    </div>
-                  </div>
-                  <div className={`shrink-0 font-mono tabular-nums ${amountColor}`}>
-                    {sign}
-                    {tx.amount.toLocaleString(undefined, {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2
-                    })}
-                  </div>
-                </li>
-              )
-            })}
-          </ul>
-        )}
-      </CardContent>
-    </Card>
-  )
+  useEffect(() => {
+    const controller = new AbortController()
+    const query = { ledgerId: id, limit, signal: controller.signal }
+    setFailed(false)
+    fetchWorkspaceTransactions(token, query).then(result => {
+      if (!controller.signal.aborted) setRows(result.items.filter(row => row.ledger_id === id).slice(0, limit))
+    }).catch(() => {
+      if (!controller.signal.aborted) setFailed(true)
+    })
+    return () => controller.abort()
+  }, [id, token, revision, setRows])
+
+  const shared = {
+    categories, iconPreviewUrlByFileId: previewMap, showTransactionTime,
+    currentUserId: sessionUserId, showCreator: !!ledger.is_shared, hideAmounts: hidden,
+    onSelect: (tx: ReadTransaction) => {
+      const transaction = rows?.find(item => item.id === tx.id)
+      if (transaction) dispatchOpenDetailTx(transaction)
+    },
+  }
+  return <section className="overflow-hidden rounded-2xl border bg-card">
+    <div className="flex min-h-[60px] items-center justify-between gap-2 px-4 lg:px-[22px]">
+      <h2 className="text-[17px] font-semibold">{t('overview.recent.title')}</h2>
+      <Link className="flex items-center gap-1 text-[13px] font-semibold text-[#09675d] hover:underline dark:text-[#8cdbce]"
+        to="/app/transactions">{t('home.recentAll')}<ChevronRight size={16} aria-hidden /></Link>
+    </div>
+    {failed && <div role="alert" className="border-t px-5 py-3 text-sm text-muted-foreground">
+      {t('home.recentError')}
+      <button onClick={retry} className="ml-2 font-medium text-primary underline">{t('recon.retry')}</button>
+    </div>}
+    {rows?.length ? <>
+      <TransactionTable {...shared} rows={rows} currency={ledger.currency} selectionMode={false} />
+      <div className="border-t md:hidden">
+        <TransactionList {...shared} items={rows} canManage={false} variant="compact"
+          noteDisplayMode={profileMe?.appearance?.note_display_mode} ledgerCurrencyFor={() => ledger.currency} />
+      </div>
+    </> : !failed && (
+      <div role="status" className="grid min-h-28 place-items-center border-t text-sm text-muted-foreground">
+        {t(rows ? 'overview.recent.empty' : 'common.loading')}
+      </div>
+    )}
+  </section>
 }

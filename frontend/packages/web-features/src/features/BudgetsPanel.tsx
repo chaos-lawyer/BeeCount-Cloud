@@ -250,7 +250,7 @@ export function BudgetsPanel({
               />
             ))}
           {totalBudgetExists && onReserveChange ? (
-            <label className="flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-xl border border-border/60 bg-card px-4 py-3 text-sm">
+            <label className="flex min-h-11 cursor-pointer items-center justify-between gap-3 border-b px-1 py-2 text-sm">
               {t('budgets.reserveToggle')}
               <input type="checkbox" role="switch" className="peer sr-only"
                 checked={reserveEnabled} onChange={(event) => onReserveChange(event.target.checked)} />
@@ -283,7 +283,7 @@ export function BudgetsPanel({
         </div>
       )}
 
-      {canManage && onSuggest && <section className="rounded-xl border border-dashed p-4 text-sm">
+      {canManage && onSuggest && <section className="border-t border-border pt-4 text-sm">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs text-muted-foreground">{t('budgets.suggest.hint')}</p>
           <Button size="sm" variant="outline" disabled={loadingSuggestions} onClick={onSuggest}>
@@ -518,12 +518,12 @@ function BudgetCard({
   // 颜色阈值跟 mobile BudgetProgressBar._getColor 一致
   const barColor =
     ratio >= 1.0
-      ? 'bg-red-700'
+      ? 'bg-rose-700 dark:bg-rose-400'
       : ratio >= 0.9
-        ? 'bg-red-500'
+        ? 'bg-rose-500'
         : ratio >= 0.7
-          ? 'bg-orange-500'
-          : 'bg-green-500'
+          ? 'bg-amber-500'
+          : 'bg-primary'
 
   const title = isTotal
     ? t('budgets.label.allLedger')
@@ -531,11 +531,11 @@ function BudgetCard({
 
   return (
     <div id={'budget-' + budget.id} tabIndex={-1}
-      className={`scroll-mt-28 rounded-xl border border-border/60 bg-card p-4 transition hover:border-primary/40 hover:shadow-sm ${highlighted ? 'ring-2 ring-primary' : ''}`}>
+      className={`min-w-0 scroll-mt-28 rounded-xl ${isTotal ? 'bg-muted/40 p-4' : 'border border-border p-3.5'} ${highlighted ? 'ring-2 ring-primary' : ''}`}>
       <div className="flex items-start gap-3">
         <span
           aria-hidden
-          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
+          className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
         >
           {isTotal ? (
             <span aria-hidden className="material-symbols-outlined text-2xl">wallet</span>
@@ -568,14 +568,14 @@ function BudgetCard({
       </div>
 
       {used != null && remaining != null ? <>
-      <div className="mt-3 h-2 overflow-hidden rounded-full bg-muted">
+      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-border">
         <div
-          className={`h-full transition-all ${barColor}`}
+          className={`h-full rounded-full transition-[width] ${barColor}`}
           style={{ width: `${ratio * 100}%` }}
         />
       </div>
 
-      <div className="mt-2 flex items-center justify-between text-xs text-muted-foreground">
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
         <span>
           {t('budgets.used')}{' '}
           <Amount value={used} currency={currency} size="sm" tone="default" />
@@ -586,7 +586,7 @@ function BudgetCard({
             value={remaining}
             currency={currency}
             size="sm"
-            tone={remaining >= 0 ? 'positive' : 'negative'}
+            tone={remaining >= 0 ? 'default' : 'negative'}
           />
         </span>
       </div>
@@ -607,7 +607,7 @@ function BudgetCard({
         <p role="status" className="mt-2 text-xs text-muted-foreground">{t('budgets.reserveUnavailable')}</p>
       ) : null}
       {isTotal && summary && summary.dailyAvailable !== null ? (
-        <div className="mt-2 flex items-center justify-between rounded-md bg-muted/40 px-2 py-1.5 text-xs">
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="text-muted-foreground">
             {t('budgets.daysRemaining').replace('{n}', String(summary.daysRemaining))}
           </span>

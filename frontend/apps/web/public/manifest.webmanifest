@@ -51,8 +51,8 @@
     "browser"
   ],
   "orientation": "any",
-  "background_color": "#000000",
-  "theme_color": "#F59E0B",
+  "background_color": "#F4F6F7",
+  "theme_color": "#F8C91C",
   "categories": [
     "finance",
     "productivity",

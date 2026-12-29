@@ -1,3 +1,4 @@
+import { useDialogAmounts } from './useDialogAmounts'
 import type { ReadTransaction } from '@beecount/api-client'
 import { selectionKind, selectionTotals } from '../../lib/transactionSelection'
 import {
@@ -12,6 +13,7 @@ import {
 import { AlertTriangle, Loader2 } from 'lucide-react'
 
 interface Props {
+  hideAmounts: boolean
   open: boolean
   items: ReadTransaction[]
   hidden: number
@@ -27,6 +29,7 @@ interface Props {
  * 设计:.docs/web-tx-batch-actions.md §2.4(单笔删除也无 undo,这里跟随)。
  */
 export function BatchDeleteDialog({
+  hideAmounts,
   open,
   items,
   hidden,
@@ -37,15 +40,17 @@ export function BatchDeleteDialog({
   onClose,
 }: Props) {
   const t = useT()
+  const { masked, toggle } = useDialogAmounts(hideAmounts, open)
   const count = items.length
   return (
     <Dialog open={open} onOpenChange={(v) => !v && !saving && onClose()}>
       <DialogContent className="max-w-md gap-0 p-0">
-        <DialogHeader className="border-b border-border/60 px-6 py-4">
+        <DialogHeader className="flex-row items-center gap-2 border-b border-border/60 px-6 py-4">
           <DialogTitle className="flex items-center gap-2 text-base">
             <AlertTriangle className="h-4 w-4 text-destructive" />
             {t('txBatch.confirm.title')}
           </DialogTitle>
+          {toggle}
         </DialogHeader>
         <div className="px-6 py-5 text-sm">
           <p className="text-foreground">
@@ -57,7 +62,7 @@ export function BatchDeleteDialog({
           <div className="mt-2 flex flex-wrap gap-2 font-medium tabular-nums">
             {selectionTotals(items, currency).map(total => (
               <span key={total.kind + total.currency}>
-                {t(total.kind)} {total.currency} {(total.minor / 100).toFixed(2)}
+                {t(total.kind)} {total.currency} {masked ? '••••••' : (total.minor / 100).toFixed(2)}
               </span>
             ))}
           </div>
@@ -71,9 +76,9 @@ export function BatchDeleteDialog({
                   </span>
                 </span>
                 <span className="shrink-0 text-right tabular-nums">
-                  {t(selectionKind(row))} {row.currency_code || currency} {row.amount.toFixed(2)}
+                  {t(selectionKind(row))} {row.currency_code || currency} {masked ? '••••••' : row.amount.toFixed(2)}
                   {!!row.financial_details?.fee_minor && <span className="block">
-                    {t('recording.fee')} {(row.financial_details.fee_minor / 100).toFixed(2)}
+                    {t('recording.fee')} {masked ? '••••••' : (row.financial_details.fee_minor / 100).toFixed(2)}
                   </span>}
                 </span>
               </li>

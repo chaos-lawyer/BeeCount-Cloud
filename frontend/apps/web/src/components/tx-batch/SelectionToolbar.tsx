@@ -10,6 +10,7 @@ interface Props {
   allVisibleSelected: boolean
   saving?: boolean
   onToggleAllVisible: () => void
+  onReimburse?: () => void
   onEdit: () => void
   onDelete: () => void
   onExport: () => void
@@ -32,6 +33,7 @@ export function SelectionToolbar({
   allVisibleSelected,
   saving = false,
   onToggleAllVisible,
+  onReimburse,
   onEdit,
   onDelete,
   onExport,
@@ -40,7 +42,7 @@ export function SelectionToolbar({
   const t = useT()
   const noneSelected = selectedCount === 0 || !valid
   return (
-    <div className="hidden flex-wrap items-center gap-2 rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-xs md:flex">
+    <div className="hidden flex-wrap items-center gap-2 border-t bg-muted/30 px-5 py-2 text-sm md:flex">
       <span className="font-medium text-foreground">
         {t('txBatch.selectedCount', { count: selectedCount })}
       </span>
@@ -53,7 +55,7 @@ export function SelectionToolbar({
       {!saving && selectedCount > 0 && !valid && (
         <span role="alert" className="text-destructive">{t('txBatch.changed')}</span>
       )}
-      <div className="ml-auto flex items-center gap-1.5">
+      <div className="ml-auto flex flex-wrap items-center gap-1.5">
         <Button
           size="sm"
           variant="ghost"
@@ -66,6 +68,9 @@ export function SelectionToolbar({
             ? t('txBatch.deselectAllVisible')
             : t('txBatch.selectAllVisible')}
         </Button>
+        {onReimburse && <Button size="sm" className="h-8" onClick={onReimburse} disabled={noneSelected || saving}>
+          {t('batchReimbursement.title')}
+        </Button>}
         <Button size="sm" variant="outline" className="h-7" onClick={onEdit} disabled={noneSelected || saving}>
           {t('txBatch.edit')}
         </Button>

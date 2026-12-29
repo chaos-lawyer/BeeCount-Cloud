@@ -1,0 +1,12 @@
+.tx-detail-sheet {
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tx-detail-sheet[data-state="open"] {
+    animation: tx-detail-enter 190ms cubic-bezier(.2,.7,.2,1);
+  }
+}
+@keyframes tx-detail-enter {
+  from { transform: translateX(32px); opacity: .35; }
+}

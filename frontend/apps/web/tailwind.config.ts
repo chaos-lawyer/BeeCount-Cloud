@@ -49,6 +49,13 @@ const config: Config = {
         income: 'rgb(var(--income-rgb) / <alpha-value>)',
         expense: 'rgb(var(--expense-rgb) / <alpha-value>)'
       },
+      // Text on a surface needs a different role than a filled primary button.
+      textColor: {
+        primary: {
+          DEFAULT: 'hsl(var(--action))',
+          foreground: 'hsl(var(--primary-foreground))'
+        }
+      },
       borderRadius: {
         lg: 'var(--radius)',
         md: 'calc(var(--radius) - 2px)',

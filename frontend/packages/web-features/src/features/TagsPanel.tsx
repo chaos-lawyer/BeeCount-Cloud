@@ -146,47 +146,39 @@ export function TagsPanel({
           }
         />
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,15rem),1fr))]">
           {rows.map((row) => {
             const stats = statsById?.[row.id]
             const color = row.color || '#94a3b8'
             return (
               <div
                 key={row.id}
-                className={`group relative overflow-hidden rounded-2xl border border-border/50 bg-card/80 p-5 backdrop-blur-sm transition-all hover:-translate-y-0.5 hover:border-border hover:shadow-lg ${
-                  onClickTag ? 'cursor-pointer' : ''
+                className={`group min-w-0 rounded-xl border border-border bg-card p-4 transition-colors ${
+                  onClickTag ? 'cursor-pointer focus-within:border-primary/40 hover:border-primary/40' : ''
                 }`}
                 onClick={() => onClickTag?.(row)}
               >
-                {/* 磨砂色斑 + tag 颜色的渐变底，整张卡有"主题色"感。dark 模式下
-                    opacity 稍微拉一点避免过暗。 */}
-                <div
-                  className="pointer-events-none absolute -right-16 -top-16 h-40 w-40 rounded-full blur-3xl"
-                  style={{ background: color, opacity: 0.18 }}
-                  aria-hidden
-                />
-                <div
-                  className="pointer-events-none absolute inset-x-0 bottom-0 h-20 opacity-40"
-                  style={{
-                    background: `linear-gradient(to top, ${color}14, transparent)`
-                  }}
-                  aria-hidden
-                />
-                <div className="relative space-y-4">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      {/* 左侧"#"徽章用 tag 颜色填充，像社交软件 hashtag 风格 */}
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
                       <span
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-base font-bold text-white shadow-sm"
-                        style={{ background: color }}
+                        aria-hidden
+                        className="flex size-7 shrink-0 items-center justify-center rounded-lg text-base font-semibold"
+                        style={{ background: color, color: tagTextColorOn(color) }}
                       >
                         #
                       </span>
-                      <span className="truncate text-base font-semibold">{row.name}</span>
+                      {onClickTag ? (
+                        <button type="button" title={row.name} className="truncate text-left text-sm font-semibold hover:text-primary">
+                          {row.name}
+                        </button>
+                      ) : (
+                        <span className="truncate text-sm font-semibold">{row.name}</span>
+                      )}
                     </div>
-                    <div className="flex items-center gap-1.5 opacity-0 transition-opacity group-hover:opacity-100">
+                    <div className="flex shrink-0 items-center gap-0.5">
                       <button
-                        className="rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-primary/15 hover:text-primary"
+                        className="min-h-8 rounded-md px-1.5 text-xs text-muted-foreground transition-colors hover:bg-primary/15 hover:text-primary"
                         disabled={!canManage}
                         type="button"
                         onClick={(event) => {
@@ -198,7 +190,7 @@ export function TagsPanel({
                       </button>
                       {onDelete ? (
                         <button
-                          className="rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                          className="min-h-8 rounded-md px-1.5 text-xs text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
                           disabled={!canManage}
                           type="button"
                           onClick={(event) => {
@@ -215,22 +207,22 @@ export function TagsPanel({
                     <div className="space-y-2">
                       {/* 主统计：笔数放最显眼位 */}
                       <div className="flex items-baseline gap-1.5">
-                        <span className="font-mono text-2xl font-bold tabular-nums">
+                        <span className="text-xl font-semibold tabular-nums">
                           {stats?.count ?? 0}
                         </span>
                         <span className="text-[11px] text-muted-foreground">{t('tags.count.unit')}</span>
                       </div>
                       {/* 次要统计：支出/收入左右排 */}
-                      <div className="flex items-center justify-between gap-3 rounded-lg border border-border/40 bg-background/40 px-3 py-2 text-xs">
-                        <div className="flex items-center gap-1.5 text-expense">
-                          <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
-                          <span className="font-mono font-semibold">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="flex min-w-0 flex-col gap-0.5 text-expense">
+                          <span className="text-[11px] text-muted-foreground">{t('enum.txType.expense')}</span>
+                          <span className="font-semibold tabular-nums [overflow-wrap:anywhere]">
                             {stats ? fmt(stats.expense) : '0.00'}
                           </span>
                         </div>
-                        <div className="flex items-center gap-1.5 text-income">
-                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                          <span className="font-mono font-semibold">
+                        <div className="flex min-w-0 flex-col gap-0.5 text-income text-right">
+                          <span className="text-[11px] text-muted-foreground">{t('enum.txType.income')}</span>
+                          <span className="font-semibold tabular-nums [overflow-wrap:anywhere]">
                             {stats ? fmt(stats.income) : '0.00'}
                           </span>
                         </div>

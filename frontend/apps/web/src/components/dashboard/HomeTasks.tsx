@@ -1,15 +1,16 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { ChevronRight } from 'lucide-react'
+import { ChartPie, ChevronRight, CreditCard, FileCheck2, Receipt, type LucideIcon } from 'lucide-react'
 import {
   fetchReadTransactions, reconciliation, type ReadBudget, type ReadLedger, type ReadTransaction,
   type StatementSummary, type WorkspaceAccount,
 } from '@beecount/api-client'
 import { useT } from '@beecount/ui'
 import {
-  Amount, formatCreditMonthDay, formatTransactionTime, type BudgetUsage, type CreditCardStatement,
+  Amount, currentMonthRange, formatCreditMonthDay, formatTransactionTime, type BudgetUsage, type CreditCardStatement,
 } from '@beecount/web-features'
 
+import { budgetCalendarDays } from '../../lib/budgetReserve'
 import { useAuth } from '../../context/AuthContext'
 import { useSyncRefresh } from '../../context/SyncSocketContext'
 import { CREDIT_ALLOCATION_CHANGED, loadCreditCardStatementsBatch } from '../../lib/creditStatementLoader'
@@ -25,29 +26,38 @@ type Props = {
   budgets: ReadBudget[]
   accounts: WorkspaceAccount[]
   usage: Record<string, BudgetUsage>
+  hidden: boolean
+  days?: number
 }
 
-function TaskGroup({ title, count, more, children }: {
+function TaskGroup({ title, hint, count, more, children, icon: Icon, color }: {
+  icon: LucideIcon
+  color: string
+  hint?: string
   title: string
   count: number
   more?: boolean
   children: ReactNode
 }) {
   return <details className="group min-w-0">
-    <summary className="flex min-h-11 cursor-pointer items-center justify-between gap-2 rounded-md px-2 font-medium hover:bg-accent">
-      <span>{title}</span>
-      <span className="flex items-center gap-1 font-mono tabular-nums">
+    <summary className="flex min-h-[72px] cursor-pointer list-none items-center gap-3 rounded-md py-2 hover:bg-muted/50 [&::-webkit-details-marker]:hidden">
+      <span className={`grid size-9 shrink-0 place-items-center rounded-xl ${color}`}><Icon size={18} aria-hidden /></span>
+      <span className="min-w-0 flex-1">
+        <span className="block font-medium">{title}</span>
+        {hint && <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">{hint}</span>}
+      </span>
+      <span className="flex items-center gap-2 font-medium tabular-nums">
         {count}{more && '+'}
-        <ChevronRight className="size-4 transition-transform group-open:rotate-90" aria-hidden />
+        <ChevronRight className="size-4 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden />
       </span>
     </summary>
-    <div className="max-h-64 divide-y overflow-y-auto text-xs">{children}</div>
+    <div className="max-h-64 divide-y overflow-y-auto text-[13px]">{children}</div>
   </details>
 }
 
 type CardDue = { account: WorkspaceAccount; bill: CreditCardStatement }
 
-export function HomeTasks({ ledger, accounts, budgets, usage }: Props) {
+export function HomeTasks({ ledger, accounts, budgets, usage, hidden, days }: Props) {
   const t = useT()
   const { token } = useAuth()
   const [refresh, setRefresh] = useState(0)
@@ -102,59 +112,80 @@ export function HomeTasks({ ledger, accounts, budgets, usage }: Props) {
     return () => { active = false }
   }, [token, personal, accounts, refresh])
 
-  const total = budgets.find(row => row.type === 'total' && row.enabled)
-  const left = total && usage[total.id] ? total.amount - usage[total.id].used : null
+  const { start, end } = currentMonthRange(ledger.month_start_day ?? 1)
+  const periodLength = budgetCalendarDays(start, end)
   const alerts = nearingBudgets(budgets, usage)
   const hasErrors = incomplete || bank === null || cards === null || pending === null
   const loading = bank === undefined || cards === undefined || pending === undefined
-  const hasTasks = !!(alerts.length || bank?.length || cards?.length || pending?.length)
-
-  return <section className="space-y-2 rounded-xl border border-border/60 bg-card px-4 py-3 text-sm">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <h2 className="font-semibold">{t('home.ux.tasks')}</h2>
-      <Link to="/app/budgets" className="flex min-h-9 items-center gap-2 text-primary hover:underline">
-        {left == null ? t('nav.budgets') : <>{t('home.ux.remaining')}
-          <Amount value={left} currency={ledger.currency} bold tone={left < 0 ? 'negative' : 'default'} /></>}
-        <ChevronRight aria-hidden className="size-4" />
+  const count = alerts.length + (bank?.length ?? 0) + (cards?.length ?? 0) + Math.min(limit, pending?.length ?? 0)
+  const hasTasks = count > 0
+  return <section className="flex min-h-[292px] flex-col rounded-2xl border bg-card px-4 py-4 text-sm lg:px-[22px]">
+    <div className="flex min-h-9 items-center justify-between gap-2">
+      <h2 className="flex items-center gap-2 text-[17px] font-semibold">{t('home.ux.tasks')}
+        {hasTasks && <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
+          {count}{pending && pending.length > limit && '+'}
+        </span>}
+      </h2>
+      <Link to="/app/budgets" className="flex items-center gap-1 text-[13px] font-medium text-muted-foreground hover:underline">
+        {t('nav.budgets')}<ChevronRight aria-hidden className="size-4" />
       </Link>
     </div>
     {hasErrors && <p role="alert" className="text-xs text-muted-foreground">{t('home.ux.partial')}
       <button type="button" className="ml-2 text-primary underline" onClick={reload}>{t('recon.retry')}</button>
     </p>}
-    {!hasTasks && !hasErrors && <p role="status" className="text-xs text-muted-foreground">
+    {!hasTasks && !hasErrors && <p role="status" className="flex flex-1 items-center justify-center py-4 text-sm text-muted-foreground">
       {t(loading ? 'common.loading' : 'home.ux.empty')}
     </p>}
-    {hasTasks && <div className="grid items-start gap-x-4 gap-y-1 md:grid-cols-2">
-      {bank && bank.length > 0 && <TaskGroup count={bank.length} title={t('home.ux.toReview')}>
+    {hasTasks && <div className="mt-1 min-w-0 divide-y">
+      {bank && bank.length > 0 && <TaskGroup count={bank.length} icon={FileCheck2}
+        color="bg-blue-50 text-blue-800 dark:bg-blue-950 dark:text-blue-200"
+        hint={[bank[0].bank, bank[0].period_end].filter(Boolean).join(' · ')} title={t('home.ux.toReview')}>
         {bank.map(row => <Link key={row.id} className={rowStyle} to={'/app/reconciliation?statement=' + encodeURIComponent(row.id)}>
           <span className="truncate">{row.bank} · {row.period_end}</span>
           <span>{row.ledger_id ? row.processed + '/' + row.total : t('home.ux.unbound')}</span>
         </Link>)}
       </TaskGroup>}
-      {cards && cards.length > 0 && <TaskGroup count={cards.length} title={t('home.ux.toPay')}>
+      {cards && cards.length > 0 && <TaskGroup count={cards.length} icon={CreditCard}
+        color="bg-orange-50 text-orange-900 dark:bg-orange-950 dark:text-orange-200"
+        hint={cards[0].account.name + ' · ' + formatCreditMonthDay(cards[0].bill.cycle.dueDate!)} title={t('home.ux.toPay')}>
         {cards.map(({account, bill}) => <button type="button" key={account.id} className={rowStyle}
           onClick={() => dispatchOpenDetailAccount(account, { defaultScope: 'all' })}>
           <span className="truncate">{account.name} · {formatCreditMonthDay(bill.cycle.dueDate!)}</span>
-          <Amount value={bill.remainingDue} currency={account.currency || ledger.currency} tone="negative" />
+          {hidden ? '••••••' : <Amount compact={false} value={bill.remainingDue} currency={account.currency || ledger.currency} tone="negative" />}
         </button>)}
       </TaskGroup>}
-      {alerts.length > 0 && <TaskGroup count={alerts.length} title={t('home.ux.budgets')}>
+      {alerts.length > 0 && <TaskGroup count={alerts.length} icon={ChartPie}
+        color="bg-secondary text-secondary-foreground"
+        hint={alerts[0].category_name || t('budgets.type.total')} title={t('home.ux.budgets')}>
         {alerts.map(row => <Link key={row.id} className={rowStyle} to={'/app/budgets?budget=' + encodeURIComponent(row.id)}>
           <span className="truncate">{row.type === 'total' ? t('budgets.type.total') : row.category_name || t('budgets.type.category')}</span>
-          <Amount value={row.amount - usage[row.id].used} currency={ledger.currency} />
+          {hidden ? '••••••' : <Amount compact={false} value={row.amount - usage[row.id].used} currency={ledger.currency} />}
         </Link>)}
       </TaskGroup>}
-      {pending && pending.length > 0 && <TaskGroup count={Math.min(limit, pending.length)} more={pending.length > limit}
+      {pending && pending.length > 0 && <TaskGroup count={Math.min(limit, pending.length)}
+        icon={Receipt} color="bg-teal-50 text-teal-800 dark:bg-teal-950 dark:text-teal-200"
+        hint={pending[0].category_name || undefined} more={pending.length > limit}
         title={t('home.ux.toCollect')}>
         {pending.slice(0, limit).map(row => <button type="button" key={row.id} className={rowStyle}
           onClick={() => dispatchOpenDetailTx({...row, ledger_id: id, ledger_name: ledger.ledger_name,
             created_by_user_id: row.created_by_user_id ?? null, created_by_email: row.created_by_email ?? null})}>
           <span className="truncate">{formatTransactionTime(row.happened_at, 'date')} · {row.note || row.category_name}</span>
-          <Amount value={outstandingMinor(row) / 100} currency={row.currency_code || ledger.currency} />
+          {hidden ? '••••••' : <Amount compact={false} value={outstandingMinor(row) / 100} currency={row.currency_code || ledger.currency} />}
         </button>)}
         {pending.length > limit && limit < 1999 && <button type="button" className={rowStyle}
           onClick={() => setLimit(n => Math.min(n + pageSize, 1999))}>{t('batchReimbursement.more')}</button>}
       </TaskGroup>}
+    </div>}
+    {days != null && <div className="mt-auto pt-2">
+      <div className="flex items-center justify-between border-t pt-4 text-[13px] text-muted-foreground">
+        <span>{t('home.ux.active', {scope: t('home.scope.month')})}</span>
+        <span className="tabular-nums"><strong className="text-foreground">{days}</strong> / {periodLength} {t('home.hero.daysUnit')}</span>
+      </div>
+      <div className="mt-2.5 flex gap-0.5" aria-hidden>
+        {Array.from({length:periodLength}, (_, i) => (
+          <span key={i} className={`h-3 flex-1 rounded-[2px] ${i < days ? 'bg-[#09675d] dark:bg-[#8cdbce]' : 'bg-muted'}`} />
+        ))}
+      </div>
     </div>}
   </section>
 }

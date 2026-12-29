@@ -12,6 +12,8 @@ import {
 import { buildTagColorMap, formatTransactionTime, settlementTitle, TagChip } from '@beecount/web-features'
 import { Calendar, ChevronLeft, ChevronRight, Edit3, Hash, ImageOff, Tag, Trash2, User, Wallet, X } from 'lucide-react'
 
+import { useAmountVisibility } from '../AmountVisibility'
+import { useDialogAmounts } from '../tx-batch/useDialogAmounts'
 import { useAttachmentPreview } from '../../context/AttachmentPreviewContext'
 import { useAttachmentCache } from '../../context/AttachmentCacheContext'
 import { useToken } from '../../context/AuthContext'
@@ -19,6 +21,7 @@ import { followSettlement, loadSettlementTarget, type SettlementTarget } from '.
 import { OriginalTransactionLink, ReimbursementList, SettlementRecords, type OpenSettlement } from './SettlementLinks'
 import { splitNet } from '../../lib/categoryPosting'
 import { dispatchOpenNewTx } from '../../lib/txDialogEvents'
+import './transaction-detail.css'
 
 interface Props {
   tx: WorkspaceTransaction | null
@@ -52,6 +55,8 @@ export function TransactionDetailDialog(props: Props) {
 function TransactionViewer(props: Props & { tx: WorkspaceTransaction }) {
   const t = useT()
   const token = useToken()
+  const [hidden] = useAmountVisibility()
+  const { masked: hideAmounts, toggle } = useDialogAmounts(hidden)
   const [history, setHistory] = useState([props.tx])
   const [loading, setLoading] = useState(false)
   const [unavailable, setUnavailable] = useState(false)
@@ -86,8 +91,8 @@ function TransactionViewer(props: Props & { tx: WorkspaceTransaction }) {
 
   return (
     <Dialog open onOpenChange={(open) => !open && props.onClose()}>
-      <DialogContent aria-describedby={undefined} className={'flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 ' +
-        (showingList ? 'max-w-lg' : 'max-w-md')}>
+      <DialogContent aria-describedby={undefined}
+        className="tx-detail-sheet left-auto right-0 top-0 flex h-[100dvh] w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-y-0 border-r-0 p-0 sm:max-w-[460px]">
         <DialogHeader className="border-b border-border/60 px-5 py-4 pr-10">
           <div className="flex flex-wrap items-center gap-3">
             {previous && (
@@ -96,9 +101,10 @@ function TransactionViewer(props: Props & { tx: WorkspaceTransaction }) {
                 {t(previous.reimbursement_group?.length ? 'settlementView.backToList' : 'settlementView.back')}
               </button>
             )}
-            <DialogTitle className="text-sm font-medium text-muted-foreground">
+            <DialogTitle className="text-lg font-semibold">
               {t(showingList ? 'settlementView.list' : 'detail.transaction.title')}
             </DialogTitle>
+            {toggle}
             {loading && <span role="status" className="text-xs text-muted-foreground">{t('common.loading')}</span>}
           </div>
         </DialogHeader>
@@ -106,10 +112,10 @@ function TransactionViewer(props: Props & { tx: WorkspaceTransaction }) {
         {/* Keep the list mounted so going back preserves the position in a long batch. */}
         {!!members?.length && (
           <div className={showingList ? 'flex min-h-0 flex-col' : 'hidden'}>
-            <ReimbursementList members={members} onOpen={openLinked} />
+            <ReimbursementList hideAmounts={hideAmounts} members={members} onOpen={openLinked} />
           </div>
         )}
-        {!showingList && <TransactionContent key={current.id} {...props} tx={current} onOpen={openLinked} />}
+        {!showingList && <TransactionContent key={current.id} {...props} tx={current} hideAmounts={hideAmounts} onOpen={openLinked} />}
       </DialogContent>
     </Dialog>
   )
@@ -123,7 +129,8 @@ function TransactionContent({
   onEdit,
   onDelete,
   onOpen,
-}: Props & { tx: WorkspaceTransaction; onOpen: OpenSettlement }) {
+  hideAmounts,
+}: Props & { tx: WorkspaceTransaction; hideAmounts: boolean; onOpen: OpenSettlement }) {
   const t = useT()
   const token = useToken()
   const originalId = tx.tx_type === 'expense' && tx.amount > 0 ? tx.id : null
@@ -225,15 +232,14 @@ function TransactionContent({
 
   return (
     <>
-      <div className="min-h-0 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {/* 大金额 */}
-        <div className="flex flex-col items-center gap-1 border-b border-border/60 bg-muted/20 px-6 py-6">
-          <span className="text-[11px] uppercase tracking-widest text-muted-foreground">
+        <div className="flex flex-col gap-1.5 border-b border-border/60 px-6 py-5">
+          <span className="break-words text-sm font-medium text-muted-foreground">
             {typeLabel}
           </span>
-          <span className={`text-4xl font-bold tabular-nums ${tone}`}>
-            {sign}
-            {tx.amount.toLocaleString('zh-CN', {
+          <span className={`break-words text-[30px] font-semibold tracking-tight tabular-nums sm:text-[34px] ${tone}`}>
+            {hideAmounts ? '••••••' : sign + tx.amount.toLocaleString('zh-CN', {
               minimumFractionDigits: 2,
               maximumFractionDigits: 2,
             })}
@@ -244,7 +250,7 @@ function TransactionContent({
             ) : null}
           </span>
           {/* 交易级多币种:外币交易显示折账本本位币快照(记账时汇率) */}
-          {tx.currency_code && tx.native_amount != null && tx.native_amount !== tx.amount ? (
+          {!hideAmounts && tx.currency_code && tx.native_amount != null && tx.native_amount !== tx.amount ? (
             <span
               className="text-sm tabular-nums text-muted-foreground"
               title={t('transactions.convertedToBase')}
@@ -272,18 +278,18 @@ function TransactionContent({
           )}
           {(tx.financial_details?.discount_minor ?? 0) > 0 && (
             <DetailRow icon={<Hash className="h-4 w-4" />} label={t('recording.discount')}
-              value={((tx.financial_details?.discount_minor ?? 0) / 100).toFixed(2)} />
+              value={hideAmounts ? '••••••' : ((tx.financial_details?.discount_minor ?? 0) / 100).toFixed(2)} />
           )}
           {(tx.financial_details?.fee_minor ?? 0) > 0 && (
             <DetailRow icon={<Hash className="h-4 w-4" />} label={t('recording.fee')}
-              value={((tx.financial_details?.fee_minor ?? 0) / 100).toFixed(2)} />
+              value={hideAmounts ? '••••••' : ((tx.financial_details?.fee_minor ?? 0) / 100).toFixed(2)} />
           )}
           {!tx.financial_details?.splits?.length && <DetailRow
             icon={<Hash className="h-4 w-4" />}
             label={t('detail.transaction.category')}
             value={tx.category_name || (receiptKind ? typeLabel : '—')}
           />}
-          <AllocationRows tx={tx} settlement={settlement} />
+          <AllocationRows hideAmounts={hideAmounts} tx={tx} settlement={settlement} />
           <DetailRow
             icon={<Wallet className="h-4 w-4" />}
             label={
@@ -353,9 +359,9 @@ function TransactionContent({
         </div>
         {(originalId || tx.financial_details?.settlement_kind) && (
           <div className="mx-6 my-4 grid gap-2 border-t pt-3">
-            {receiptKind && <OriginalTransactionLink receipt={tx} onOpen={onOpen} />}
+            {receiptKind && <OriginalTransactionLink hideAmounts={hideAmounts} receipt={tx} onOpen={onOpen} />}
             {settlement && (settlement.reimbursable || settlement.receipts.length > 0) && (
-              <SettlementRecords original={tx} summary={settlement} onOpen={onOpen} />
+              <SettlementRecords hideAmounts={hideAmounts} original={tx} summary={settlement} onOpen={onOpen} />
             )}
             {settlementError && <p role="alert" className="text-sm text-destructive">{t('recording.settlementError')}</p>}
             {canManage && originalId && ledgerId && (
@@ -381,7 +387,7 @@ function TransactionContent({
 
       {debt ? (
         <div className="flex items-center justify-between gap-2 border-t border-border/60 px-6 py-3 text-sm">
-          <span>{t('recording.debtRemaining')} {(debt.remaining_minor / 100).toFixed(2)}</span>
+          <span>{t('recording.debtRemaining')} {hideAmounts ? '••••••' : (debt.remaining_minor / 100).toFixed(2)}</span>
           {canManage && debt.remaining_minor > 0 ? (
             <Button size="sm" variant="outline" onClick={recordDebtPayment}>
               {t(debt.kind === 'borrow' ? 'recording.debt.repay' : 'recording.debt.collect')}
@@ -389,7 +395,7 @@ function TransactionContent({
           ) : null}
         </div>
       ) : null}
-      <DialogFooter className="flex flex-row items-center justify-end gap-2 border-t border-border/60 bg-muted/20 px-6 py-3">
+      <DialogFooter className="flex shrink-0 flex-row flex-wrap items-center justify-end gap-2 border-t border-border/60 px-5 py-4">
         {canManage ? (
           <Button className="mr-auto text-destructive hover:text-destructive" variant="ghost" size="sm"
             disabled={savingSettlement} onClick={() => onDelete(tx)}>
@@ -449,14 +455,18 @@ function UserBadge({
   )
 }
 
-export function AllocationRows({ tx, settlement }: { tx: WorkspaceTransaction; settlement?: SettlementSummary | null }) {
+export function AllocationRows({ tx, settlement, hideAmounts }: {
+  tx: WorkspaceTransaction
+  settlement?: SettlementSummary | null
+  hideAmounts?: boolean
+}) {
   const t = useT()
   const detail = tx.financial_details
   if (!detail || (!detail.splits && !detail.shares && !detail.payer)) return null
   const totals = tx.settlement_totals
   const received = (totals?.refund_minor ?? 0) + (totals?.reimbursement_minor ?? 0)
   const net = (settlement?.remaining_minor ?? Math.max(0, Math.round(tx.amount * 100) - received)) / 100
-  const money = (value: number) => (tx.currency_code ? tx.currency_code + ' ' : '') + value.toFixed(2)
+  const money = (value: number) => hideAmounts ? '••••••' : (tx.currency_code ? tx.currency_code + ' ' : '') + value.toFixed(2)
   const amounts = (parts: NonNullable<typeof detail.splits>, priority?: string) => {
     const remaining = splitNet(parts, net, tx.amount, priority)
     return <ul className="space-y-2">
@@ -499,7 +509,7 @@ function DetailRow({
         <span className="text-muted-foreground/70">{icon}</span>
         <span>{label}</span>
       </div>
-      <div className="max-w-[60%] text-right text-sm text-foreground">
+      <div className="min-w-0 max-w-[60%] break-words text-right text-sm text-foreground">
         {typeof value === 'string' ? <span className="break-all">{value}</span> : value}
       </div>
     </div>

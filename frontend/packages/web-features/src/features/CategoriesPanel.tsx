@@ -93,6 +93,7 @@ type RenderIcon = (
 function pickColumns(): number {
   if (typeof window === 'undefined') return 5
   const w = window.innerWidth
+  if (w < 380) return 2
   if (w < 640) return 3
   if (w < 900) return 4
   if (w < 1280) return 5
@@ -170,7 +171,7 @@ function ManageCategoryCell({
   onDrop?: (e: React.DragEvent<HTMLDivElement>) => void
   onDragEnd?: () => void
 }) {
-  const circleSize = compact ? 'h-12 w-12' : 'h-14 w-14'
+  const circleSize = compact ? 'size-10' : 'size-11'
   return (
     <div
       role={interactive ? 'button' : undefined}
@@ -193,26 +194,26 @@ function ManageCategoryCell({
       onKeyDown={
         interactive
           ? (e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
+              if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
                 e.preventDefault()
                 onActivate()
               }
             }
           : undefined
       }
-      className={`group relative flex flex-col items-center gap-1.5 rounded-xl border p-3 text-center transition ${
+      className={`group flex min-w-0 flex-col items-center gap-1 rounded-xl px-1 py-2 text-center transition-colors ${
         isDropTarget
-          ? 'border-primary bg-primary/10 ring-2 ring-primary/50'
+          ? 'bg-primary/10 ring-2 ring-inset ring-primary/50'
           : expanded
-            ? 'border-primary/40 bg-primary/5'
-            : 'border-border/50 bg-card/50'
+            ? 'bg-primary/10 text-primary'
+            : 'hover:bg-muted/50 focus-within:bg-muted/50'
       } ${isDragging ? 'opacity-45' : ''} ${
-        sortMode ? 'cursor-grab active:cursor-grabbing' : interactive ? 'cursor-pointer hover:border-primary/40 hover:bg-accent/30' : ''
+        sortMode ? 'cursor-grab active:cursor-grabbing' : interactive ? 'cursor-pointer' : ''
       }`}
     >
-      {/* 排序模式下隐藏编辑/删除，避免误触；常态下 hover 显示 */}
+      {/* 操作行预留高度，触屏常显，避免悬停时遮住图标或引起跳动。 */}
       {!sortMode ? (
-        <div className="absolute right-1 top-1 flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+        <div className="order-last flex flex-wrap items-center justify-center opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100">
           {onDetail ? (
             <button
               type="button"
@@ -222,9 +223,9 @@ function ManageCategoryCell({
                 e.stopPropagation()
                 onDetail()
               }}
-              className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
+              className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
             >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                    strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                 <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" />
                 <circle cx="12" cy="12" r="3" />
@@ -240,9 +241,9 @@ function ManageCategoryCell({
               e.stopPropagation()
               onEdit()
             }}
-            className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-primary disabled:opacity-40"
+            className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-primary disabled:opacity-40"
           >
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                  strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
               <path d="M12 20h9" />
               <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
@@ -258,9 +259,9 @@ function ManageCategoryCell({
                 e.stopPropagation()
                 onDelete()
               }}
-              className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-destructive disabled:opacity-40"
+              className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-destructive disabled:opacity-40"
             >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                    strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                 <path d="M3 6h18" />
                 <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
@@ -273,10 +274,8 @@ function ManageCategoryCell({
 
       <div className="relative">
         <div
-          className={`flex ${circleSize} items-center justify-center rounded-full transition-all ${
-            expanded
-              ? 'bg-primary/15 ring-2 ring-primary/50'
-              : 'bg-muted/60 group-hover:bg-accent/60'
+          className={`flex ${circleSize} items-center justify-center rounded-full transition-colors ${
+            expanded ? 'bg-primary/15' : 'bg-muted/60 group-hover:bg-primary/10'
           }`}
         >
           {renderIcon(category.icon, category.icon_type, category.icon_cloud_file_id, category.name)}
@@ -321,7 +320,7 @@ function ManageCategoryCell({
           </button>
         </div>
       ) : (
-        <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] leading-none text-muted-foreground tabular-nums">
+        <span className="text-[11px] leading-tight text-muted-foreground tabular-nums">
           {count} {countUnit}
         </span>
       )}
@@ -410,7 +409,7 @@ function CategoriesCardBody({
   }
   // 用 CSS 变量驱动列数,避免 tailwind 任意值在生产构建被 purge 误删。
   const gridStyle = { ['--cols' as string]: String(columns) }
-  const gridClass = 'grid gap-3 [grid-template-columns:repeat(var(--cols),minmax(0,1fr))]'
+  const gridClass = 'grid gap-1 [grid-template-columns:repeat(var(--cols),minmax(0,1fr))]'
   const countUnit = t('tags.count.unit')
   const editLabel = t('common.edit')
   const deleteLabel = t('common.delete')
@@ -433,9 +432,7 @@ function CategoriesCardBody({
           {t('categories.sort.hint')}
         </div>
       ) : null}
-      {/* tabs — 选中态用主题色背景 + 主题色左边框强化存在感，dark mode 下
-          原来的 bg-card 跟 bg-muted 差异太小（基本都是深灰），看不出来。 */}
-      <div className="flex gap-1 rounded-xl border border-border/50 bg-muted/30 p-1">
+      <div className="flex flex-wrap gap-1 border-b border-border">
         {kinds.map((k) => {
           const active = k === activeKind
           const label = t(`enum.txType.${k}`)
@@ -444,11 +441,11 @@ function CategoriesCardBody({
             <button
               key={k}
               type="button"
-              aria-selected={active}
-              className={`relative flex-1 rounded-lg px-3 py-2 text-sm font-medium transition-all ${
+              aria-pressed={active}
+              className={`flex-1 border-b-2 px-1 py-2 text-sm font-medium transition-colors sm:flex-none sm:px-4 ${
                 active
-                  ? 'bg-primary/15 text-primary ring-1 ring-primary/40 shadow-[0_6px_20px_-12px_hsl(var(--primary)/0.55)]'
-                  : 'text-muted-foreground hover:bg-accent/40 hover:text-foreground'
+                  ? 'border-primary text-primary'
+                  : 'border-transparent text-muted-foreground hover:bg-accent/40 hover:text-foreground'
               }`}
               onClick={() => setActiveKind(k)}
             >
@@ -456,7 +453,7 @@ function CategoriesCardBody({
                 <span>{label}</span>
                 <span
                   className={`rounded-full px-1.5 py-0.5 text-[10px] leading-none ${
-                    active ? 'bg-primary/25 text-primary' : 'bg-muted text-muted-foreground/80'
+                    active ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground/80'
                   }`}
                 >
                   {count}
@@ -472,7 +469,7 @@ function CategoriesCardBody({
           {t('categories.empty.byType')}
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-1">
           {rowsOfParents.map((row, rowIdx) => {
             // 该行里若有展开的父级 → 行下方插一个子类容器(原地展开,跟选择器一致)
             const expandedInRow = row.find(
@@ -480,7 +477,7 @@ function CategoriesCardBody({
             )
             const expandedChildren = expandedInRow ? childrenOf(expandedInRow) : []
             return (
-              <div key={`row-${rowIdx}`} className="space-y-3">
+              <div key={`row-${rowIdx}`} className="space-y-1">
                 <div className={gridClass} style={gridStyle}>
                   {row.map((parent) => {
                     const parentIndex = parents.findIndex((p) => p.id === parent.id)
@@ -554,7 +551,7 @@ function CategoriesCardBody({
                 </div>
                 {/* 展开父级的子类:浅色卡片框起来,跟父级网格区分从属关系 */}
                 {expandedInRow && expandedChildren.length > 0 ? (
-                  <div className="rounded-xl border border-border/50 bg-muted/30 p-3 ring-1 ring-primary/15">
+                  <div className="rounded-xl bg-muted/40 p-2">
                     {onRowClick ? (
                       <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-border/40 pb-2 text-xs">
                         <span className="font-medium text-muted-foreground">
@@ -761,7 +758,7 @@ function IconPickerDialog({
                     className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                       active
                         ? 'bg-primary/15 text-primary ring-1 ring-primary/40'
-                        : 'text-muted-foreground hover:bg-accent/40 hover:text-foreground'
+                        : 'border-transparent text-muted-foreground hover:bg-accent/40 hover:text-foreground'
                     }`}
                   >
                     {t(group.labelKey)}

@@ -143,16 +143,16 @@ function MobileStyleAssets({
         </div>
       ) : null}
 
-      <div className="space-y-5">
+      <div className="space-y-4">
         {listGroups.map((group) => {
           const isCollapsed = collapsed.has(group.id)
           return (
-            <section key={group.id} className="overflow-hidden rounded-2xl border border-border/50 bg-card/60">
+            <section key={group.id} className="overflow-hidden rounded-xl border border-border bg-card">
               <button
                 type="button"
                 aria-expanded={!isCollapsed}
                 onClick={() => toggle(group.id)}
-                className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-muted/20"
+                className="flex w-full items-center justify-between gap-3 bg-muted/25 px-4 py-3 text-left transition-colors hover:bg-muted/60"
               >
                 <span className="flex min-w-0 items-center gap-2.5">
                   <AccountGroupIcon preset={group.preset} icon={group.icon} size={26} />
@@ -183,7 +183,7 @@ function MobileStyleAssets({
                 </span>
               </button>
               {!isCollapsed ? (
-                <div className="grid gap-2 p-3 pt-0 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+                <div className="grid -mr-px [grid-template-columns:repeat(auto-fill,minmax(min(100%,16rem),1fr))]">
                   {group.rows.map((row) => (
                     <BankCardTile
                       key={row.id}
@@ -374,31 +374,23 @@ function AssetsSummaryHero({
 }) {
   const t = useT()
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-primary/30">
-      <div
-        className="pointer-events-none absolute inset-0 bg-gradient-to-br from-primary/20 via-primary/5 to-transparent"
-        aria-hidden
-      />
-      <div
-        className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-primary/25 blur-3xl"
-        aria-hidden
-      />
-      <div className="relative p-6">
-        <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">
+    <div className="rounded-xl border border-border bg-card">
+      <div className="p-5">
+        <div className="text-xs font-medium text-muted-foreground">
           {t('accounts.netWorth')}
         </div>
         <Amount
           value={summary.netWorth}
           currency={currency}
-          size="4xl"
+          size="2xl"
           bold
           showCurrency
-          tone={summary.netWorth >= 0 ? 'positive' : 'negative'}
-          className="mt-2 block font-black tracking-tight"
+          tone={summary.netWorth < 0 ? 'negative' : 'default'}
+          className="mt-1 block tracking-tight"
         />
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 px-3 py-2">
-            <div className="text-[10px] uppercase tracking-wider text-emerald-600/80 dark:text-emerald-400/80">
+        <div className="mt-4 grid grid-cols-2 gap-3 border-t pt-3">
+          <div className="min-w-0 [overflow-wrap:anywhere]">
+            <div className="text-xs text-muted-foreground">
               {t('accounts.assets')}
             </div>
             <Amount
@@ -411,8 +403,8 @@ function AssetsSummaryHero({
               className="mt-0.5 block"
             />
           </div>
-          <div className="rounded-xl border border-rose-500/30 bg-rose-500/5 px-3 py-2">
-            <div className="text-[10px] uppercase tracking-wider text-rose-600/80 dark:text-rose-400/80">
+          <div className="min-w-0 [overflow-wrap:anywhere]">
+            <div className="text-xs text-muted-foreground">
               {t('accounts.liabilities')}
             </div>
             <Amount
@@ -487,10 +479,10 @@ export function AssetsCompositionMini({
       className={
         embedded
           ? 'px-5 pb-5'
-          : 'overflow-hidden rounded-2xl border border-border/50 bg-card/80 p-5'
+          : 'overflow-hidden rounded-xl border border-border bg-card p-5'
       }
     >
-      <div className="mb-3 text-[10px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">
+      <div className="mb-3 text-xs font-medium text-muted-foreground">
         {title ?? t('accounts.composition')}
       </div>
       {negativeAssets < 0 ? <p className="mb-2 text-[11px] text-muted-foreground">
@@ -500,9 +492,9 @@ export function AssetsCompositionMini({
           {t('accounts.empty.noData')}
         </div>
       ) : (
-        <div className="flex items-center gap-5">
+        <div className="flex flex-wrap items-center gap-4">
           {/* 环 */}
-          <div className="relative h-36 w-36 shrink-0">
+          <div className="relative mx-auto h-36 w-36 shrink-0">
             <div
               className="absolute inset-0 rounded-full"
               style={{ background: gradient }}
@@ -529,18 +521,22 @@ export function AssetsCompositionMini({
             </div>
           </div>
           {/* legend */}
-          <ul className="min-w-0 flex-1 space-y-1.5">
+          <ul className="grid min-w-0 flex-1 basis-36 gap-x-8 gap-y-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr))]">
             {data.map((d) => {
               const pct = assetTotal > 0 ? (d.value / assetTotal) * 100 : 0
               return (
-                <li key={d.type} className="flex items-center gap-2 text-xs">
+                <li key={d.type} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 text-xs">
                   <span
                     className="h-2.5 w-2.5 shrink-0 rounded-sm"
                     style={{ background: d.color }}
                   />
-                  <span className="flex-1 truncate">{d.label}</span>
+                  <span className="truncate">{d.label}</span>
                   <span className="font-mono tabular-nums text-muted-foreground">
                     {pct.toFixed(1)}%
+                  </span>
+                  <span className="col-span-2 col-start-2 font-medium tabular-nums [overflow-wrap:anywhere]">
+                    {approx && <span className="mr-1 text-muted-foreground">≈</span>}
+                    <Amount value={d.value} currency={currency} showCurrency={showCurrency} compact={false} size="sm" />
                   </span>
                 </li>
               )
@@ -553,8 +549,7 @@ export function AssetsCompositionMini({
 }
 
 /**
- * 单个账户的"银行卡"风格卡片：渐变底 + 装饰花纹。布局对齐 mobile
- * `_AccountCard`：
+ * 账户单元格。按类型展示账户信息与金额。
  *  - 顶部：类型图标 + 账户名（含交易笔数）+ 不计入 pill + 币种 pill + 操作入口。
  *  - 正文：全账户统一流水模型
  *      - 信用卡：账期应还 / 额度 / 欠款或溢缴。
@@ -622,32 +617,35 @@ function BankCardTile({
 
   return (
     <div
-      className={`group relative min-h-[144px] rounded-xl border border-border/70 bg-card text-card-foreground shadow-sm transition-colors hover:border-border ${
-        onClick ? 'cursor-pointer' : ''
+      className={`group relative flex min-w-0 flex-col border-r border-t border-border/80 bg-card text-card-foreground transition-colors ${
+        onClick ? 'cursor-pointer hover:bg-muted/25 focus-within:bg-muted/25' : ''
       }`}
-      style={{ aspectRatio: '16 / 11', minHeight: creditStatement ? '12rem' : undefined }}
       onClick={onClick}
     >
-      <div className="relative flex h-full flex-col gap-2.5 p-3.5">
+      <div className="flex flex-1 flex-col gap-3 p-4 pb-2">
         {/* 顶部：类型图标 + 账户名 + 不计入 pill + 币种 pill */}
         <div className="flex items-center gap-2">
           <AccountIcon type={accountType} name={row.name} bankName={row.bank_name} brandIcon={row.brand_icon} size={36} />
           <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-semibold leading-tight">
-              {row.name}
-            </div>
+            {onClick ? (
+              <button type="button" title={row.name} className="block max-w-full truncate text-left text-sm font-semibold hover:text-primary">
+                {row.name}
+              </button>
+            ) : (
+              <div className="truncate text-sm font-semibold">{row.name}</div>
+            )}
             {typeof row.tx_count === 'number' ? (
-              <div className="text-[9px] leading-tight text-muted-foreground tabular-nums">
+              <div className="text-[11px] leading-tight text-muted-foreground tabular-nums">
                 {row.tx_count} {t('home.topAccounts.countUnit')}
               </div>
             ) : null}
           </div>
           {!isCountedInTotal(row) ? (
-            <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-muted-foreground text-[9px] font-semibold">
+            <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-muted-foreground text-[11px] font-semibold">
               {t('accounts.excludeFromTotal.badge')}
             </span>
           ) : null}
-          <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-muted-foreground text-[9px] font-semibold tracking-wider">
+          <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-muted-foreground text-[11px] font-semibold tracking-wider">
             {currency}
           </span>
         </div>
@@ -655,7 +653,7 @@ function BankCardTile({
         {/* 正文：按类型切换布局 */}
         {isLoan ? (
           <div className="mt-auto">
-            <div className="text-[9px] uppercase tracking-[0.15em] text-muted-foreground">
+            <div className="text-[11px] font-medium text-muted-foreground">
               {loanOverpayment
                 ? t('accounts.loan.overpayment')
                 : t('accounts.bankcard.currentOwed')}
@@ -673,7 +671,7 @@ function BankCardTile({
             {!hasBillingDay ? (
               <div
                 role="status"
-                className="flex items-center justify-between gap-1.5 rounded-md border border-amber-200/90 bg-amber-300/95 px-2 py-1 text-[10px] font-medium text-amber-950 shadow-sm"
+                className="flex items-center justify-between gap-1.5 rounded-md bg-amber-500/15 px-2 py-1 text-[11px] font-medium text-amber-800 dark:text-amber-300"
               >
                 <span className="flex min-w-0 items-center gap-1 truncate font-semibold">
                   <AlertTriangle className="h-3 w-3 shrink-0" />
@@ -686,16 +684,16 @@ function BankCardTile({
                       event.stopPropagation()
                       onEdit()
                     }}
-                    className="shrink-0 rounded bg-amber-950/90 px-1.5 py-0.5 text-[10px] font-semibold text-amber-50 transition-colors hover:bg-amber-950"
+                    className="shrink-0 rounded px-1.5 py-1 text-[11px] font-semibold underline underline-offset-2 hover:bg-amber-500/20"
                   >
                     {t('accounts.credit.statement.goSetBillingDay')} ›
                   </button>
                 ) : null}
               </div>
             ) : creditStatement ? (
-              <div className="flex items-end justify-between gap-2">
+              <div className="flex flex-wrap items-end justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1 text-[9px] uppercase tracking-[0.12em] text-muted-foreground">
+                  <div className="flex items-center gap-1 text-[11px] uppercase tracking-[0.12em] text-muted-foreground">
                     <span>{t('accounts.credit.allocation.remaining')}</span>
                     <span className="text-muted-foreground">
                       {formatCreditCycleRange(creditStatement.cycle)}
@@ -714,7 +712,7 @@ function BankCardTile({
                       className="mt-0.5 block text-[15px] leading-tight text-card-foreground"
                     />
                   )}
-                  <div className="mt-0.5 text-[10px] tabular-nums text-muted-foreground">
+                  <div className="mt-0.5 text-[11px] tabular-nums text-muted-foreground">
                     {t('accounts.credit.allocation.amounts', {
                       billed: creditStatement.statementDue.toFixed(2), paid: creditStatement.appliedPayment.toFixed(2),
                     })}
@@ -722,7 +720,7 @@ function BankCardTile({
                 </div>
                 {creditStatement.cycle.daysUntilDue !== null && !creditStatement.isPaidOff ? (
                   <span
-                    className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-semibold tabular-nums ${
+                    className={`shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums ${
                       creditStatement.cycle.daysUntilDue <= 3 && !creditStatement.isPaidOff
                         ? 'bg-rose-500/80 text-white ring-1 ring-white/40'
                         : 'bg-muted text-muted-foreground'
@@ -742,7 +740,7 @@ function BankCardTile({
                       event.stopPropagation()
                       onEdit()
                     }}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-200/90 bg-amber-300/95 px-1.5 py-0.5 text-[9px] font-semibold text-amber-950 shadow-sm transition-colors hover:bg-amber-200 disabled:opacity-60"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300 transition-colors hover:bg-amber-500/25 disabled:opacity-60"
                   >
                     <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
                     <span>{t('accounts.credit.statement.cardMissingPaymentDueDay')}</span>
@@ -752,7 +750,7 @@ function BankCardTile({
             ) : !hasPaymentDueDay ? (
               <div
                 role="status"
-                className="flex items-center justify-between gap-1.5 rounded-md border border-amber-200/90 bg-amber-300/95 px-2 py-1 text-[10px] font-medium text-amber-950 shadow-sm"
+                className="flex items-center justify-between gap-1.5 rounded-md bg-amber-500/15 px-2 py-1 text-[11px] font-medium text-amber-800 dark:text-amber-300"
               >
                 <span className="flex min-w-0 items-center gap-1 truncate font-semibold">
                   <AlertTriangle className="h-3 w-3 shrink-0" />
@@ -765,7 +763,7 @@ function BankCardTile({
                       event.stopPropagation()
                       onEdit()
                     }}
-                    className="shrink-0 rounded bg-amber-950/90 px-1.5 py-0.5 text-[10px] font-semibold text-amber-50 transition-colors hover:bg-amber-950"
+                    className="shrink-0 rounded px-1.5 py-1 text-[11px] font-semibold underline underline-offset-2 hover:bg-amber-500/20"
                   >
                     {t('accounts.credit.statement.goSetPaymentDueDay')} ›
                   </button>
@@ -792,7 +790,7 @@ function BankCardTile({
               </div>
             ) : !creditStatement ? (
               <div>
-                <div className="text-[9px] uppercase tracking-[0.15em] text-muted-foreground">
+                <div className="text-[11px] font-medium text-muted-foreground">
                   {t(ccLabel)}
                 </div>
                 <Amount
@@ -804,7 +802,7 @@ function BankCardTile({
                 />
               </div>
             ) : (
-              <div className="flex items-center justify-between rounded-md bg-muted/60 px-2 py-1 text-[10px] text-muted-foreground ">
+              <div className="flex items-center justify-between rounded-md bg-muted/60 px-2 py-1 text-[11px] text-muted-foreground ">
                 <span className="text-muted-foreground">{t(ccLabel)}</span>
                 <Amount
                   value={ccDisplay}
@@ -838,7 +836,7 @@ function BankCardTile({
           </div>
         ) : (
           <div className="mt-auto">
-            <div className="text-[9px] uppercase tracking-[0.15em] text-muted-foreground">
+            <div className="text-[11px] font-medium text-muted-foreground">
               {isLiability ? t('accounts.bankcard.owedLabel') : t('accounts.bankcard.balanceLabel')}
             </div>
             <Amount
@@ -852,8 +850,7 @@ function BankCardTile({
         )}
       </div>
 
-      {/* hover 操作按钮浮层（右上角，避开正文 stats） */}
-      <div className="absolute right-1.5 top-9 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+      <div className="flex flex-wrap items-center justify-end gap-1 px-2 pb-2">
         {onAdjustBalance ? (
           <button
             type="button"
@@ -862,7 +859,7 @@ function BankCardTile({
               event.stopPropagation()
               onAdjustBalance()
             }}
-            className="rounded border border-border bg-card px-1.5 py-0.5 text-[10px] text-card-foreground shadow-sm hover:bg-muted"
+            className="rounded border border-border bg-card px-1.5 py-0.5 text-[11px] text-card-foreground shadow-sm hover:bg-muted"
           >
             {t('accounts.button.adjustBalance')}
           </button>
@@ -874,7 +871,7 @@ function BankCardTile({
             event.stopPropagation()
             onEdit()
           }}
-          className="rounded border border-border bg-card px-1.5 py-0.5 text-[10px] text-card-foreground shadow-sm hover:bg-muted"
+          className="rounded border border-border bg-card px-1.5 py-0.5 text-[11px] text-card-foreground shadow-sm hover:bg-muted"
         >
           {t('common.edit')}
         </button>
@@ -886,7 +883,7 @@ function BankCardTile({
               event.stopPropagation()
               onDelete()
             }}
-            className="rounded border border-border bg-card px-1.5 py-0.5 text-[10px] text-destructive shadow-sm hover:bg-destructive/10"
+            className="rounded border border-border bg-card px-1.5 py-0.5 text-[11px] text-destructive shadow-sm hover:bg-destructive/10"
           >
             {t('common.delete')}
           </button>
@@ -909,7 +906,7 @@ function StatCell({
 }) {
   return (
     <div className="flex min-w-0 flex-col items-start gap-[1px]">
-      <span className="text-[9px] uppercase tracking-wider text-muted-foreground">{label}</span>
+      <span className="text-[11px] text-muted-foreground">{label}</span>
       <Amount
         value={value}
         currency={currency}
@@ -1117,13 +1114,13 @@ export function CurrencyAssetCard({ entry }: { entry: CurrencyBucket }) {
   const t = useT()
   const { currency, summary, groups } = entry
   return (
-    <div className="flex flex-col overflow-hidden rounded-2xl border border-border/50 bg-card/60">
+    <div className="flex flex-col overflow-hidden rounded-xl border border-border bg-card">
       <div className="flex items-center justify-between gap-2 border-b border-border/40 px-4 py-3">
         <span className="rounded-md bg-primary/10 px-2 py-0.5 text-xs font-semibold tracking-wide text-primary">
           {currency}
         </span>
         <div className="min-w-0 text-right">
-          <div className="text-[9px] uppercase tracking-[0.2em] text-muted-foreground">
+          <div className="text-xs text-muted-foreground">
             {t('accounts.netWorth')}
           </div>
           <Amount
@@ -1132,14 +1129,14 @@ export function CurrencyAssetCard({ entry }: { entry: CurrencyBucket }) {
             showCurrency
             size="2xl"
             bold
-            tone={summary.netWorth >= 0 ? 'positive' : 'negative'}
+            tone={summary.netWorth < 0 ? 'negative' : 'default'}
             className="block"
           />
         </div>
       </div>
       <div className="grid grid-cols-2 gap-2 px-4 py-3">
-        <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 px-2.5 py-1.5">
-          <div className="text-[9px] uppercase tracking-wider text-emerald-600/80 dark:text-emerald-400/80">
+        <div className="min-w-0 [overflow-wrap:anywhere]">
+          <div className="text-xs text-muted-foreground">
             {t('accounts.assets')}
           </div>
           <Amount
@@ -1152,8 +1149,8 @@ export function CurrencyAssetCard({ entry }: { entry: CurrencyBucket }) {
             className="mt-0.5 block"
           />
         </div>
-        <div className="rounded-lg border border-rose-500/25 bg-rose-500/5 px-2.5 py-1.5">
-          <div className="text-[9px] uppercase tracking-wider text-rose-600/80 dark:text-rose-400/80">
+        <div className="min-w-0 [overflow-wrap:anywhere]">
+          <div className="text-xs text-muted-foreground">
             {t('accounts.liabilities')}
           </div>
           <Amount

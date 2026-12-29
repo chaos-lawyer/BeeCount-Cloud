@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import {
   Activity,
+  ChevronsUpDown,
   Images,
   Archive,
   BookOpen,
@@ -64,6 +65,8 @@ interface Props {
     avatar_url: string | null
     avatar_version: number | null
   }
+  sidebar?: boolean
+  expanded?: boolean
   currentSection: AppSection
   isAdminUser: boolean
   avatarMenuItems: NavItem[]
@@ -77,6 +80,8 @@ interface Props {
 
 export function AvatarDropdown({
   profileMe,
+  sidebar,
+  expanded,
   currentSection,
   isAdminUser,
   avatarMenuItems,
@@ -132,7 +137,9 @@ export function AvatarDropdown({
         aria-controls={menuId}
         aria-label={profileMe.display_name || profileMe.email}
         onClick={() => setOpen(value => value === 'pinned' ? null : 'pinned')}
-        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+        className={`flex shrink-0 items-center justify-center gap-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring ${sidebar
+          ? 'min-h-12 w-full rounded-lg text-left text-white hover:bg-white/10'
+          : 'size-9 rounded-full'}`}
         title={profileMe.display_name || profileMe.email}
       >
         {avatarSrc ? (
@@ -142,16 +149,25 @@ export function AvatarDropdown({
             key={profileMe.avatar_version ?? 0}
             src={avatarSrc}
             alt=""
-            className="h-8 w-8 rounded-full border border-border/40 object-cover"
+            className="h-8 w-8 shrink-0 rounded-full border border-border/40 object-cover"
           />
         ) : (
-          <div className="flex h-8 w-8 items-center justify-center rounded-full border border-border/40 bg-muted text-[11px] font-semibold text-muted-foreground">
-            {profileMe.email.slice(0, 1).toUpperCase()}
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border/40 bg-muted text-[11px] font-semibold text-muted-foreground">
+            {(profileMe.display_name || profileMe.email).slice(0, 1).toUpperCase()}
           </div>
         )}
+        {sidebar && expanded && <>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-medium">{profileMe.display_name || profileMe.email}</span>
+            <span className="block truncate text-xs text-slate-300">
+              {t(isAdminUser ? 'enum.platformRole.admin' : 'enum.platformRole.user')}
+            </span>
+          </span>
+          <ChevronsUpDown className="size-4 shrink-0" aria-hidden />
+        </>}
       </button>
       <div id={menuId} hidden={!open} onFocus={() => setOpen('pinned')}
-        className="absolute right-0 top-full z-50 w-64 pt-2">
+        className={`absolute z-50 w-64 text-foreground ${sidebar ? 'bottom-full left-0 pb-2' : 'right-0 top-full pt-2'}`}>
         <div className="max-h-[calc(100dvh-5rem)] overflow-y-auto overscroll-contain rounded-xl border border-border/60 bg-card/95 p-1.5 shadow-xl backdrop-blur">
           {/* 头部:角色标识 + email。display_name 跟 email 重复已删;
               admin/user 用 ShieldCheck/UserRound 区分 + tooltip 显示完整角色名。 */}

@@ -317,6 +317,7 @@ export function OverviewPage() {
   return (
     <OverviewSection
       accounts={accounts}
+      categories={categories}
       tags={tags}
       currentMonthSummary={currentMonthSummary}
       currentMonthSeries={currentMonthSeries}

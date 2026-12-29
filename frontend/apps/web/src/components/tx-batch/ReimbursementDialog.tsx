@@ -1,3 +1,4 @@
+import { useDialogAmounts } from './useDialogAmounts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ApiError, fetchReadAccounts, fetchReadTransactions, reimburseTransactions,
@@ -18,8 +19,10 @@ const pageSize = 100
 const selectClass = 'h-9 min-w-0 w-full truncate rounded-md border bg-background px-2 text-sm font-normal'
 
 type Props = {
+  hideAmounts: boolean
   ledgers: ReadLedger[]
   activeId: string
+  initialSelection?: ReadTransaction[]
   onClose: () => void
   onSaved: (count: number, ledgerId: string) => void
 }
@@ -30,15 +33,17 @@ export function ReimbursementDialog(props: Props) {
   const ledger = props.ledgers.find(l => l.ledger_id === id) ?? props.ledgers[0]
   if (!ledger) return null
   return <BatchForm key={ledger.ledger_id + ':' + generation} {...props} ledger={ledger}
+    initialSelection={!generation && ledger.ledger_id === props.activeId ? props.initialSelection : undefined}
     onSelect={setId} onRefresh={() => setGeneration(n => n + 1)} />
 }
 
-function BatchForm({ ledgers, ledger, onClose, onSaved, onSelect, onRefresh }: Props & {
+function BatchForm({ hideAmounts, ledgers, ledger, onClose, onSaved, onSelect, onRefresh, initialSelection }: Props & {
   ledger: ReadLedger
   onSelect: (id: string) => void
   onRefresh: () => void
 }) {
   const t = useT()
+  const { masked, toggle: toggleAmounts } = useDialogAmounts(hideAmounts)
   const { locale } = useLocale()
   const { token } = useAuth()
   const book = ledger.ledger_id
@@ -46,11 +51,15 @@ function BatchForm({ ledgers, ledger, onClose, onSaved, onSelect, onRefresh }: P
   const shared = isSharedEditorLedger(ledger)
   const { bundle, isLoading } = useSharedLedgerResources(shared ? book : null)
   const [own, setOwn] = useState<ReadAccount[]>([])
-  const [rows, setRows] = useState<ReadTransaction[]>([])
+  // Keep the selected snapshots, including revision guards. Fresh rows may add
+  // options but never silently replace an amount that the user already selected.
+  const [rows, setRows] = useState<ReadTransaction[]>(() => initialSelection || [])
   const [offset, setOffset] = useState(0)
   const [loading, setLoading] = useState(true)
   const [more, setMore] = useState(false)
-  const [amounts, setAmounts] = useState(new Map<string, string>())
+  const [amounts, setAmounts] = useState(() => new Map(
+    initialSelection?.map(row => [row.id, (outstandingMinor(row) / 100).toFixed(2)] as const),
+  ))
   const [accountId, setAccountId] = useState('')
   const [time, setTime] = useState(() => isoToDatetimeLocal(new Date().toISOString()))
   const [review, setReview] = useState(false)
@@ -144,7 +153,7 @@ function BatchForm({ ledgers, ledger, onClose, onSaved, onSelect, onRefresh }: P
     <Dialog open onOpenChange={next => { if (!next && !busy.current) onClose() }}>
       <DialogContent showCloseButton={!saving} className="flex max-h-[92dvh] max-w-xl flex-col gap-3 overflow-hidden p-4 sm:p-5">
         <DialogHeader className="pr-5">
-          <DialogTitle>{t(review ? 'batchReimbursement.review' : 'batchReimbursement.title')}</DialogTitle>
+          <div className="flex items-center gap-2"><DialogTitle>{t(review ? 'batchReimbursement.review' : 'batchReimbursement.title')}</DialogTitle>{toggleAmounts}</div>
           <DialogDescription>{t(review ? 'batchReimbursement.adjust' : 'batchReimbursement.hint')}</DialogDescription>
         </DialogHeader>
         {!review ? (
@@ -203,11 +212,11 @@ function BatchForm({ ledgers, ledger, onClose, onSaved, onSelect, onRefresh }: P
                   </span>
                   <span className="block break-words text-xs text-muted-foreground">
                     {date.format(new Date(row.happened_at))}{row.account_name && ' · ' + row.account_name}
-                    {review && <> · {t('batchReimbursement.outstanding')} <Amount size="xs" value={outstandingMinor(row) / 100}
+                    {review && !masked && <> · {t('batchReimbursement.outstanding')} <Amount size="xs" value={outstandingMinor(row) / 100}
                       showCurrency compact={false} currency={currency} /></>}
                   </span>
                 </span>
-                {review ? (
+                {masked ? <span>••••••</span> : review ? (
                   <input className="h-9 w-28 rounded-md border bg-background px-2 text-right tabular-nums" inputMode="decimal"
                     disabled={saving} aria-label={t('batchReimbursement.amount') + ' ' + name + ' ' + (row.note || '')}
                     value={amounts.get(row.id) ?? ''} onChange={e => setAmounts(new Map(amounts).set(row.id, e.target.value))} />
@@ -225,7 +234,7 @@ function BatchForm({ ledgers, ledger, onClose, onSaved, onSelect, onRefresh }: P
         {extra && <p className="text-xs text-amber-700 dark:text-amber-300">{t('batchReimbursement.extra')}</p>}
         <div className="flex items-center justify-between gap-2 text-sm" aria-live="polite">
           <span>{t('batchReimbursement.count', { count: selected.length })}</span>
-          {plan ? <Amount value={plan.total / 100} currency={currency} showCurrency compact={false} bold size="xl" />
+          {plan && masked ? <span>••••••</span> : plan ? <Amount value={plan.total / 100} currency={currency} showCurrency compact={false} bold size="xl" />
             : <span className="text-destructive">{t('batchReimbursement.invalid')}</span>}
         </div>
         <DialogFooter className="flex-row justify-end">

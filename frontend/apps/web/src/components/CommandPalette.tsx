@@ -49,6 +49,7 @@ import {
 } from '../lib/sharedLedgerEvents'
 import { currentMonthRange, reimbursementAmount, settlementTitle, yearRange } from '@beecount/web-features'
 import { useLocale, useT, useTheme, useToast } from '@beecount/ui'
+import { useAmountVisibility } from './AmountVisibility'
 import { VoiceInputButton } from './cmdk-ai/VoiceInputButton'
 
 import { useAuth } from '../context/AuthContext'
@@ -110,6 +111,7 @@ export function CommandPalette({ open, onClose, onOpenAnnualReport }: CommandPal
   const t = useT()
   const navigate = useNavigate()
   const { token, logout, profileMe, isAdmin } = useAuth()
+  const [hideAmounts] = useAmountVisibility()
   const { ledgers, activeLedgerId, currentLedger, setActiveLedgerId } = useLedgers()
   const { resolved, setMode } = useTheme()
   const { locale } = useLocale()
@@ -479,7 +481,8 @@ export function CommandPalette({ open, onClose, onOpenAnnualReport }: CommandPal
                   value={JSON.stringify([tx.ledger_id, tx.id])}
                   icon={<Receipt className="h-4 w-4" />}
                   label={settlementTitle(tx, t) || tx.note || tx.category_name || t('cmdk.transaction.untitled')}
-                  hint={`${tx.tx_type === 'expense' ? '−' : tx.tx_type === 'income' ? '+' : ''}${formatAmount(tx.reimbursement_group?.length ? reimbursementAmount(tx.reimbursement_group) : tx.amount)} · ${formatDate(tx.happened_at)}`}
+                  hint={hideAmounts ? `•••••• · ${formatDate(tx.happened_at)}`
+                    : `${tx.tx_type === 'expense' ? '−' : tx.tx_type === 'income' ? '+' : ''}${formatAmount(tx.reimbursement_group?.length ? reimbursementAmount(tx.reimbursement_group) : tx.amount)} · ${formatDate(tx.happened_at)}`}
                   onSelect={() => handleSelectTransaction(tx)}
                 />
               ))}
@@ -505,9 +508,10 @@ export function CommandPalette({ open, onClose, onOpenAnnualReport }: CommandPal
               {results.accounts.slice(0, 4).map((acc) => (
                 <Item
                   key={acc.id}
+                  value={'account:' + acc.id}
                   icon={<CreditCard className="h-4 w-4" />}
                   label={acc.name}
-                  hint={`${formatAmount(acc.balance ?? 0)} ${acc.currency}`}
+                  hint={`${hideAmounts ? '••••••' : formatAmount(acc.balance ?? 0)} ${acc.currency}`}
                   onSelect={() => handleSelectAccount(acc)}
                 />
               ))}

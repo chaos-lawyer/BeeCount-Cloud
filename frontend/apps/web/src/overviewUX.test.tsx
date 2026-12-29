@@ -8,6 +8,7 @@ import { LocaleProvider, ThemeProvider } from '@beecount/ui'
 import { BudgetsPanel, budgetDefaults, currentMonthRange } from '@beecount/web-features'
 import { dictionaries } from './i18n'
 import { AvatarDropdown } from './components/AvatarDropdown'
+import { cumulativeTrend } from './components/dashboard/HomeTrend'
 import { HomeHero } from './components/dashboard/HomeHero'
 import { restoreAnalysis } from './components/dashboard/AnalysisArea'
 import { categoryChanges } from './components/dashboard/CategoryChanges'
@@ -35,6 +36,40 @@ describe('总览统计口径', () => {
     expect(html).toContain('>8<span')
     expect(html).toContain('>22<span')
   })
+  it('按账期内的自然日对齐上期，填补无交易日期，不在较短月份末尾虚构比较值', () => {
+    const entry = (bucket: string, expense: number, income = 0) => ({bucket, expense, income, balance: income - expense})
+    const series = [entry('2026-04-02', 0.2), entry('2026-03-25', 0.1, 100)]
+    const now = new Date(2026, 3, 23)
+    const prior = [entry('2026-02-25', 3), entry('2026-03-01', 2)]
+    const chart = cumulativeTrend(series, 'expense', 'month', 25, prior, now)
+    expect(chart).toHaveLength(30)
+    expect(chart[0]).toEqual({bucket: '2026-03-25', total: 0.1, before: 3})
+    expect(chart[4]).toEqual({bucket: '2026-03-29', total: 0.1, before: 5})
+    expect(chart[29]).toEqual({bucket: '2026-04-23', total: 0.3, before: undefined})
+    const balance = cumulativeTrend(series, 'balance', 'month', 25, undefined, now)
+    expect(balance[29]).toEqual({bucket: '2026-04-23', total: 99.7, before: undefined})
+    expect(cumulativeTrend([], 'expense', 'month', 25, prior, now)).toEqual([])
+    expect(cumulativeTrend(prior, 'expense', 'month', 25, undefined, now)).toEqual([])
+    const stale = cumulativeTrend(series, 'expense', 'month', 25, [entry('2026-01-15', 80)], now)
+    expect(stale.every(point => point.before === undefined)).toBe(true)
+  })
+
+  it('隐藏首页金额同时移除预算占比、日均消费与趋势数据', () => {
+    const props = {
+      ledgers: [{ledger_name: 'Family', ledger_id: 'x', currency: 'USD'} as ReadLedger],
+      monthSummary: monthly, ledgerCounts: counts,
+      budgets: [{enabled: true, type: 'total', amount: 890, id:'b'} as ReadBudget],
+      budgetUsageById: {b: { used: 89 }},
+    }
+    const shown = render(<HomeHero {...props} />)
+    expect(shown).toContain('801.00')
+    expect(shown).toContain('120.00')
+    expect(shown).toContain('10% used')
+    const hidden = render(<HomeHero {...props} hidden />)
+    expect(hidden).toContain('Amounts hidden')
+    expect(hidden).not.toMatch(/801.00|120.00|10% used|33.3%/)
+  })
+
   it('自定义账期跨年、闰年和夏令时按自然日计算，含当日', () => {
     expect(elapsedPeriodDays(25, new Date(2026, 0, 3))).toBe(10)
     expect(elapsedPeriodDays(25, new Date(2024, 2, 1))).toBe(6)

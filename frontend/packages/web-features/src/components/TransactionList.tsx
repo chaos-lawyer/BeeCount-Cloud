@@ -20,6 +20,7 @@ interface Props {
    *  跟 CategoryIcon 的接口一致。不传也没关系,material icon 照常显示。 */
   iconPreviewUrlByFileId?: Record<string, string>
   variant?: TransactionRowVariant
+  hideAmounts?: boolean
   loading?: boolean
   /** 还有更多要拉时设为 true，组件会监听底部 sentinel 触发 onLoadMore。 */
   hasMore?: boolean
@@ -80,6 +81,7 @@ export function TransactionList({
   categories,
   iconPreviewUrlByFileId,
   variant = 'default',
+  hideAmounts,
   loading = false,
   hasMore = false,
   onLoadMore,
@@ -157,6 +159,7 @@ export function TransactionList({
             <li key={JSON.stringify([row.ledger_id, row.id])}>
               <TransactionRow
                 row={row}
+                hideAmounts={hideAmounts}
                 variant={variant}
                 showCreator={showCreator}
                 currentUserId={currentUserId}

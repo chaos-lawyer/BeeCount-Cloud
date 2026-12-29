@@ -1,12 +1,14 @@
+import { useDialogAmounts } from './useDialogAmounts'
 import { useState } from 'react'
 import type { BatchEdit, ReadCategory, ReadTag, ReadTransaction } from '@beecount/api-client'
 import { Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, useT } from '@beecount/ui'
 
-export function BatchEditDialog({ rows, hidden, tags, categories, disabled, onClose, onApply }: {
-  rows: ReadTransaction[]; hidden: number; tags: ReadTag[]; categories: ReadCategory[]
+export function BatchEditDialog({ hideAmounts, rows, hidden, tags, categories, disabled, onClose, onApply }: {
+  hideAmounts: boolean; rows: ReadTransaction[]; hidden: number; tags: ReadTag[]; categories: ReadCategory[]
   disabled: boolean; onClose: () => void; onApply: (patch: BatchEdit) => void
 }) {
   const t = useT()
+  const { masked, toggle } = useDialogAmounts(hideAmounts)
   const [mode, setMode] = useState<BatchEdit['mode']>('append')
   const [chosen, setChosen] = useState<string[]>([])
   const [category, setCategory] = useState('')
@@ -17,7 +19,7 @@ export function BatchEditDialog({ rows, hidden, tags, categories, disabled, onCl
   const allowed = mode === 'category' ? compatible && next : names.length > 0 && names.length === chosen.length
   return <Dialog open onOpenChange={open => { if (!open) onClose() }}>
     <DialogContent className="max-h-[85vh] overflow-auto">
-      <DialogHeader><DialogTitle>{t('txBatch.edit')} · {t('txBatch.selectedCount', { count: rows.length })}</DialogTitle></DialogHeader>
+      <DialogHeader className="flex-row items-center gap-2 pr-6"><DialogTitle>{t('txBatch.edit')} · {t('txBatch.selectedCount', { count: rows.length })}</DialogTitle>{toggle}</DialogHeader>
       {hidden > 0 && <p className="text-sm font-medium">{t('txBatch.hidden', { visible: rows.length - hidden, hidden })}</p>}
       <div className="flex flex-wrap gap-2">
         {(['append', 'remove', 'replace', 'category'] as const).map(key =>
@@ -46,7 +48,7 @@ export function BatchEditDialog({ rows, hidden, tags, categories, disabled, onCl
           const removed = before.filter(name => mode === 'replace' ? !names.includes(name) : mode === 'remove' && names.includes(name))
           const after = mode === 'replace' ? names : mode === 'append' ? [...new Set([...before, ...names])] : before.filter(n => !removed.includes(n))
           return <li key={row.id} className="space-y-1 py-2">
-            <p className="truncate">{row.note || row.category_name} · {row.currency_code} {row.amount.toFixed(2)}</p>
+            <p className="truncate">{row.note || row.category_name} · {row.currency_code} {masked ? '••••••' : row.amount.toFixed(2)}</p>
             <p className="text-muted-foreground">{mode === 'category'
               ? <>{row.category_name || '—'} → {next?.name || '—'}</>
               : <>{before.join(', ') || '—'} → {after.join(', ') || '—'}</>}</p>

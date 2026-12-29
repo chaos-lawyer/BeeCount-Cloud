@@ -760,66 +760,46 @@ export function AccountsPage() {
         </Card>
       ) : (
         <Card className="bc-panel mb-4">
-          <CardContent className="space-y-3 p-5">
-            <div className="min-w-0 space-y-1">
-              <p className="text-xs text-muted-foreground">
-                {!converted.singleCurrency
-                  ? t('accounts.converted.netWorth', { currency: converted.base })
-                  : t('accounts.netWorth')}
-              </p>
-              <div className="flex items-baseline gap-1">
-                {!converted.singleCurrency ? (
-                  <span className="font-mono text-sm text-muted-foreground">≈</span>
-                ) : null}
-                <Amount
-                  value={converted.netWorth}
-                  currency={converted.base}
-                  showCurrency
-                  size="2xl"
-                  bold
-                  tone={converted.netWorth >= 0 ? 'positive' : 'negative'}
-                />
-              </div>
-            </div>
-
-            {/* 资产 / 负债两个小项(与净资产同口径:缺失汇率币种已剔除)。
-                多币种带 ≈,单币种不带。 */}
-            <div className="grid gap-2 sm:grid-cols-2">
-              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 px-3 py-2">
-                <div className="text-[10px] uppercase tracking-wider text-emerald-600/80 dark:text-emerald-400/80">
-                  {t('accounts.assets')}
-                </div>
-                <div className="mt-0.5 flex items-baseline gap-1">
-                  {!converted.singleCurrency ? (
-                    <span className="font-mono text-xs text-muted-foreground">≈</span>
-                  ) : null}
+          <CardContent className="space-y-4 p-4 sm:p-5">
+            <div className="grid items-center gap-y-4 sm:grid-cols-3 sm:divide-x sm:divide-border">
+              <div className="min-w-0 sm:pr-4">
+                <p className="text-xs text-muted-foreground">
+                  {converted.singleCurrency
+                    ? t('accounts.netWorth')
+                    : t('accounts.converted.netWorth', { currency: converted.base })}
+                </p>
+                <div className="mt-1 flex items-baseline gap-1 [overflow-wrap:anywhere]">
+                  {!converted.singleCurrency && <span className="text-sm text-muted-foreground">≈</span>}
                   <Amount
-                    value={converted.assetTotal}
+                    value={converted.netWorth}
                     currency={converted.base}
-                    size="lg"
-                    bold
                     showCurrency
-                    tone="positive"
+                    compact={false}
+                    size="2xl"
+                    bold
+                    tone={converted.netWorth < 0 ? 'negative' : 'default'}
                   />
                 </div>
               </div>
-              <div className="rounded-xl border border-rose-500/30 bg-rose-500/5 px-3 py-2">
-                <div className="text-[10px] uppercase tracking-wider text-rose-600/80 dark:text-rose-400/80">
-                  {t('accounts.liabilities')}
-                </div>
-                <div className="mt-0.5 flex items-baseline gap-1">
-                  {!converted.singleCurrency ? (
-                    <span className="font-mono text-xs text-muted-foreground">≈</span>
-                  ) : null}
-                  <Amount
-                    value={Math.abs(converted.liabilityTotal)}
-                    currency={converted.base}
-                    size="lg"
-                    bold
-                    showCurrency
-                    tone="negative"
-                  />
-                </div>
+              {/* 多币种资产和负债与净资产共用折算口径。 */}
+              <div className="grid grid-cols-2 gap-3 sm:col-span-2 sm:gap-0">
+                {(['assets', 'liabilities'] as const).map((key) => (
+                  <div key={key} className="min-w-0 sm:px-4">
+                    <div className="text-xs text-muted-foreground">{t(`accounts.${key}`)}</div>
+                    <div className="mt-1 flex items-baseline gap-1 [overflow-wrap:anywhere]">
+                      {!converted.singleCurrency && <span className="text-xs text-muted-foreground">≈</span>}
+                      <Amount
+                        value={key === 'assets' ? converted.assetTotal : Math.abs(converted.liabilityTotal)}
+                        currency={converted.base}
+                        showCurrency
+                        compact={false}
+                        size="xl"
+                        bold
+                        tone={key === 'assets' ? 'positive' : 'negative'}
+                      />
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
 
@@ -828,16 +808,17 @@ export function AccountsPage() {
                 选择设备级持久化(见 ASSET_VIEW_KEY)。无构成数据时构成 tab 退化为空。
                 单币种 approx=false(不显 ≈),多币种 approx=true。 */}
             <div>
-              <div className="mb-2 flex justify-end gap-1">
+              <div className="mb-2 flex justify-end gap-1 border-t border-border/70 pt-3">
                 {(['composition', 'trend'] as AssetView[]).map((v) => (
                   <button
                     key={v}
                     type="button"
                     onClick={() => setTrendOrComposition(v)}
-                    className={`rounded-full px-2 py-0.5 text-[11px] ${
+                    aria-pressed={trendOrComposition === v}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
                       trendOrComposition === v
-                        ? 'bg-primary/15 text-primary'
-                        : 'text-muted-foreground'
+                        ? 'bg-primary/10 text-primary'
+                        : 'text-muted-foreground hover:bg-muted'
                     }`}
                   >
                     {t(`accounts.trendOrComposition.${v}`)}

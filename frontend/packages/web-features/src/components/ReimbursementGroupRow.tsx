@@ -8,6 +8,7 @@ import { formatTransactionTime } from '../lib/transactionTime'
 
 interface Props {
   members: WorkspaceTransaction[]
+  hideAmounts?: boolean
   compact: boolean
   showLedger: boolean
   showTime: boolean
@@ -16,7 +17,7 @@ interface Props {
 }
 
 /** Groups have no row-level edits, deletes, attachment previews or checkbox. */
-export function ReimbursementGroupRow({ members, compact, showLedger, showTime, onOpen, ledgerCurrency }: Props) {
+export function ReimbursementGroupRow({ members, hideAmounts, compact, showLedger, showTime, onOpen, ledgerCurrency }: Props) {
   const t = useT()
   const first = members[0]
   const converted = ledgerCurrency && first.currency_code && first.currency_code !== ledgerCurrency
@@ -41,11 +42,11 @@ export function ReimbursementGroupRow({ members, compact, showLedger, showTime, 
         </span>
       </span>
       <span className="flex flex-col items-end tabular-nums">
-        <Amount value={reimbursementAmount(members)} currency={first.currency_code}
+        {hideAmounts ? '••••••' : <><Amount value={reimbursementAmount(members)} currency={first.currency_code}
           showCurrency={!!first.currency_code} compact={false} bold size={compact ? 'md' : 'lg'} />
         {converted && <span className="text-xs text-muted-foreground">
           {nativeTotal == null ? t('transactions.unconverted') : `≈ ${ledgerCurrency} ${nativeTotal.toFixed(2)}`}
-        </span>}
+        </span>}</>}
       </span>
     </button>
   )

@@ -1,4 +1,4 @@
-import { TransactionTable } from '../components/TransactionTable'
+import { TransactionTable, type TableView } from '../components/TransactionTable'
 import { ExpenseAllocation } from '../components/ExpenseAllocation'
 import type { DebtKind } from '@beecount/api-client'
 import { useEffect, useId, useRef, useState } from 'react'
@@ -98,6 +98,10 @@ type TransactionsPanelProps = {
   dialogOnlyMode?: boolean
   /** 批量选择模式 —— 透传到 TransactionList。 */
   tableCurrency?: string
+  tableView?: TableView
+  hideAmounts?: boolean
+  embedded?: boolean
+  loadingRows?: boolean
   selectionMode?: boolean
   selectedIds?: Set<string>
   onToggleSelect?: (row: ReadTransaction, event: React.MouseEvent) => void
@@ -285,6 +289,10 @@ export function TransactionsPanel({
   onSelect,
   dialogOnlyMode,
   tableCurrency,
+  tableView,
+  hideAmounts,
+  embedded,
+  loadingRows,
   selectionMode = false,
   selectedIds,
   onToggleSelect,
@@ -386,11 +394,15 @@ export function TransactionsPanel({
       {/* dialogOnlyMode: 全局编辑容器复用本 panel 的 Dialog + picker 联动,
           不渲染列表 / 分页。 */}
       {dialogOnlyMode ? null : (
-        <div className="rounded-xl border border-border/50 bg-card">
-          {tableCurrency && rows.length > 0 && <TransactionTable rows={rows} currency={tableCurrency}
-            selectionMode={selectionMode} selectedIds={selectedIds} onToggleSelect={onToggleSelect} onSelect={onSelect} />}
-          <TransactionList
-            className={tableCurrency && rows.length ? 'md:hidden' : undefined}
+        <div className={embedded ? undefined : "rounded-xl border border-border/50 bg-card"}>
+          {tableCurrency && rows.length > 0 ? (
+            <TransactionTable {...tableView} rows={rows} currency={tableCurrency} categories={categories}
+              iconPreviewUrlByFileId={iconPreviewUrlByFileId} hideAmounts={hideAmounts}
+              showTransactionTime={showTransactionTime} showCreator={showCreator} currentUserId={currentUserId}
+              selectionMode={selectionMode} selectedIds={selectedIds} onToggleSelect={onToggleSelect} onSelect={onSelect} />
+          ) : <TransactionList
+            loading={loadingRows}
+            hideAmounts={hideAmounts}
             items={rows}
             tags={tags}
             categories={categories}
@@ -412,7 +424,7 @@ export function TransactionsPanel({
             selectionMode={selectionMode}
             selectedIds={selectedIds}
             onToggleSelect={onToggleSelect}
-          />
+          />}
           <Pagination
             page={page}
             pageSize={pageSize}

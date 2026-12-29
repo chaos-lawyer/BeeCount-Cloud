@@ -10,7 +10,7 @@ import { TransactionDetailDialog } from './components/dialogs/TransactionDetailD
 import { dictionaries } from './i18n'
 import { followSettlement, loadSettlementTarget } from './lib/settlementNavigation'
 
-vi.mock('./context/AuthContext', () => ({ useToken: () => 'test' }))
+vi.mock('./context/AuthContext', () => ({ useToken: () => 'test', useAuth: () => ({ sessionUserId: 'test' }) }))
 vi.mock('@beecount/ui', async (original) => ({
   ...await original<typeof import('@beecount/ui')>(),
   DialogContent: 'div',
@@ -78,6 +78,29 @@ describe('报销清单和退款金额', () => {
     expect(html).toContain('2026-02')
     expect(html).toContain('2025-03')
     expect(html).not.toContain(dictionaries.en['common.delete'])
+  })
+
+  it('金额隐藏时详情、折算、优惠、手续费、分摊、报销清单及原交易的标记都不含明文金额', () => {
+    vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'beecount.hideAmounts:test' ? '1' : null })
+    const actions = { onClose: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn() }
+    const payment = { ...expense, native_amount: 88.65, financial_details: {
+      ...one.financial_details!, discount_minor: 102, fee_minor: 413,
+      splits: [{ category_id: 'food', category_name: 'Food', amount_minor: 1230 }],
+      shares: [{ name: 'Ada', amount_minor: 967 }, { name: 'Leo', amount_minor: 263 }],
+    } }
+    const html = render(<>
+      <TransactionDetailDialog tx={payment} {...actions} />
+      <TransactionDetailDialog tx={group} {...actions} />
+      <SettlementRecords hideAmounts original={expense} onOpen={vi.fn()} summary={{
+        original_transaction_id: expense.id, original_amount_minor: 1230, received_minor: 230,
+        remaining_minor: 1000, excess_minor: 0, reimbursable: true, reimbursement_closed: false,
+        receipts: [{ id: 'refund', kind: 'refund', happened_at: one.happened_at, received_minor: 230, applied_minor: 230, excess_minor: 0 }],
+      }} />
+    </>)
+    expect(html).toContain('••••••')
+    expect(html).toContain('Ada')
+    expect(html).toContain('Original expense · Transit')
+    expect(html).not.toMatch(/12\.30|88\.65|1\.02|4\.13|9\.67|2\.63|0\.[123]0|2\.30|10\.00/)
   })
 
   it('在备注优先和只读模式下也保留退款标签、到账金额和可追溯的原支出', () => {

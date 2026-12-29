@@ -14,6 +14,7 @@ export type TransactionRowVariant = 'default' | 'compact'
 
 type CommonProps = {
   row: ReadTransaction
+  hideAmounts?: boolean
   variant?: TransactionRowVariant
   /** §7 共享账本:开启后会在 meta 行渲染"XX 创建 · YY 编辑"chip(带头像)。
    *  默认 false(单人账本不需要显示创建人)。 */
@@ -78,6 +79,7 @@ type CommonProps = {
 export function TransactionRow({
   row,
   variant = 'default',
+  hideAmounts,
   showCreator = false,
   currentUserId,
   tagColorByName,
@@ -102,7 +104,7 @@ export function TransactionRow({
 }: CommonProps) {
   const t = useT()
   if (row.reimbursement_group?.length) {
-    return <ReimbursementGroupRow ledgerCurrency={ledgerCurrency} members={row.reimbursement_group} compact={variant === 'compact'}
+    return <ReimbursementGroupRow hideAmounts={hideAmounts} ledgerCurrency={ledgerCurrency} members={row.reimbursement_group} compact={variant === 'compact'}
       showTime={showTransactionTime} showLedger={showLedger}
       onOpen={onSelect ? () => onSelect(row) : undefined} />
   }
@@ -179,7 +181,7 @@ export function TransactionRow({
 
   // 详情弹窗没有可靠的 hover 区域，操作常显在金额下方，给标题和备注留出空间。
   const actions = !selectionMode && (!isCompact || canManage) && (onEdit || onDelete) ? (
-    <div className={`flex items-center gap-0.5 ${isCompact ? '' : 'opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100'}`}>
+    <div className={`flex items-center gap-0.5 ${onSelect && !isCompact ? 'max-md:hidden' : ''} ${isCompact ? '' : 'opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100'}`}>
       {onEdit ? (
         <button
           type="button"
@@ -291,13 +293,14 @@ export function TransactionRow({
         <div className="flex shrink-0 items-center justify-end gap-2 self-start">
           {!stackActions && actions}
           <span className={`font-mono tabular-nums font-bold ${amountClass} ${isCompact ? 'text-sm' : 'text-base'}`}>
+            {hideAmounts ? '••••••' : <>
             {sign}
             {/* 外币显示其币种符号(JP¥/US$…,与本位币一眼区分);本位币维持纯数字 */}
             {ledgerCurrency ? `${currency} ` : isForeignCurrency ? currencySymbol(currency!) : ''}
             {row.amount.toLocaleString('zh-CN', {
               minimumFractionDigits: 2,
               maximumFractionDigits: 2
-            })}
+            })}</>}
           </span>
         </div>
 
@@ -311,7 +314,7 @@ export function TransactionRow({
           {accountText && accountText !== '-' ? (
             <span className="truncate">· {accountText}</span>
           ) : null}
-          {ledgerCurrency && fee > 0 && (
+          {!hideAmounts && ledgerCurrency && fee > 0 && (
             <span className="tabular-nums">
               {t('recording.fee')} {currency} {(fee / 100).toFixed(2)}
               {isForeignCurrency && row.native_amount != null && row.amount > 0 && (
@@ -321,14 +324,14 @@ export function TransactionRow({
           )}
           {extraMeta}
           {receiptTitle && ledgerChip}
-          {refund > 0 && (
+          {!hideAmounts && refund > 0 && (
             <span className="inline-flex items-center gap-1">
               {t(fullRefund(row, refund) ? 'settlementView.fullRefund' : 'settlementView.refunded')}
               <Amount compact={false} size={isCompact ? 'xs' : 'sm'} tone="muted"
                 value={refund / 100} currency={row.currency_code} showCurrency={!!row.currency_code} />
             </span>
           )}
-          {reimbursed > 0 && (
+          {!hideAmounts && reimbursed > 0 && (
             <span className="inline-flex items-center gap-1">
               {t('settlementView.reimbursed')}
               <Amount compact={false} size={isCompact ? 'xs' : 'sm'} tone="muted"
@@ -374,7 +377,7 @@ export function TransactionRow({
           {showCreator ? (
             <CreatorEditorChip row={row} currentUserId={currentUserId} t={t} />
           ) : null}
-          {isForeignCurrency && row.native_amount == null ? (
+          {hideAmounts ? null : isForeignCurrency && row.native_amount == null ? (
             <span className="text-xs text-amber-700 dark:text-amber-300">{t('transactions.unconverted')}</span>
           ) : isForeignCurrency ? (
             <span
@@ -410,7 +413,7 @@ export function TransactionRow({
  * - 头像:server avatar_url 失败 fallback 首字母色块。hover 才显示 label
  *   减少视觉噪声;label 走 native title (浏览器 tooltip)。
  */
-function CreatorEditorChip({
+export function CreatorEditorChip({
   row,
   currentUserId,
   t,

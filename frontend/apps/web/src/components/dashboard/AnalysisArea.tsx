@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useState, type ReactNode, type Ref } from 'react'
 import { ChevronDown, ChevronUp, SlidersHorizontal } from 'lucide-react'
 import { useT } from '@beecount/ui'
 
@@ -16,7 +16,7 @@ export function restoreAnalysis(ids: string[], saved: unknown): Entry[] {
   return [...order, ...Array.from(remaining, id => ({id, hidden: false}))]
 }
 
-export function AnalysisArea({ blocks, preference }: { blocks: Block[]; preference: string }) {
+export function AnalysisArea({ blocks, preference, settingsRef }: { blocks: Block[]; preference: string; settingsRef?: Ref<HTMLDetailsElement> }) {
   const t = useT()
   const [order, setOrder] = useState(() => {
     let saved: unknown
@@ -34,7 +34,7 @@ export function AnalysisArea({ blocks, preference }: { blocks: Block[]; preferen
     update(next)
   }
   return <>
-    <details>
+    <details ref={settingsRef} className="scroll-mt-24">
       <summary className="flex min-h-11 cursor-pointer items-center gap-3">
         <h2 className="text-sm font-semibold">{t('analytics.ext.title')}</h2>
         <span className="h-px flex-1 bg-border/60" aria-hidden />

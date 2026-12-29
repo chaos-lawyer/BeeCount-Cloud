@@ -30,7 +30,7 @@ export function MobileBottomNav({ activeSection, onNavigate }: Props) {
 
   return (
     <nav
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-border/60 bg-background/95 backdrop-blur-md md:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-card md:hidden"
       style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
     >
       <div className="mx-auto flex max-w-3xl items-stretch">
@@ -41,18 +41,15 @@ export function MobileBottomNav({ activeSection, onNavigate }: Props) {
               key={section}
               type="button"
               onClick={() => onNavigate(section)}
-              className={`relative flex flex-1 flex-col items-center justify-center gap-0.5 py-2 text-[11px] transition-colors ${
-                active ? 'text-primary' : 'text-muted-foreground'
+              aria-current={active ? 'page' : undefined}
+              className={`flex min-h-16 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 py-1.5 text-xs transition-colors ${
+                active ? 'font-semibold text-foreground' : 'font-medium text-muted-foreground'
               }`}
             >
-              {active ? (
-                <span
-                  className="absolute inset-x-6 top-0 h-[2px] rounded-full bg-primary"
-                  aria-hidden
-                />
-              ) : null}
-              <Icon className={`h-5 w-5 ${active ? 'text-primary' : ''}`} />
-              <span className="font-medium">{label}</span>
+              <span className={`grid h-[30px] w-[52px] max-w-full place-items-center rounded-full ${active ? 'bg-secondary text-secondary-foreground' : ''}`}>
+                <Icon className="size-5" aria-hidden strokeWidth={active ? 2.3 : 1.8} />
+              </span>
+              <span className="max-w-full truncate px-1">{label}</span>
             </button>
           )
         })}
