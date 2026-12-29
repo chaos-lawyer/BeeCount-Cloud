@@ -33,9 +33,9 @@ import type {
 
 import { TransactionAttachmentEditor, type TransactionAttachmentEditorHandle } from '../components/TransactionAttachmentEditor'
 import { CurrencySelectorTrigger } from '../components/CurrencySelector'
-import { TransactionAccountSelect, TransactionCategoryGrid } from '../components/TransactionChoices'
+import { TransactionAccountGrid, TransactionCategoryGrid } from '../components/TransactionChoices'
 import { TagChip } from '../components/TagChip'
-import { sameTransferAccount, swapTransferAccounts, switchTransactionMode, type TransactionModeMemory } from '../lib/transactionEditor'
+import { canRecordAgain, nextTransactionDraft, sameTransferAccount, swapTransferAccounts, switchTransactionMode, type TransactionModeMemory } from '../lib/transactionEditor'
 import { TagPickerDialog } from '../components/TagPickerDialog'
 import { TransactionList } from '../components/TransactionList'
 import { useSingleFlight } from '../lib/singleFlight'
@@ -305,7 +305,8 @@ export function TransactionsPanel({
   const open = dialogOpen
   const setOpen = (next: boolean) => { if (!saving) onDialogOpenChange(next) }
   // #166:时间控件选不到未来时间 —— 上限定格在弹窗打开时刻。
-  const openedAtLocal = useOpenedAtLocal(open)
+  const [draftNumber, setDraftNumber] = useState(0)
+  const openedAtLocal = useOpenedAtLocal(open ? draftNumber : null)
   // 进入时间控件时的表单值。键入是逐位进行的(例如在年份段键入 2027,中途会出现
   // 0002 / 0020 这些进行中的值),一旦最终越界被丢弃,要回到的是这个值而不是中途值。
   const timeEditBaseRef = useRef<string | null>(null)
@@ -360,11 +361,32 @@ export function TransactionsPanel({
     })
     setAdjustment(null)
   }
-  const submit = () => {
-    if (!canSubmit || !amounts) return
+  const allowAgain = canRecordAgain(form)
+  useEffect(() => {
+    if (!draftNumber) return
+    const frame = requestAnimationFrame(() => {
+      const amount = document.getElementById(amountId)
+      amount?.focus({ preventScroll: true })
+      amount?.scrollIntoView({ block: 'nearest' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [draftNumber, amountId])
+
+  const submit = (again = false) => {
+    if (!canSubmit || !amounts || (again && !allowAgain)) return
     void guard(async () => {
       const refs = await attachmentEditor.current?.prepare()
-      if (refs && await onSave(refs)) onDialogOpenChange(false)
+      if (!refs || !await onSave(refs)) return
+      if (!again) {
+        onDialogOpenChange(false)
+        onReset()
+        return
+      }
+      modes.current = {}
+      timeEditBaseRef.current = null
+      onFormChange(nextTransactionDraft(form))
+      // Remount the draft fields to release attachment URLs, searches and local allocation edits.
+      setDraftNumber((value) => value + 1)
     })
   }
   const changeCurrency = (code: string) => {
@@ -492,10 +514,10 @@ export function TransactionsPanel({
             )}
           </DialogHeader>
           <div className="min-h-0 overflow-y-auto">
-            <fieldset disabled={saving || selectingImages} className={`grid min-w-0 gap-4 p-4 md:gap-6 md:p-6 ${linkedReceipt ? '' : 'md:grid-cols-2'}`}>
+            <fieldset key={draftNumber} disabled={saving || selectingImages} className={`grid min-w-0 gap-4 p-4 md:gap-6 md:p-6 ${linkedReceipt ? '' : 'md:grid-cols-2'}`}>
               {isTransfer ? (
                 <div className="min-w-0 space-y-3">
-                  <TransactionAccountSelect label={t('transactions.placeholder.fromAccountName')} rows={accounts}
+                  <TransactionAccountGrid label={t('transactions.placeholder.fromAccountName')} rows={accounts}
                     name={form.from_account_name} id={form.from_account_id} disabled={dictionariesLoading}
                     onSelect={(row) => {
                       if (!row) return
@@ -511,7 +533,7 @@ export function TransactionsPanel({
                     </Button>
                     <div className="h-px flex-1 bg-border" />
                   </div>
-                  <TransactionAccountSelect label={t('transactions.placeholder.toAccountName')} rows={accounts}
+                  <TransactionAccountGrid label={t('transactions.placeholder.toAccountName')} rows={accounts}
                     name={form.to_account_name} id={form.to_account_id} disabled={dictionariesLoading}
                     excludeId={form.from_account_id || accounts.find((row) => row.name === form.from_account_name)?.id}
                     onSelect={(row) => row && onFormChange({ ...form, to_account_name: row.name, to_account_id: row.id })} />
@@ -557,7 +579,7 @@ export function TransactionsPanel({
                   </div>
                 </div>
                 {!isTransfer && (
-                  <TransactionAccountSelect label={t('transactions.table.account')} rows={accounts}
+                  <TransactionAccountGrid label={t('transactions.table.account')} rows={accounts}
                     name={form.account_name} id={form.account_id} optional={!linkedReceipt}
                     disabled={dictionariesLoading}
                     onSelect={(row) => onFormChange({ ...form, account_name: row?.name || '', account_id: row?.id || '' })} />
@@ -674,12 +696,13 @@ export function TransactionsPanel({
               </div>
             </fieldset>
           </div>
-          <DialogFooter className="shrink-0 border-t border-border/60 bg-card px-4 py-3 md:px-6">
+          <DialogFooter className="shrink-0 flex-wrap border-t border-border/60 bg-card px-3 py-3 md:px-6">
             <span className="mr-auto hidden items-center gap-1.5 text-xs text-muted-foreground sm:flex">
               <kbd className="rounded border px-1.5 py-0.5">Ctrl / ⌘ + Enter</kbd>{t('common.save')}
             </span>
             <Button
               variant="outline"
+              className="px-2.5 sm:px-4"
               disabled={saving}
               onClick={() => {
                 onReset()
@@ -688,7 +711,13 @@ export function TransactionsPanel({
             >
               {t('dialog.cancel')}
             </Button>
-            <Button disabled={!canSubmit || !amounts} onClick={submit} aria-keyshortcuts="Control+Enter Meta+Enter">
+            {allowAgain && (
+              <Button type="button" variant="outline" className="border-primary/60 bg-primary/10 px-2.5 sm:px-4"
+                disabled={!canSubmit || !amounts} onClick={() => submit(true)}>
+                {t('transactions.button.saveNext')}
+              </Button>
+            )}
+            <Button className="px-2.5 sm:px-4" disabled={!canSubmit || !amounts} onClick={() => submit()} aria-keyshortcuts="Control+Enter Meta+Enter">
               {form.editingId ? t('transactions.button.update') : t('transactions.button.create')}
             </Button>
           </DialogFooter>
@@ -729,19 +758,19 @@ export function TransactionsPanel({
 }
 
 /**
- * 弹窗每次打开时定格「打开时刻」(datetime-local 的本地字符串,精确到秒),作为时间
+ * 每次打开弹窗或再记一笔时定格「打开时刻」(datetime-local 的本地字符串,精确到秒),作为时间
  * 控件的上限 —— 选不到未来时间,对齐 App 记账转盘的 `maxDate: DateTime.now()`。
  * 弹窗开着期间不随时间推进(App 同样是打开即定格);关闭时清空。
  *
  * 用「渲染期间调整 state」而不是 ref:首帧就要拿到定格值,否则刚打开的那一帧 max
  * 还是上一次的旧值。
  */
-function useOpenedAtLocal(open: boolean): string | null {
+function useOpenedAtLocal(draft: number | null): string | null {
   const [openedAt, setOpenedAt] = useState<string | null>(null)
-  const [wasOpen, setWasOpen] = useState(false)
-  if (open !== wasOpen) {
-    setWasOpen(open)
-    setOpenedAt(open ? isoToDatetimeLocal(new Date().toISOString()) : null)
+  const [previous, setPrevious] = useState<number | null>(null)
+  if (draft !== previous) {
+    setPrevious(draft)
+    setOpenedAt(draft !== null ? isoToDatetimeLocal(new Date().toISOString()) : null)
   }
   return openedAt
 }

@@ -36,11 +36,11 @@ import { useAttachmentCache } from '../context/AttachmentCacheContext'
 import { useAuth } from '../context/AuthContext'
 import { useLedgers } from '../context/LedgersContext'
 import { useNotifyTransactionChange } from '../context/SyncSocketContext'
+import { useTransactionAccounts } from '../hooks/useTransactionAccounts'
 import { localizeError } from '../i18n/errors'
 import { accountTransactionFields } from '../lib/accountTransactions'
 import {
   bundleToReadResources,
-  filterTransactionAccounts,
   isSharedEditorLedger,
 } from '../lib/shared-ledger-mappers'
 import { onOpenEditCategory, onOpenEditTx, onOpenNewTx } from '../lib/txDialogEvents'
@@ -444,16 +444,11 @@ export function GlobalEditDialogs() {
 
   const editTxTargetLedger = ledgers.find((l) => l.ledger_id === editTxLedgerId)
   const editTxIsSharedEditor = isSharedEditorLedger(editTxTargetLedger)
-  const filteredEditTxAccounts = filterTransactionAccounts({
+  const filteredEditTxAccounts = useTransactionAccounts({
     accounts: editTxAccounts,
+    form: editTxForm,
     currency: editTxForm.currency || editTxBase,
     isSharedEditor: editTxIsSharedEditor,
-    editing: Boolean(editTxForm.editingId),
-    pinnedAccountNames: [
-      editTxForm.account_name,
-      editTxForm.from_account_name,
-      editTxForm.to_account_name,
-    ],
   })
 
   return (

@@ -22,7 +22,6 @@ import { useLedgers } from '../../context/LedgersContext'
 import { useSharedLedgerResources } from '../../context/SharedLedgerResourcesContext'
 import {
   bundleToReadResources,
-  filterTransactionAccounts,
   isSharedEditorLedger,
 } from '../../lib/shared-ledger-mappers'
 
@@ -31,6 +30,7 @@ import {
   ListChecks, ReceiptText, Search, Table2,
 } from 'lucide-react'
 import { AmountVisibilityButton, useAmountVisibility } from '../../components/AmountVisibility'
+import { useTransactionAccounts } from '../../hooks/useTransactionAccounts'
 import { useTransactionView } from '../../hooks/useTransactionView'
 import { outstandingMinor } from '../../lib/reimbursementBatch'
 
@@ -575,45 +575,24 @@ export function TransactionsPage() {
   const txDictionaryUserId = isAdminUser
     ? (txDraft.editingId && txDraft.editingOwnerUserId.trim()) || txUserId || sessionUserId || undefined
     : undefined
+  // 分类和账户由同一次请求更新。切换用户时不能复用旧字典。
+  const dictionaryReady = txDictionaryCategories.userId === txDictionaryUserId
   const txWriteCategories = txIsSharedEditor
     ? sharedAsRead.categories
-    : txDictionaryCategories.userId === txDictionaryUserId ? txDictionaryCategories.rows : []
+    : dictionaryReady ? txDictionaryCategories.rows : []
   const txForm = useMemo(
     () => txDialogOpen ? withDefaultTxCategory(txDraft, txWriteCategories) : txDraft,
     [txDialogOpen, txDraft, txWriteCategories],
   )
 
-  // v30 多币种(币种优先联动):账户下拉按表单所选币种过滤(默认=账本本位币,
-  // 与旧行为一致;选了 JPY → 只显示 JPY 账户)。
-  // 共享账本非 Owner(Editor)视角过滤 Owner 的 hidden 与 exclude_from_total 账户,
-  // 编辑历史交易时钉住该笔交易当前引用的账户。
   const txFormCurrency = (txForm.currency || txWriteLedgerCurrency).toUpperCase()
-  const txWriteAccounts = useMemo(() => {
-    const source = txIsSharedEditor
-      ? (sharedBundle ? sharedAsRead.accounts : [])
-      : txDictionaryAccounts
-    return filterTransactionAccounts({
-      accounts: source,
-      currency: txFormCurrency,
-      isSharedEditor: txIsSharedEditor,
-      editing: Boolean(txForm.editingId),
-      pinnedAccountNames: [
-        txForm.account_name,
-        txForm.from_account_name,
-        txForm.to_account_name,
-      ],
-    })
-  }, [
-    txDictionaryAccounts,
-    txFormCurrency,
-    txIsSharedEditor,
-    sharedBundle,
-    sharedAsRead.accounts,
-    txForm.editingId,
-    txForm.account_name,
-    txForm.from_account_name,
-    txForm.to_account_name,
-  ])
+  const txWriteAccounts = useTransactionAccounts({
+    accounts: txIsSharedEditor ? sharedAsRead.accounts : dictionaryReady ? txDictionaryAccounts : [],
+    form: txForm,
+    currency: txFormCurrency,
+    isSharedEditor: txIsSharedEditor,
+    dictionaryUserId: txDictionaryUserId,
+  })
   const txWriteTags =
     txIsSharedEditor && sharedBundle ? sharedAsRead.tags : txDictionaryTags
   const txFilterAccountOptions = useMemo(() => {
@@ -874,7 +853,8 @@ export function TransactionsPage() {
   const refreshAllSectionsRef = useRef(refreshAllSections)
   refreshAllSectionsRef.current = refreshAllSections
   useSyncRefresh(() => {
-    void refreshAllSectionsRef.current()
+    // 写入后的显式刷新会单独提示失败。并行的同步通知保留已有列表，等待下次刷新。
+    void refreshAllSectionsRef.current().catch(() => undefined)
   })
 
   useEffect(() => {
@@ -1377,16 +1357,18 @@ export function TransactionsPage() {
       if (activeLedgerId === ledgerId) {
         setBaseChangeId(res.new_change_id)
       }
-      setTxForm(txDefaults())
-      const refreshLedger = activeLedgerId || ledgerId
-      await refreshSectionData(refreshLedger, 'transactions')
-      setSuccessNotice(txForm.editingId ? t('notice.txUpdated') : t('notice.txCreated'))
-      return true
     } catch (err) {
-      if (await handleWriteFailure(err, 'transactions', ledgerId)) return false
+      if (await handleWriteFailure(err, 'transactions', ledgerId).catch(() => false)) return false
       setErrorNotice(renderError(err))
       return false
     }
+
+    // 写入成功后由编辑器决定关闭或继续。列表刷新失败不能让已保存的草稿再次提交。
+    setSuccessNotice(txForm.editingId ? t('notice.txUpdated') : t('notice.txCreated'))
+    void refreshSectionData(activeLedgerId || ledgerId, 'transactions').catch(() => {
+      toast.warning(t('transactions.notice.savedRefreshFailed'))
+    })
+    return true
   }
 
   const onDeleteTransaction = async (txId: string, ledgerId: string, revision?: number) => {

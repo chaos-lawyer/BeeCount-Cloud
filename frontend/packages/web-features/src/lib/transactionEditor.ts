@@ -1,5 +1,38 @@
 import type { ReadAccount, ReadCategory, ReadTag, ReadTransaction } from '@beecount/api-client'
-import { financialInputAmount, type TxForm } from '../forms'
+import { financialInputAmount, txDefaults, type TxForm } from '../forms'
+import { isoToDatetimeLocal } from './transactionTime'
+
+/** A linked payment or settlement must never create a second linked record. */
+export function canRecordAgain(form: TxForm): boolean {
+  return !form.editingId && !form.financial_details?.settlement_kind && !form.financial_details?.debt_origin_id
+}
+
+/** Carry over only repeatable choices, never line-specific data or an edit identity. */
+export function nextTransactionDraft(saved: TxForm): TxForm {
+  const fresh = txDefaults()
+  const previousDay = isoToDatetimeLocal(saved.happened_at).slice(0, 10)
+  const today = isoToDatetimeLocal(fresh.happened_at).slice(0, 10)
+  const common = {
+    ...fresh,
+    tx_type: saved.tx_type,
+    category_kind: saved.tx_type,
+    currency: saved.currency,
+    happened_at: previousDay && previousDay < today ? saved.happened_at : fresh.happened_at,
+  }
+  return saved.tx_type === 'transfer' ? {
+    ...common,
+    from_account_id: saved.from_account_id,
+    from_account_name: saved.from_account_name,
+    to_account_id: saved.to_account_id,
+    to_account_name: saved.to_account_name,
+  } : {
+    ...common,
+    category_id: saved.category_id,
+    category_name: saved.category_name,
+    account_id: saved.account_id,
+    account_name: saved.account_name,
+  }
+}
 
 /** Both the transaction page and the global editor must round-trip the same IDs. */
 export function transactionEditDraft(tx: ReadTransaction): TxForm {
