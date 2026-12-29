@@ -45,6 +45,7 @@ def recurring_reserve(
         tx = rule["transaction"]
         if (
             not rule.get("enabled", True)
+            or rule.get("execution_mode") == "remind"
             or tx.get("tx_type", "expense") != "expense"
             or tx.get("exclude_from_budget")
         ):

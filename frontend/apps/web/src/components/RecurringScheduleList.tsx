@@ -64,6 +64,7 @@ function period(row: RecurringRuleRow, t: ReturnType<typeof useT>, locale: strin
 
 export function RecurringScheduleList({
   items,
+  serverNow,
   ledger,
   ledgerName,
   currency,
@@ -73,6 +74,7 @@ export function RecurringScheduleList({
   onDelete,
 }: {
   items: RecurringRuleRow[]
+  serverNow?: string
   ledger: string
   ledgerName: string
   currency: string
@@ -197,7 +199,7 @@ export function RecurringScheduleList({
                   ? source.name + ' → ' + accountDetails(tx.to_account_id, tx.to_account).name
                   : source.name
               const note = tx.note?.trim()
-              const today = civilDate(new Date(), rule.time_zone)
+              const today = civilDate(serverNow ? new Date(serverNow) : new Date(), rule.time_zone)
               const delta = date ? Math.round((+utcDay(date) - +utcDay(today)) / 86400000) : null
               const relative =
                 delta === null
@@ -213,6 +215,7 @@ export function RecurringScheduleList({
                   minute: '2-digit',
                   timeZone: rule.time_zone,
                 }).format(new Date(row.next_due_at))
+              const mode = rule.execution_mode ?? 'auto'
               const previous = lastPostingDate(row)
               const amount = perPeriodAmount(tx, currency, locale, source.currency)
               const amountLabel = t(
@@ -342,7 +345,7 @@ export function RecurringScheduleList({
                     </div>
                     <div className="recurring-bill-next">
                       <dt className="text-xs text-muted-foreground">
-                        {t(enabled ? 'recurring.nextPosting' : 'recurring.postingStatus')}
+                        {t(enabled ? (mode === 'auto' ? 'recurring.nextPosting' : 'recurring.nextDue') : 'recurring.postingStatus')}
                         {enabled && (row.status === 'executing' || relative) && (
                           <>
                             {' · '}
@@ -379,7 +382,7 @@ export function RecurringScheduleList({
                         <dt className="sr-only">{t('recurring.frequency')}</dt>
                         <dd className="text-[13px] font-medium">{period(row, t, locale)}</dd>
                       </div>
-                      <div className="flex items-baseline gap-1 text-xs text-muted-foreground">
+                      {mode !== 'remind' && <div className="flex items-baseline gap-1 text-xs text-muted-foreground">
                         <dt className={previous ? undefined : 'sr-only'}>{t('recurring.lastPosting')}</dt>
                         <dd>
                           {previous ? (
@@ -388,8 +391,15 @@ export function RecurringScheduleList({
                             t(previous === null ? 'recurring.noHistory' : 'recurring.historyUnavailable')
                           )}
                         </dd>
-                      </div>
+                      </div>}
                     </dl>
+                    <p className="mt-1 text-xs leading-relaxed">
+                      {[
+                        t('recurring.mode.' + mode),
+                        rule.reminder_days != null && (rule.reminder_days === 0 ? t('recurring.sameDay') : t('recurring.before', {n: rule.reminder_days})),
+                        rule.notify_after && mode !== 'remind' && t('recurring.notifyAfter'),
+                      ].filter(Boolean).join(' · ')}
+                    </p>
                     <p className="mt-1 break-words text-xs text-muted-foreground">
                       {[ledgerName, account, currency].join(' · ')}
                     </p>

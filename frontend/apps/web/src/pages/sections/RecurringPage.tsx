@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 import { ChevronRight, Plus } from 'lucide-react'
-import { ApiError, changeRecurringRule, fetchRecurringRules, fetchSharedResources, type RecurringRuleList,
+import { ApiError, changeRecurringRule, fetchSharedResources,
   type RecurringRuleRow, type RuleConfig, type SharedResourcesBundle } from '@beecount/api-client'
 import { Button, Dialog, DialogContent, DialogDescription,
   DialogFooter, DialogHeader, DialogTitle, Input, useT } from '@beecount/ui'
 import { TagPickerDialog } from '@beecount/web-features'
+import { RecurringNotices } from '../../components/RecurringNotices'
+import { RecurringOptions } from '../../components/RecurringOptions'
 import { RecurringScheduleList } from '../../components/RecurringScheduleList'
 import { useAuth } from '../../context/AuthContext'
 import { useLedgers } from '../../context/LedgersContext'
-import { useSyncRefresh } from '../../context/SyncSocketContext'
+import { useRecurringRules } from '../../context/RecurringContext'
 import { editRecurringTransaction, recurringFormCurrency, recurringRuleTitle, recurringStartDate } from '../../lib/recurringPresentation'
 
 const selectClass = 'h-10 w-full rounded-md border border-input bg-background px-3 text-sm'
@@ -43,7 +45,7 @@ export default function RecurringPage() {
 function LedgerRules({ ledger, ledgerName, currency }: { ledger: string; ledgerName: string; currency: string }) {
   const t = useT()
   const { token } = useAuth()
-  const [list, setList] = useState<RecurringRuleList>()
+  const {list, notices, error: loadError, refresh} = useRecurringRules()
   const [resources, setResources] = useState<SharedResourcesBundle>()
   const [draft, setDraft] = useState<Draft>()
   const [preview, setPreview] = useState<string[]>()
@@ -51,26 +53,8 @@ function LedgerRules({ ledger, ledgerName, currency }: { ledger: string; ledgerN
   const [deleting, setDeleting] = useState<RecurringRuleRow>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const loading = useRef(0)
   const showError = (e: unknown) => setError(e instanceof ApiError && e.status === 409
     ? t('recurring.conflict') : e instanceof Error ? e.message : String(e))
-  const refresh = useCallback(async () => {
-    const version = ++loading.current
-    try {
-      const response = await fetchRecurringRules(token, ledger)
-      if (version === loading.current) setList(response)
-    } catch (e) {
-      if (version === loading.current) setError(e instanceof Error ? e.message : String(e))
-    }
-  }, [token, ledger])
-  useEffect(() => {
-    void refresh()
-    const interval = window.setInterval(() => { if (!document.hidden) void refresh() }, 15000)
-    window.addEventListener('focus', refresh)
-    return () => { loading.current++; clearInterval(interval); window.removeEventListener('focus', refresh) }
-  }, [refresh])
-  useSyncRefresh(refresh)
-
   async function open(row?: RecurringRuleRow) {
     setError('')
     setPreview(undefined)
@@ -99,6 +83,13 @@ function LedgerRules({ ledger, ledgerName, currency }: { ledger: string; ledgerN
   async function submit(e: FormEvent) {
     e.preventDefault()
     if (!draft || busy) return
+    if (!list?.occurrence_actions_supported && (
+      (draft.rule.execution_mode && draft.rule.execution_mode !== 'auto') ||
+      draft.rule.reminder_days != null || draft.rule.notify_after
+    )) {
+      setError(t('recurring.upgrade'))
+      return
+    }
     setBusy(true); setError('')
     try {
       const name = recurringRuleTitle(
@@ -200,7 +191,7 @@ function LedgerRules({ ledger, ledgerName, currency }: { ledger: string; ledgerN
       {optionItems.map(r => <option key={r.sync_id} value={r.sync_id}>{r.label}</option>)}
     </select></Field>
   }
-  const errorText = error && <p role="alert" className="text-sm text-destructive">{error}</p>
+  const errorText = (error || loadError) && <p role="alert" className="text-sm text-destructive">{error || loadError}</p>
   return <section className="w-full py-6">
     <header className="mb-5 flex items-center justify-between gap-3">
       <div><h1 className="text-3xl font-semibold tracking-tight">{t('nav.recurring')}</h1>
@@ -212,9 +203,13 @@ function LedgerRules({ ledger, ledgerName, currency }: { ledger: string; ledgerN
       <Button disabled={!list?.can_create || busy} onClick={() => void open()}><Plus size={16} />{t('recurring.new')}</Button>
     </header>
     {!draft && !deleting && errorText}
-    {list ? <RecurringScheduleList ledger={ledger} ledgerName={ledgerName} currency={currency} items={list.items} busy={busy}
+    {notices.length > 0 && <section className="mb-4 rounded-xl border bg-card px-4 py-1">
+      <h2 className="pt-2 text-sm font-semibold">{t('recurring.notices')}</h2>
+      <div className="max-h-80 divide-y overflow-y-auto"><RecurringNotices ledger={ledger} currency={currency} /></div>
+    </section>}
+    {list ? <RecurringScheduleList ledger={ledger} ledgerName={ledgerName} currency={currency} items={list.items} serverNow={list.server_now} busy={busy}
       onEdit={row => void open(row)} onToggle={row => void change(row,row.status === 'paused' ? 'resume' : 'pause')}
-      onDelete={row => {setError('');setDeleting(row)}} /> : !error && <p role="status">{t('common.loading')}</p>}
+      onDelete={row => {setError('');setDeleting(row)}} /> : !errorText && <p role="status">{t('common.loading')}</p>}
     <Dialog open={!!draft} onOpenChange={v => { if (!v && !busy) {setDraft(undefined);setError('')} }}>
       <DialogContent className="max-h-[88dvh] overflow-auto">
         <DialogHeader><DialogTitle>{t(draft?.row ? 'common.edit' : 'recurring.new')}</DialogTitle>
@@ -241,6 +236,9 @@ function LedgerRules({ ledger, ledgerName, currency }: { ledger: string; ledgerN
               <ChevronRight size={16} className="shrink-0 text-muted-foreground" aria-hidden />
             </button>
           </div>
+          {list?.occurrence_actions_supported
+            ? <RecurringOptions rule={config} edit={edit} />
+            : <p className="col-span-2 text-sm text-muted-foreground">{t('recurring.upgrade')}</p>}
           <Field title={t('recurring.frequency')}><select className={selectClass} value={config.frequency} onChange={e => edit({frequency:e.target.value as RuleConfig['frequency'],day_of_month:null,day_of_week:null,month_of_year:null})}>
             {['daily','weekly','monthly','yearly'].map(k => <option key={k} value={k}>{t(`recurring.${k}`)}</option>)}</select></Field>
           <Field title={t('recurring.interval')}><Input type="number" min={1} max={365} required value={config.interval || ''} onChange={e => edit({interval:Number(e.target.value)})}/></Field>
@@ -256,7 +254,9 @@ function LedgerRules({ ledger, ledgerName, currency }: { ledger: string; ledgerN
           <Field title={t('recurring.zone')}><Input required value={config.time_zone} onChange={e => edit({time_zone:e.target.value})}/></Field>
           <div className="col-span-2"><Field title={t('recurring.note')}><Input value={tx.note || ''} onChange={e => editTx({note:e.target.value})}/></Field></div>
         </fieldset>
-        {preview && <div className="rounded-lg bg-muted p-3"><strong>{t('recurring.next')}</strong><ul>{preview.slice(0,3).map(d => <li key={d}>{formatDue(d,config.time_zone)}</li>)}</ul>{!preview.length && t('recurring.completed')}</div>}
+        {preview && <div className="rounded-lg bg-muted p-3"><strong>
+          {t('recurring.mode.' + (config.execution_mode ?? 'auto'))} · {t('recurring.nextDates')}
+        </strong><ul>{preview.slice(0,3).map(d => <li key={d}>{formatDue(d,config.time_zone)}</li>)}</ul>{!preview.length && t('recurring.completed')}</div>}
         {errorText}<DialogFooter><Button type="button" variant="ghost" disabled={busy} onClick={() => {setDraft(undefined);setError('')}}>{t('common.cancel')}</Button>
           <Button disabled={busy}>{t(preview ? 'common.save' : 'recurring.preview')}</Button></DialogFooter></form>}
       </DialogContent>

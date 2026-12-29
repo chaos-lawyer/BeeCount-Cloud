@@ -18,7 +18,11 @@ export type RecurringTransaction = {
   to_account?: string | null
 }
 
+export type RecurringMode = 'auto' | 'confirm' | 'remind'
 export type RuleConfig = {
+  execution_mode?: RecurringMode
+  reminder_days?: number | null
+  notify_after?: boolean
   name: string
   transaction: RecurringTransaction
   frequency: 'daily' | 'weekly' | 'monthly' | 'yearly'
@@ -40,7 +44,15 @@ export type RecurringRuleRow = {
   next_local?: string | null
   next_due_at: string | null
   can_edit: boolean
-  data: { rule: RuleConfig; executed_count: number; last_due_at?: string; anchor_local?: string }
+  data: {
+    rule: RuleConfig
+    executed_count: number
+    last_due_at?: string
+    anchor_local?: string
+    posted_notice_at?: string | null
+    posted_notice_amount?: number | null
+    posted_notice_currency?: string | null
+  }
 }
 export type RecurringRuleList = {
   items: RecurringRuleRow[]
@@ -48,8 +60,19 @@ export type RecurringRuleList = {
   can_create: boolean
   scheduler_enabled: boolean
   tag_ids_supported?: boolean
+  occurrence_actions_supported?: boolean
+  server_now?: string
 }
-type RuleChange = {
+export type OccurrenceChange = {
+  record_id: string
+  expected_revision: number
+  due_at: string
+  confirm: true
+} & (
+  | { action: 'confirm_occurrence'; amount?: number }
+  | { action: 'skip_occurrence' | 'dismiss_notice'; amount?: never }
+)
+type RuleChange = OccurrenceChange | {
   action: 'create' | 'update' | 'pause' | 'resume' | 'delete'
   client_id?: string
   record_id?: string
@@ -58,7 +81,7 @@ type RuleChange = {
   confirm: boolean
 }
 const path = (ledger: string) => `/ledgers/${encodeURIComponent(ledger)}/recurring-rules`
-export const fetchRecurringRules = (token: string, ledger: string) =>
-  authedGet<RecurringRuleList>(path(ledger), token)
+export const fetchRecurringRules = (token: string, ledger: string, signal?: AbortSignal) =>
+  authedGet<RecurringRuleList>(path(ledger), token, signal)
 export const changeRecurringRule = (token: string, ledger: string, payload: RuleChange) =>
   authedPost<{ status: string; next_occurrences?: string[] }>(path(ledger), token, payload)

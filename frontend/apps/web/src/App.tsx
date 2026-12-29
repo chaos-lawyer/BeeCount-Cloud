@@ -4,6 +4,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from
 import { API_BASE, clearStoredSession, configureHttp, getStoredUserId, refreshAuth } from '@beecount/api-client'
 import { useT } from '@beecount/ui'
 
+import { RecurringLayout } from './context/RecurringContext'
 import { AppShell } from './app/AppShell'
 import { loginDestination, RequireAuth } from './app/router'
 import { clearPersistedUserCache } from './lib/persistentCache'
@@ -188,6 +189,7 @@ function AppRoutes() {
         }
       />
       <Route path="/app" element={shellElement}>
+        <Route element={<RecurringLayout />}>
         <Route index element={<Navigate to="overview" replace />} />
         <Route
           path="overview"
@@ -346,6 +348,7 @@ function AppRoutes() {
         />
         {/* legacy 深链 /app/:ledgerId/... 目前直接 fall-through 到 transactions */}
         <Route path="*" element={<Navigate to="/app/overview" replace />} />
+        </Route>
       </Route>
       <Route path="/" element={<Navigate to={token ? '/app/overview' : '/login'} replace />} />
       <Route path="*" element={<Navigate to={token ? '/app/overview' : '/login'} replace />} />

@@ -1,12 +1,12 @@
 """Ledger-scoped recurring rule management shared by Web and mobile."""
 
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -14,7 +14,7 @@ from ..config import get_settings
 from ..database import get_db
 from ..deps import get_current_user, require_any_scopes
 from ..ledger_access import WRITABLE_ROLES, require_accessible_ledger_by_external_id
-from ..mcp.rule_tools import RecurringRule, change_recurring_rule
+from ..mcp.rule_tools import RecurringRule, change_recurring_rule, resolve_recurring_occurrence
 from ..mcp.workflow_tools import record_out
 from ..models import MCPStateRecord, User
 from ..recurring_handoff import last_imported_dates
@@ -30,7 +30,18 @@ class LocalOccurrence(BaseModel):
 
 
 class RuleChange(BaseModel):
-    action: Literal["create", "update", "pause", "resume", "delete"]
+    action: Literal[
+        "create",
+        "update",
+        "pause",
+        "resume",
+        "delete",
+        "confirm_occurrence",
+        "skip_occurrence",
+        "dismiss_notice",
+    ]
+    due_at: AwareDatetime | None = None
+    amount: float | None = Field(default=None, gt=0, strict=True, allow_inf_nan=False)
     data: RecurringRule | None = None
     record_id: UUID | None = None
     expected_revision: int | None = Field(default=None, ge=1)
@@ -40,6 +51,7 @@ class RuleChange(BaseModel):
     automatic: bool = False
     consumed_through: date | None = None
     last_generated_date: date | None = None
+    last_skipped_date: date | None = None
     distinct: bool = False
     local_transactions: list[LocalOccurrence] = Field(default_factory=list, max_length=50000)
     reviewed_mapping: str | None = None
@@ -90,6 +102,8 @@ def list_rules(
         can_create=role in WRITABLE_ROLES,
         scheduler_enabled=settings.mcp_recurring_enabled,
         tag_ids_supported=True,
+        occurrence_actions_supported=True,
+        server_now=datetime.now(timezone.utc).isoformat(),
         time_zone=settings.scheduler_timezone or settings.cloud_timezone or "UTC",
     )
 
@@ -103,29 +117,49 @@ async def change_rule(ledger_id: str, change: RuleChange, user: User = Depends(g
     if change.migrate and (change.action not in {"create", "update"} or not change.client_id):
         raise HTTPException(422, "A migration requires a stable client_id")
     try:
-        result = await change_recurring_rule(
-            user,
-            change.action,
-            ledger_id,
-            change.data,
-            str(change.record_id) if change.record_id else None,
-            change.expected_revision,
-            change.confirm,
-            client_id=change.client_id,
-            migration=change.migrate,
-            automatic=change.automatic,
-            distinct=change.distinct,
-            local_transactions=[v.model_dump(mode="json") for v in change.local_transactions]
-            if change.migrate
-            else [],
-            reviewed_mapping=change.reviewed_mapping,
-            last_generated_date=change.last_generated_date.isoformat()
-            if change.migrate and change.last_generated_date
-            else None,
-            consumed_through=change.consumed_through.isoformat()
-            if change.migrate and change.consumed_through
-            else None,
-        )
+        if change.action in {"confirm_occurrence", "skip_occurrence", "dismiss_notice"}:
+            if "confirm" in change.model_fields_set and not change.confirm:
+                raise HTTPException(422, "Occurrence actions do not support preview")
+            if not change.due_at or change.data is not None:
+                raise HTTPException(422, "Occurrence actions require due_at and no rule data")
+            if change.amount is not None and change.action != "confirm_occurrence":
+                raise HTTPException(422, "Only confirmation can override the amount")
+            result = await resolve_recurring_occurrence(
+                user,
+                ledger_id,
+                change.action,
+                str(change.record_id),
+                change.expected_revision,
+                change.due_at,
+                change.amount,
+            )
+        else:
+            result = await change_recurring_rule(
+                user,
+                change.action,
+                ledger_id,
+                change.data,
+                str(change.record_id) if change.record_id else None,
+                change.expected_revision,
+                change.confirm,
+                client_id=change.client_id,
+                migration=change.migrate,
+                automatic=change.automatic,
+                distinct=change.distinct,
+                local_transactions=[v.model_dump(mode="json") for v in change.local_transactions]
+                if change.migrate
+                else [],
+                reviewed_mapping=change.reviewed_mapping,
+                last_generated_date=change.last_generated_date.isoformat()
+                if change.migrate and change.last_generated_date
+                else None,
+                last_skipped_date=change.last_skipped_date.isoformat()
+                if change.migrate and change.last_skipped_date
+                else None,
+                consumed_through=change.consumed_through.isoformat()
+                if change.migrate and change.consumed_through
+                else None,
+            )
     except ValueError as exc:
         message = str(exc)
         code = 422

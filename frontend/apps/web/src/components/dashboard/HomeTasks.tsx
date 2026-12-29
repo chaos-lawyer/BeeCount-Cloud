@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { ChartPie, ChevronRight, CreditCard, FileCheck2, Receipt, type LucideIcon } from 'lucide-react'
+import { ChartPie, ChevronRight, CreditCard, FileCheck2, Receipt, Repeat2, type LucideIcon } from 'lucide-react'
 import {
   fetchReadTransactions, reconciliation, type ReadBudget, type ReadLedger, type ReadTransaction,
   type StatementSummary, type WorkspaceAccount,
@@ -11,6 +11,8 @@ import {
 } from '@beecount/web-features'
 
 import { budgetCalendarDays } from '../../lib/budgetReserve'
+import { RecurringNotices } from '../RecurringNotices'
+import { useRecurringRules } from '../../context/RecurringContext'
 import { useAuth } from '../../context/AuthContext'
 import { useSyncRefresh } from '../../context/SyncSocketContext'
 import { CREDIT_ALLOCATION_CHANGED, loadCreditCardStatementsBatch } from '../../lib/creditStatementLoader'
@@ -30,8 +32,9 @@ type Props = {
   days?: number
 }
 
-function TaskGroup({ title, hint, count, more, children, icon: Icon, color }: {
+function TaskGroup({ title, hint, count, more, children, icon: Icon, color, expandedHeight }: {
   icon: LucideIcon
+  expandedHeight?: string
   color: string
   hint?: string
   title: string
@@ -51,7 +54,7 @@ function TaskGroup({ title, hint, count, more, children, icon: Icon, color }: {
         <ChevronRight className="size-4 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden />
       </span>
     </summary>
-    <div className="max-h-64 divide-y overflow-y-auto text-[13px]">{children}</div>
+    <div className={`${expandedHeight ?? 'max-h-64'} divide-y overflow-y-auto text-[13px]`}>{children}</div>
   </details>
 }
 
@@ -60,6 +63,7 @@ type CardDue = { account: WorkspaceAccount; bill: CreditCardStatement }
 export function HomeTasks({ ledger, accounts, budgets, usage, hidden, days }: Props) {
   const t = useT()
   const { token } = useAuth()
+  const { notices, list, error, refresh: refreshRules } = useRecurringRules()
   const [refresh, setRefresh] = useState(0)
   const [limit, setLimit] = useState(pageSize)
   const [bank, setBank] = useState<StatementSummary[] | null>()
@@ -115,9 +119,9 @@ export function HomeTasks({ ledger, accounts, budgets, usage, hidden, days }: Pr
   const { start, end } = currentMonthRange(ledger.month_start_day ?? 1)
   const periodLength = budgetCalendarDays(start, end)
   const alerts = nearingBudgets(budgets, usage)
-  const hasErrors = incomplete || bank === null || cards === null || pending === null
-  const loading = bank === undefined || cards === undefined || pending === undefined
-  const count = alerts.length + (bank?.length ?? 0) + (cards?.length ?? 0) + Math.min(limit, pending?.length ?? 0)
+  const hasErrors = !!error || incomplete || bank === null || cards === null || pending === null
+  const loading = (!list && !error) || bank === undefined || cards === undefined || pending === undefined
+  const count = notices.length + alerts.length + (bank?.length ?? 0) + (cards?.length ?? 0) + Math.min(limit, pending?.length ?? 0)
   const hasTasks = count > 0
   return <section className="flex min-h-[292px] flex-col rounded-2xl border bg-card px-4 py-4 text-sm lg:px-[22px]">
     <div className="flex min-h-9 items-center justify-between gap-2">
@@ -131,7 +135,7 @@ export function HomeTasks({ ledger, accounts, budgets, usage, hidden, days }: Pr
       </Link>
     </div>
     {hasErrors && <p role="alert" className="text-xs text-muted-foreground">{t('home.ux.partial')}
-      <button type="button" className="ml-2 text-primary underline" onClick={reload}>{t('recon.retry')}</button>
+      <button type="button" className="ml-2 text-primary underline" onClick={() => { reload(); void refreshRules() }}>{t('recon.retry')}</button>
     </p>}
     {!hasTasks && !hasErrors && <p role="status" className="flex flex-1 items-center justify-center py-4 text-sm text-muted-foreground">
       {t(loading ? 'common.loading' : 'home.ux.empty')}
@@ -174,6 +178,15 @@ export function HomeTasks({ ledger, accounts, budgets, usage, hidden, days }: Pr
         </button>)}
         {pending.length > limit && limit < 1999 && <button type="button" className={rowStyle}
           onClick={() => setLimit(n => Math.min(n + pageSize, 1999))}>{t('batchReimbursement.more')}</button>}
+      </TaskGroup>}
+      {notices.length > 0 && <TaskGroup count={notices.length} icon={Repeat2} expandedHeight="max-h-[min(55dvh,28rem)]"
+        color="bg-violet-50 text-violet-800 dark:bg-violet-950 dark:text-violet-200"
+        title={t('nav.recurring')}
+        hint={t('recurring.notice.' + notices[0].kind) + ' · ' + notices[0].row.data.rule.name}>
+        <RecurringNotices ledger={id} currency={ledger.currency} hidden={hidden} />
+        <Link className={rowStyle} to="/app/recurring">
+          {t('recurring.manage')}<ChevronRight className="size-4" aria-hidden />
+        </Link>
       </TaskGroup>}
     </div>}
     {days != null && <div className="mt-auto pt-2">
