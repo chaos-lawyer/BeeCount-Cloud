@@ -1,7 +1,9 @@
+import { ArrowLeftRight, ReceiptText, Undo2 } from 'lucide-react'
 import type { AttachmentRef, ReadCategory, ReadTag, ReadTransaction } from '@beecount/api-client'
 import { useT } from '@beecount/ui'
 
 import { Amount } from './Amount'
+import { TransactionAccount, transactionAmountClass } from './TransactionPresentation'
 import { ReimbursementGroupRow } from './ReimbursementGroupRow'
 import { fullRefund, settlementOriginal, settlementTitle } from '../lib/transactionSettlements'
 import { CategoryIcon } from './CategoryIcon'
@@ -68,13 +70,7 @@ type CommonProps = {
 }
 
 /**
- * 通用交易行组件。支持两种 variant：
- *  - `default`: 用于交易页列表 —— 顶部一行时间 + 金额，下面一行分类·账户 +
- *    tag badges，再下面附件缩略图（如有）。hover 出现编辑/删除。
- *  - `compact`: 用于弹窗（例如标签详情）—— 信息密度更高，附件用小图标代替
- *    缩略图。
- *
- * 刻意不展示账本名 / 创建人邮箱：用户明确说首页场景下不需要这两列。
+ * 两个密度的交易列表共用同一布局。左侧显示分类、备注和时间，右侧显示金额和账户。
  */
 export function TransactionRow({
   row,
@@ -104,7 +100,7 @@ export function TransactionRow({
 }: CommonProps) {
   const t = useT()
   if (row.reimbursement_group?.length) {
-    return <ReimbursementGroupRow hideAmounts={hideAmounts} ledgerCurrency={ledgerCurrency} members={row.reimbursement_group} compact={variant === 'compact'}
+    return <ReimbursementGroupRow hideAmounts={hideAmounts} ledgerCurrency={ledgerCurrency} row={row} compact={variant === 'compact'}
       showTime={showTransactionTime} showLedger={showLedger}
       onOpen={onSelect ? () => onSelect(row) : undefined} />
   }
@@ -113,9 +109,9 @@ export function TransactionRow({
   const reimbursed = row.tx_type === 'expense' ? row.settlement_totals?.reimbursement_minor || 0 : 0
   const attachments = Array.isArray(row.attachments) ? row.attachments : []
 
-  const amountClass = receiptTitle
-    ? row.financial_details?.settlement_kind === 'refund' ? 'text-muted-foreground' : 'text-sky-600 dark:text-sky-400'
-    : row.tx_type === 'expense' ? 'text-expense' : row.tx_type === 'income' ? 'text-income' : 'text-foreground'
+  const amountClass = transactionAmountClass(row)
+  const FallbackIcon = row.tx_type === 'transfer' ? ArrowLeftRight
+    : row.financial_details?.settlement_kind === 'refund' ? Undo2 : receiptTitle ? ReceiptText : null
   const transferOut = Boolean(currentAccountId && row.from_account_id === currentAccountId)
   const transferIn = Boolean(currentAccountId && row.to_account_id === currentAccountId)
   const sign = row.tx_type === 'expense' ? '-' : row.tx_type === 'income' ? '+'
@@ -135,11 +131,6 @@ export function TransactionRow({
     categoryText,
     note: row.note,
   })
-  const accountText =
-    row.tx_type === 'transfer'
-      ? `${row.from_account_name || '-'} → ${row.to_account_name || '-'}`
-      : row.account_name || '-'
-
   const isCompact = variant === 'compact'
   // Keep the refund/reimbursement type visible on narrow screens, even with
   // action buttons, a note and a ledger chip in the same row.
@@ -159,9 +150,12 @@ export function TransactionRow({
     if (!categoryById) return null
     const byId = row.category_id ? categoryById.get(row.category_id) : null
     if (byId) return byId
-    if (!row.category_name) return null
+    const original = settlementOriginal(row)
+    const name = original?.category_name || row.category_name
+    const kind = original?.category_name ? 'expense' : row.category_kind
+    if (!name) return null
     for (const cat of categoryById.values()) {
-      if (cat.name === row.category_name && cat.kind === row.category_kind) return cat
+      if (cat.name === name && cat.kind === kind) return cat
     }
     return null
   })()
@@ -179,7 +173,7 @@ export function TransactionRow({
   }
   const isInteractive = selectionMode || Boolean(onSelect)
 
-  // 详情弹窗没有可靠的 hover 区域，操作常显在金额下方，给标题和备注留出空间。
+  // 在窄屏弹窗保留可直接操作的编辑和删除按钮。
   const actions = !selectionMode && (!isCompact || canManage) && (onEdit || onDelete) ? (
     <div className={`flex items-center gap-0.5 ${onSelect && !isCompact ? 'max-md:hidden' : ''} ${isCompact ? '' : 'opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100'}`}>
       {onEdit ? (
@@ -255,32 +249,23 @@ export function TransactionRow({
           />
         </div>
       ) : null}
-      {/* 2×2 grid layout — 左右各 2 行:
-            ┌──────────────────┬──────────────┐
-            │ 分类 / 备注       │ hover + 金额  │  顶
-            ├──────────────────┼──────────────┤
-            │ 时间·账户·tag·附件│ chip(头像)    │  底
-            └──────────────────┴──────────────┘
-          顶/底行因为同 grid row 自然底对齐;showCreator=false 时 chip
-          单元为空(row 高度由顶行决定),tile 跟单人账本完全一致;
-          有 chip 时 row 高度被撑,左下 meta 自然贴底,跟 chip 水平对齐。 */}
       <div
         className="min-w-0 flex-1 grid gap-x-3"
-        style={{ gridTemplateColumns: '1fr auto', gridTemplateRows: 'auto 1fr' }}
+        style={{ gridTemplateColumns: 'minmax(0, 1fr) fit-content(52%)' }}
       >
         {/* 左上:分类 + 备注 + 账本名(showLedger,主题色) — self-start 钉到 row 顶部 */}
         <div className="flex min-w-0 items-center gap-2 self-start">
-          {categoryEntry ? (
-            <CategoryIcon
-              icon={categoryEntry.icon}
-              iconType={categoryEntry.icon_type}
-              iconCloudFileId={categoryEntry.icon_cloud_file_id}
-              iconPreviewUrlByFileId={iconPreviewUrlByFileId}
-              size={isCompact ? 16 : 18}
-              className="shrink-0 text-muted-foreground"
-            />
+          {categoryEntry || FallbackIcon ? (
+            <span aria-hidden className={'inline-flex shrink-0 ' + amountClass}>
+              {categoryEntry ? (
+                <CategoryIcon icon={categoryEntry.icon} iconType={categoryEntry.icon_type}
+                  iconCloudFileId={categoryEntry.icon_cloud_file_id} iconPreviewUrlByFileId={iconPreviewUrlByFileId}
+                  size={isCompact ? 16 : 18} fallbackLabel={categoryEntry.name} />
+              ) : FallbackIcon && <FallbackIcon size={isCompact ? 16 : 18} />}
+            </span>
           ) : null}
-          <span className={`truncate text-sm font-medium ${receiptTitle ? 'shrink-0 max-w-full' : ''}`}>{rowTitle.primary}</span>
+          <span className={`min-w-0 truncate text-sm font-medium ${receiptTitle ? 'shrink-0 max-w-[calc(100%-26px)]' : ''}`}
+            title={rowTitle.primary}>{rowTitle.primary}</span>
           {rowTitle.parenNote ? (
             <span className="truncate text-xs text-muted-foreground">
               ({rowTitle.parenNote})
@@ -290,9 +275,9 @@ export function TransactionRow({
         </div>
 
         {/* 右上:hover 动作 + 金额 — self-start 钉顶 */}
-        <div className="flex shrink-0 items-center justify-end gap-2 self-start">
+        <div className="flex min-w-0 items-center justify-end gap-2 self-start text-right">
           {!stackActions && actions}
-          <span className={`font-mono tabular-nums font-bold ${amountClass} ${isCompact ? 'text-sm' : 'text-base'}`}>
+          <span className={`min-w-0 break-words font-mono tabular-nums font-bold ${amountClass} ${isCompact || (!hideAmounts && row.amount >= 1e9) ? 'text-sm' : 'text-base'}`}>
             {hideAmounts ? '••••••' : <>
             {sign}
             {/* 外币显示其币种符号(JP¥/US$…,与本位币一眼区分);本位币维持纯数字 */}
@@ -304,16 +289,13 @@ export function TransactionRow({
           </span>
         </div>
 
-        {/* 左下:时间·账户·标签·附件 — self-end 钉到 row 底部 */}
-        <div className={`mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 self-end ${
+        {/* 左下:时间·标签·附件 */}
+        <div className={`mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 self-start ${
           isCompact ? 'text-[11px]' : 'text-xs'
         } text-muted-foreground`}>
           <span className="font-mono tabular-nums">
             {formatTransactionTime(row.happened_at, showTransactionTime ? 'datetime' : 'date')}
           </span>
-          {accountText && accountText !== '-' ? (
-            <span className="truncate">· {accountText}</span>
-          ) : null}
           {!hideAmounts && ledgerCurrency && fee > 0 && (
             <span className="tabular-nums">
               {t('recording.fee')} {currency} {(fee / 100).toFixed(2)}
@@ -369,14 +351,14 @@ export function TransactionRow({
           {row.exclude_from_budget ? (
             <span>· {t('txFlagBudgetExcludedTag')}</span>
           ) : null}
-        </div>
-
-        {/* 右下:≈折算(反馈14:与左下时间行平齐)+ 创建/编辑头像 chip —
-            self-end 钉到 row 底部,跟左下 meta 同 grid row,水平自动对齐 */}
-        <div className={`mt-1 flex shrink-0 self-end ${stackActions && actions ? 'flex-col items-end' : 'items-center justify-end gap-2'}`}>
           {showCreator ? (
             <CreatorEditorChip row={row} currentUserId={currentUserId} t={t} />
           ) : null}
+        </div>
+
+        {/* 右下:账户跟随金额，折算信息和行内操作独立换行。 */}
+        <div className="mt-1 flex min-w-0 flex-col items-end gap-1 self-start break-words text-right">
+          <TransactionAccount row={row} compact={isCompact} />
           {hideAmounts ? null : isForeignCurrency && row.native_amount == null ? (
             <span className="text-xs text-amber-700 dark:text-amber-300">{t('transactions.unconverted')}</span>
           ) : isForeignCurrency ? (

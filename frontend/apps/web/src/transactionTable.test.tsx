@@ -62,3 +62,74 @@ describe('desktop transactions', () => {
     } finally { vi.unstubAllGlobals() }
   })
 })
+
+const category = {
+  id: 'food', name: 'Food', kind: 'expense' as const, icon: 'restaurant', icon_type: 'material',
+  level: null, sort_order: null, parent_name: null, last_change_id: 0,
+}
+
+function presentations(tx: WorkspaceTransaction, hideAmounts = false) {
+  const props = { categories: [category], hideAmounts }
+  return [
+    table([tx], hideAmounts),
+    ...(['default', 'compact'] as const).map(variant => renderToStaticMarkup(
+      <LocaleProvider dictionaries={dictionaries}>
+        <TransactionList {...props} items={[tx]} variant={variant} />
+      </LocaleProvider>
+    )),
+  ]
+}
+
+describe('账单颜色和账户位置', () => {
+  const transfer = { ...row, tx_type: 'transfer' as const, category_name: null,
+    from_account_name: 'Bank', to_account_name: 'Cash', account_name: null }
+  function settlement(settlement_kind: 'refund' | 'reimbursement_receipt'): WorkspaceTransaction {
+    return { ...receipt, financial_details: {
+      settlement_kind, original_transaction_id: row.id, reimbursable: false,
+      discount_minor: 0, fee_minor: 0, fee_mode: 'added',
+    } }
+  }
+
+  it.each([
+    ['支出', row, 'text-expense'],
+    ['收入', receipt, 'text-income'],
+    ['转账', transfer, 'text-foreground'],
+    ['退款', settlement('refund'), 'text-muted-foreground'],
+    ['报销到账', settlement('reimbursement_receipt'), 'text-sky-600 dark:text-sky-400'],
+    ['合并报销', group, 'text-sky-600 dark:text-sky-400'],
+  ] as const)('%s 的图标与金额在表格、列表和弹窗中同色', (_, tx, color) => {
+    for (const html of presentations(tx)) {
+      const icon = html.match(/<(?:span|svg)[^>]*aria-hidden="true"[^>]*>/)?.[0]
+      const amount = html.match(/<span class="[^"]*">(?:<span class="[^"]*text-inherit[^"]*">)?[+−⇄¥0-9-][^<]*[.][0-9]{2}</)?.[0]
+      expect(icon).toContain(color)
+      expect(amount).toContain(color)
+    }
+  })
+
+  it('账户紧跟金额，隐藏模式也保留账户、转账路径和多账户说明', () => {
+    const different = { ...group, reimbursement_group: [receipt, { ...receipt, id: 'other', account_name: 'Cash' }] }
+    for (const [tx, name] of [[row, 'Card'], [transfer, 'Bank → Cash'],
+      [different, dictionaries.en['settlementView.multipleAccounts']]] as const) {
+      for (const hide of [false, true]) {
+        for (const html of presentations(tx, hide)) {
+          const amount = html.indexOf(hide ? '••••••' : tx === different ? '1,000.10' : '1,234.50')
+          expect(amount).toBeGreaterThan(-1)
+          expect(html.indexOf('title="' + name + '"')).toBeGreaterThan(amount)
+          expect(html).not.toContain('· ' + name)
+          if (hide) expect(html).not.toMatch(/1,000\.10|1,234\.50|500\.05/)
+        }
+      }
+    }
+  })
+
+  it('自定义分类图片仍使用原图，账单不保留空的账户列', () => {
+    const props = { categories: [{ ...category, icon_type: 'custom', icon: '/images/custom.png' }] }
+    const html = renderToStaticMarkup(<LocaleProvider dictionaries={dictionaries}>
+      <TransactionList {...props} items={[row]} />
+      <TransactionTable {...props} currency="CNY" rows={[row]} selectionMode={false} />
+    </LocaleProvider>)
+    expect(html.match(/src="\/images\/custom.png"/g)).toHaveLength(2)
+    expect(html).not.toContain('>' + dictionaries.en['transactions.table.account'] + '</th>')
+    expect(html).not.toMatch(/text-(amber|violet|teal)-[789]00/)
+  })
+})
