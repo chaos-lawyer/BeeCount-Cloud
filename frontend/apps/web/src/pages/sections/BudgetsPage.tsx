@@ -13,7 +13,7 @@ import {
   type ReadBudgetUsage,
   type WorkspaceCategory,
 } from '@beecount/api-client'
-import { Button, Card, CardContent, CardHeader, useT, useToast } from '@beecount/ui'
+import { Button, useT, useToast } from '@beecount/ui'
 import {
   BudgetsPanel,
   budgetDefaults,
@@ -273,12 +273,12 @@ function LedgerBudgets({ preference }: { preference: string }) {
   }
 
   return (
-    <Card className="bc-panel">
-      <CardHeader className="flex-row items-center gap-2 space-y-0">
-        <h1 tabIndex={-1} className="text-lg font-semibold tracking-tight">{t('nav.budgets')}</h1>
+    <section className="space-y-4">
+      <header className="flex min-h-11 items-center gap-2">
+        <h1 tabIndex={-1} className="text-xl font-semibold tracking-tight sm:text-2xl">{t('nav.budgets')}</h1>
         <AmountVisibilityButton hidden={hideAmounts} onToggle={toggleAmounts} />
-      </CardHeader>
-      <CardContent>
+      </header>
+      <div className="bc-panel p-4 sm:p-5">
         {reserve === null && <div role="alert" className="mb-4 flex items-center gap-2 text-sm">
           {t('budgets.usageError')}
           <Button size="sm" variant="outline" onClick={() => void refresh()}>{t('recon.retry')}</Button>
@@ -311,7 +311,7 @@ function LedgerBudgets({ preference }: { preference: string }) {
             onReserveChange={toggleReserve}
           />
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   )
 }

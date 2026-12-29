@@ -40,6 +40,18 @@ const statement = computeCreditCardStatementFromRows({
 })!
 
 describe('资产金额隐私', () => {
+  it('桌面每组三列，即使只有一个账户也保留列宽和分组标题', () => {
+    const html = renderToStaticMarkup(
+      <LocaleProvider dictionaries={dictionaries}>
+        <AccountsPanel canManage form={accountDefaults()} hideCurrencyCards rows={[wallet]}
+          onFormChange={vi.fn()} onEdit={vi.fn()} onSave={vi.fn()} onReset={vi.fn()} />
+      </LocaleProvider>,
+    )
+    expect(html).toContain('sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4')
+    expect(html.match(/<article/g)).toHaveLength(1)
+    expect(html).toContain('aria-expanded="true"')
+  })
+
   it('隐藏分币种总额、构成、组小计、已隐藏账户、信用卡应还和还款金额', () => {
     const render = (hideAmounts: boolean) => renderToStaticMarkup(
       <LocaleProvider dictionaries={dictionaries}>

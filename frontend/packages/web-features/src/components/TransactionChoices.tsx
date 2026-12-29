@@ -28,7 +28,7 @@ export function TransactionAccountGrid({
   const options = rows.filter((row) =>
     row.name.trim() && (!row.hidden || row === selected) && row.id !== excludeId)
   const historical = !selected && Boolean(name || id)
-  const tile = 'flex min-h-10 min-w-0 items-center gap-1.5 rounded-lg border border-border bg-card px-2 py-1.5 text-left text-[13px] transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60 aria-pressed:border-primary aria-pressed:bg-primary/15 aria-pressed:font-medium'
+  const tile = 'flex min-h-11 min-w-0 items-center gap-1.5 rounded-[10px] border border-border bg-card px-2 py-1.5 text-left text-[13px] transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60 aria-pressed:border-primary/60 aria-pressed:bg-secondary aria-pressed:font-medium'
 
   // Reveal a preselected account without moving the dialog itself.
   useEffect(() => {
@@ -153,7 +153,7 @@ export function TransactionCategoryGrid({
         ) : query ? (
           matches.length ? matches.map((row) => (
             <button key={row.id} type="button" aria-pressed={selected?.id === row.id} onClick={() => choose(row)}
-              className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-left text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-primary/15">
+              className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-left text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-secondary">
               <CategoryIcon icon={row.icon} fallbackLabel={row.name} iconType={row.icon_type}
                 iconCloudFileId={row.icon_cloud_file_id} iconPreviewUrlByFileId={iconPreviewUrlByFileId} size={20} />
               <span className="truncate">{title(row)}</span>

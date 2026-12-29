@@ -67,6 +67,30 @@ export function transactionEditDraft(tx: ReadTransaction): TxForm {
   }
 }
 
+/** Copy a regular entry into an unsaved draft. Never reuse the source identity,
+ * original exchange-rate snapshot, attachments, or a settlement link. */
+export function canCopyTransaction(tx: ReadTransaction): boolean {
+  const details = tx.financial_details
+  return !tx.reimbursement_group?.length && !details?.debt_kind && !details?.debt_origin_id &&
+    !details?.settlement_kind && !details?.original_transaction_id && !details?.reimbursement_batch_id
+}
+
+export function copyTransactionDraft(tx: ReadTransaction): TxForm | null {
+  if (!canCopyTransaction(tx)) return null
+  const details = tx.financial_details
+  const source = transactionEditDraft(tx)
+  return {
+    ...nextTransactionDraft(source),
+    happened_at: txDefaults().happened_at,
+    amount: source.amount,
+    note: source.note,
+    tags: [...source.tags],
+    exclude_from_stats: source.exclude_from_stats,
+    exclude_from_budget: source.exclude_from_budget,
+    financial_details: details ? { ...details, reimbursement_closed: false } : null,
+  }
+}
+
 function matchReference<T extends { id: string; name: string }>(rows: readonly T[], id: string | undefined, name: string) {
   if (id) return rows.find((row) => row.id === id)
   const key = name.trim().toLowerCase()

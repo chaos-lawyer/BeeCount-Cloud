@@ -123,7 +123,7 @@ export function HomeTasks({ ledger, accounts, budgets, usage, hidden, days }: Pr
   const loading = (!list && !error) || bank === undefined || cards === undefined || pending === undefined
   const count = notices.length + alerts.length + (bank?.length ?? 0) + (cards?.length ?? 0) + Math.min(limit, pending?.length ?? 0)
   const hasTasks = count > 0
-  return <section className="flex min-h-[292px] flex-col rounded-2xl border bg-card px-4 py-4 text-sm lg:px-[22px]">
+  return <section className="flex min-h-[260px] min-w-0 flex-col rounded-[14px] border bg-card px-4 py-4 text-sm lg:px-[22px]">
     <div className="flex min-h-9 items-center justify-between gap-2">
       <h2 className="flex items-center gap-2 text-[17px] font-semibold">{t('home.ux.tasks')}
         {hasTasks && <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
@@ -196,7 +196,7 @@ export function HomeTasks({ ledger, accounts, budgets, usage, hidden, days }: Pr
       </div>
       <div className="mt-2.5 flex gap-0.5" aria-hidden>
         {Array.from({length:periodLength}, (_, i) => (
-          <span key={i} className={`h-3 flex-1 rounded-[2px] ${i < days ? 'bg-[#09675d] dark:bg-[#8cdbce]' : 'bg-muted'}`} />
+          <span key={i} className={`h-3 flex-1 rounded-[2px] ${i < days ? 'bg-primary' : 'bg-muted'}`} />
         ))}
       </div>
     </div>}

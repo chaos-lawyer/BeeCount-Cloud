@@ -184,7 +184,7 @@ export function TransactionRow({
 
   // 在窄屏弹窗保留可直接操作的编辑和删除按钮。
   const actions = !selectionMode && (!isCompact || canManage) && (onEdit || onDelete) ? (
-    <div className={`flex items-center gap-0.5 ${onSelect && !isCompact ? 'max-md:hidden' : ''} ${isCompact ? '' : 'opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100'}`}>
+    <div className={`bc-row-actions flex items-center gap-0.5 transition-opacity ${onSelect && !isCompact ? 'max-md:hidden' : ''}`}>
       {onEdit ? (
         <button
           type="button"
@@ -193,7 +193,7 @@ export function TransactionRow({
             event.stopPropagation()
             onEdit(row)
           }}
-          className="rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-primary/15 hover:text-primary"
+          className="rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-primary/15 hover:text-primary"
         >
           {t('common.edit')}
         </button>
@@ -206,7 +206,7 @@ export function TransactionRow({
             event.stopPropagation()
             onDelete(row)
           }}
-          className="rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+          className="rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
         >
           {t('common.delete')}
         </button>
@@ -236,8 +236,8 @@ export function TransactionRow({
           : undefined
       }
       className={`group relative flex items-start gap-3 py-2.5 ${
-        isCompact ? 'px-3' : 'px-4'
-      } transition-colors hover:bg-accent/30 ${
+        isCompact ? `px-3 sm:px-4 ${actions ? 'bc-compact-actions' : ''}` : 'px-4'
+      } transition-colors hover:bg-muted/50 ${
         isInteractive ? 'cursor-pointer' : ''
       } ${selectionMode && selected ? 'bg-primary/8' : ''} ${className || ''}`}
     >

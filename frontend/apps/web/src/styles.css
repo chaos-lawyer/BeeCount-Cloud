@@ -4,46 +4,46 @@
 
 @layer base {
   :root {
-    --background: 200 16% 96.3%;
-    --foreground: 196 39% 13%;
+    --background: 220 20% 97%;
+    --foreground: 220 16% 15%;
     --card: 0 0% 100%;
     --card-foreground: var(--foreground);
     --popover: var(--card);
     --popover-foreground: var(--foreground);
     --primary: 47 94% 54%;
     --primary-foreground: 196 39% 13%;
-    --action: 174 84% 22%;
+    --action: 36 86% 27%;
     --secondary: var(--accent-light, 46 100% 89%);
     --secondary-foreground: var(--accent-ink, 42 100% 23%);
-    --muted: 197 21% 93.5%;
-    --muted-foreground: 199 13% 38%;
+    --muted: 220 18% 95%;
+    --muted-foreground: 218 10% 42%;
     --accent: var(--secondary);
     --accent-foreground: var(--secondary-foreground);
     --destructive: 0 48% 46%;
     --destructive-foreground: 0 0% 100%;
-    --border: 195 16% 90%;
-    --input: 195 16% 84%;
+    --border: 216 15% 91%;
+    --input: 217 15% 85%;
     --ring: var(--action);
-    --radius: 0.75rem;
-    --shadow: 195 39% 15%;
+    --radius: 0.625rem;
+    --shadow: 220 18% 21%;
     --positive: 8 115 97;
     --negative: 176 62 62;
   }
 
   .dark {
     color-scheme: dark;
-    --background: 202 32% 10%;
-    --foreground: 192 22% 96%;
-    --card: 200 24% 15%;
-    --action: 170 52% 70%;
+    --background: 222 16% 9%;
+    --foreground: 218 23% 95%;
+    --card: 222 14% 14%;
+    --action: 44 86% 69%;
     --secondary: var(--accent-dark, 44 49% 19%);
     --secondary-foreground: var(--accent-ink-dark, 45 100% 70%);
-    --muted: 197 20% 20%;
-    --muted-foreground: 193 15% 76%;
-    --border: 200 19% 25%;
-    --input: 200 15% 34%;
+    --muted: 221 13% 19%;
+    --muted-foreground: 220 12% 74%;
+    --border: 220 11% 23%;
+    --input: 220 11% 34%;
     --destructive: 4 100% 79%;
-    --destructive-foreground: 196 39% 13%;
+    --destructive-foreground: 220 16% 15%;
     --positive: 119 213 190;
     --negative: 255 153 147;
   }
@@ -76,6 +76,13 @@
     line-height: 1.5;
   }
 
+  /* Keep focused controls clear of the sticky navigation when tabbing. */
+  html { scroll-padding-top: 4.5rem; }
+  @media (min-width: 768px) { html { scroll-padding-top: 5.75rem; } }
+  button, a {
+    transition-property: background-color, color, border-color, box-shadow;
+    transition-duration: 120ms;
+  }
   :focus-visible {
     outline: 2px solid hsl(var(--ring));
     outline-offset: 2px;
@@ -90,7 +97,7 @@
 
 @layer components {
   .card, .bc-panel, .bc-glass {
-    @apply rounded-2xl border border-border bg-card;
+    @apply rounded-[14px] border border-border bg-card;
   }
 
   .bc-toolbar {
@@ -103,6 +110,30 @@
 
   .bc-hero-border {
     @apply relative overflow-hidden border border-border;
+  }
+}
+
+/* Animate Radix portals without overriding their positioning transforms. */
+.bc-modal, .bc-scrim, .bc-menu { animation: bc-fade 180ms ease-out; }
+.bc-modal[data-state=open] { animation-name: bc-dialog-in; }
+.bc-modal[data-state=closed], .bc-scrim[data-state=closed] { animation: bc-out 140ms ease-in; }
+.bc-menu { animation: bc-menu-in 150ms ease-out; }
+@keyframes bc-fade { from { opacity: 0; } }
+@keyframes bc-dialog-in { from { opacity: 0; scale: .985; } }
+@keyframes bc-out { to { opacity: 0; } }
+@keyframes bc-menu-in { from { opacity: 0; translate: 0 -3px; } }
+
+/* Only hide secondary row actions when hover is really available. */
+@media (hover: hover) and (pointer: fine) {
+  .group:not(:hover):not(:focus-within) .bc-row-actions { opacity: 0; }
+  @media (min-width: 768px) {
+    .bc-compact-actions { padding-right: 7.5rem; }
+    .bc-compact-actions .bc-row-actions {
+      position: absolute;
+      right: .75rem;
+      top: 50%;
+      transform: translateY(-50%);
+    }
   }
 }
 

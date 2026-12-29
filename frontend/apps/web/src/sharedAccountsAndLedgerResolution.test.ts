@@ -435,7 +435,7 @@ describe('AccountsPanel disables mutations when canManage is false', () => {
     expect(html.match(/记一笔/g)).toHaveLength(1)
   })
 
-  it('disables create, adjust balance, edit, and delete controls when user owns no ledger', () => {
+  it('disables create and omits the management menu when user owns no ledger', () => {
     vi.stubGlobal('window', { localStorage: { getItem: () => 'zh-CN' } })
     const rows: WorkspaceAccount[] = [
       {
@@ -476,7 +476,7 @@ describe('AccountsPanel disables mutations when canManage is false', () => {
     expect(html).not.toContain('记一笔')
     // Ensure create button is disabled
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>新建账户<\/button>/)
-    // Ensure adjust balance button is disabled
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>修改余额<\/button>/)
+    expect(html).not.toContain('aria-haspopup="menu"')
+    expect(html).not.toMatch(/修改余额|现金更多操作/)
   })
 })

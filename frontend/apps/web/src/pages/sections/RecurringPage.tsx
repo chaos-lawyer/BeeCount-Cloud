@@ -192,9 +192,9 @@ function LedgerRules({ ledger, ledgerName, currency }: { ledger: string; ledgerN
     </select></Field>
   }
   const errorText = (error || loadError) && <p role="alert" className="text-sm text-destructive">{error || loadError}</p>
-  return <section className="w-full py-6">
-    <header className="mb-5 flex items-center justify-between gap-3">
-      <div><h1 className="text-3xl font-semibold tracking-tight">{t('nav.recurring')}</h1>
+  return <section className="w-full">
+    <header className="mb-4 flex min-h-11 flex-wrap items-center justify-between gap-3">
+      <div><h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{t('nav.recurring')}</h1>
         {list && <p className="mt-1 flex items-center gap-2 text-xs text-muted-foreground" role="status">
           <span className={`h-2 w-2 rounded-full ${list.scheduler_enabled ? 'bg-emerald-600' : 'bg-amber-500'}`} />
           {t(list.scheduler_enabled ? 'recurring.owner' : 'recurring.disabled')}

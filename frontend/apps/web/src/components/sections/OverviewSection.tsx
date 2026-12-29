@@ -127,53 +127,61 @@ export function OverviewSection({
     (s) => s.expense > 0,
   ).length
 
+  const tasks = currentLedger && <HomeTasks key={currentLedger.ledger_id} ledger={currentLedger}
+    accounts={accounts} budgets={budgets} usage={budgetUsageById} hidden={hidden}
+    days={currentMonthSummary?.recorded_days ?? currentMonthSummary?.distinct_days} />
   return (
     <div className="space-y-4">
-      <HomeHero
-        ledgers={ledgers}
-        currentLedgerId={activeLedgerId || undefined}
-        monthSummary={currentMonthSummary || undefined}
-        monthSeries={currentMonthSeries}
-        yearSummary={currentYearSummary || undefined}
-        yearSeries={currentYearSeries}
-        allSummary={allTimeSummary || undefined}
-        allSeries={allTimeSeries}
-        ledgerCounts={ledgerCounts || undefined}
-        budgets={budgets}
-        budgetUsageById={budgetUsageById}
-        hidden={hidden}
-        toggleAmounts={toggleAmounts}
-        organize={organize}
-        lastMonthSeries={previous}
-        tasks={currentLedger && <HomeTasks key={currentLedger.ledger_id} ledger={currentLedger}
-          accounts={accounts} budgets={budgets} usage={budgetUsageById} hidden={hidden}
-          days={currentMonthSummary?.recorded_days ?? currentMonthSummary?.distinct_days} />}
-      />
-      {currentLedger && <OverviewRecentTransactions key={currentLedger.ledger_id} ledger={currentLedger}
-        categories={categories} hidden={hidden} />}
-      {!hidden && <>
-        <details className="group rounded-2xl border bg-card px-4 lg:px-[22px]">
-          <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold [&::-webkit-details-marker]:hidden">
-            {t('home.details')}<ChevronDown className="size-4 group-open:rotate-180" aria-hidden />
-          </summary>
-          <div className="pb-4">
-            <HomeHabitStats
-              monthStartDay={currentLedger?.month_start_day}
-              monthSummary={currentMonthSummary || undefined}
-              ledgerCounts={ledgerCounts || undefined}
-              currency={currency}
-            />
-            <HeroInsightsRow
-              budgets={budgets.filter(row => budgetUsageById[row.id] != null)}
-              budgetUsageById={budgetUsageById}
-              anomalyMonths={analyticsData?.anomaly_months || []}
-              hasEnoughMonths={yearOccurredMonths >= 3}
-              currency={currency}
-              ledgerMonthStartDay={currentLedger?.month_start_day ?? 1}
-            />
+      <AnalysisArea settingsRef={settings} key={preference} preference={preference}
+        hidden={hidden} renderOverview={featured => <>
+          <HomeHero
+            ledgers={ledgers}
+            currentLedgerId={activeLedgerId || undefined}
+            monthSummary={currentMonthSummary || undefined}
+            monthSeries={currentMonthSeries}
+            yearSummary={currentYearSummary || undefined}
+            yearSeries={currentYearSeries}
+            allSummary={allTimeSummary || undefined}
+            allSeries={allTimeSeries}
+            ledgerCounts={ledgerCounts || undefined}
+            budgets={budgets}
+            budgetUsageById={budgetUsageById}
+            hidden={hidden}
+            toggleAmounts={toggleAmounts}
+            organize={organize}
+            lastMonthSeries={previous}
+            sidePanel={featured ?? tasks}
+          />
+          <div className={featured && tasks ? 'grid items-start gap-4 xl:grid-cols-[minmax(0,1.65fr)_minmax(370px,1fr)]' : undefined}>
+            {currentLedger && <OverviewRecentTransactions key={currentLedger.ledger_id} ledger={currentLedger}
+              categories={categories} hidden={hidden} />}
+            {featured && tasks}
           </div>
-        </details>
-        <AnalysisArea settingsRef={settings} key={preference} preference={preference} blocks={[
+          {!hidden && (
+            <details className="group rounded-2xl border bg-card px-4 lg:px-[22px]">
+              <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold [&::-webkit-details-marker]:hidden">
+                {t('home.details')}<ChevronDown className="size-4 group-open:rotate-180" aria-hidden />
+              </summary>
+              <div className="pb-4">
+                <HomeHabitStats
+                  monthStartDay={currentLedger?.month_start_day}
+                  monthSummary={currentMonthSummary || undefined}
+                  ledgerCounts={ledgerCounts || undefined}
+                  currency={currency}
+                />
+                <HeroInsightsRow
+                  budgets={budgets.filter(row => budgetUsageById[row.id] != null)}
+                  budgetUsageById={budgetUsageById}
+                  anomalyMonths={analyticsData?.anomaly_months || []}
+                  hasEnoughMonths={yearOccurredMonths >= 3}
+                  currency={currency}
+                  ledgerMonthStartDay={currentLedger?.month_start_day ?? 1}
+                />
+              </div>
+            </details>
+          )}
+        </>}
+        blocks={[
           { id: 'categories', title: t('home.monthDonut.title'),
             content: <HomeMonthCategoryDonut ranks={currentMonthCategoryRanks} currency={currency} /> },
           { id: 'heatmap', title: t('home.heatmap.title', {year: new Date().getFullYear()}),
@@ -199,7 +207,6 @@ export function OverviewSection({
             <HomeTopAccounts accounts={accounts} currency={currency}
               onSelectAccount={acc => dispatchOpenDetailAccount(acc, {defaultScope: 'current'})} /> },
         ]} />
-      </>}
     </div>
   )
 }

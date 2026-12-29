@@ -255,8 +255,8 @@ export function CategoryDetailDialog({
 
   return (
     <Dialog open={Boolean(category)} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="flex max-h-[88vh] max-w-2xl flex-col gap-0 overflow-hidden p-0">
-        <DialogHeader className="flex flex-row flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-gradient-to-br from-muted/40 to-transparent py-4 pl-5 pr-12">
+      <DialogContent className="flex max-h-[88vh] max-w-[760px] flex-col gap-0 overflow-hidden p-0">
+        <DialogHeader className="flex flex-row flex-wrap items-center justify-between gap-2 border-b border-border/60 py-4 pl-5 pr-12">
           <DialogTitle className="flex min-w-0 items-center gap-3">
             {toggle}
             {category ? (
@@ -372,7 +372,7 @@ export function CategoryDetailDialog({
                         <li
                           key={sub.id || sub.name}
                           className={`rounded-md px-2 py-1.5 transition-colors ${
-                            clickable ? 'cursor-pointer hover:bg-muted/50' : ''
+                            clickable ? 'cursor-pointer hover:bg-background' : ''
                           }`}
                           onClick={() => {
                             if (sub.category && onSelectCategory) {
@@ -424,7 +424,7 @@ export function CategoryDetailDialog({
                       <li
                         key="__direct_unspecified__"
                         className={`rounded-md px-2 py-1.5 transition-colors ${
-                          onDirectOnlyChange ? 'cursor-pointer hover:bg-muted/50' : ''
+                          onDirectOnlyChange ? 'cursor-pointer hover:bg-background' : ''
                         }`}
                         onClick={() => onDirectOnlyChange?.(true)}
                       >
@@ -542,7 +542,7 @@ export function CategoryDetailDialog({
               </div>
 
               <TransactionList
-                className="bg-muted/50"
+                className="bg-background"
                 items={transactions}
                 dayCards={{ currency, postingFor }}
                 hideAmounts={masked}

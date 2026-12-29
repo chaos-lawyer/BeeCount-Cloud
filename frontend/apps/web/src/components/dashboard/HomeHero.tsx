@@ -28,20 +28,20 @@ interface Props {
   hidden?: boolean
   toggleAmounts?: () => void
   organize?: () => void
-  tasks?: ReactNode
+  sidePanel?: ReactNode
 }
 
 function Metric({ title, value, note }: {title: ReactNode; value: ReactNode; note?: ReactNode}) {
-  return <div className="flex min-w-0 flex-col justify-between gap-2 [container-type:inline-size] border-l px-3 first:border-0 odd:max-lg:border-l-0 sm:px-5 xl:px-6">
+  return <div className="flex min-w-0 flex-col justify-between gap-2 [container-type:inline-size] rounded-[14px] border bg-card p-3 sm:p-5 xl:px-6">
     <dt className="flex items-center gap-1.5 text-[13px] font-medium text-muted-foreground">{title}</dt>
-    <dd className="overflow-x-auto whitespace-nowrap text-[clamp(1rem,14cqw,1.75rem)] font-semibold leading-tight tracking-tight tabular-nums">{value}</dd>
+    <dd className="overflow-x-auto whitespace-nowrap text-[clamp(1rem,13cqw,1.875rem)] font-semibold leading-tight tracking-tight tabular-nums">{value}</dd>
     <dd className="text-xs text-muted-foreground">{note}</dd>
   </div>
 }
 
 export function HomeHero({
   ledgers, currentLedgerId, monthSummary, monthSeries, lastMonthSeries, yearSummary, yearSeries, allSummary,
-  allSeries, ledgerCounts, budgets, budgetUsageById, hidden = false, toggleAmounts, organize, tasks,
+  allSeries, ledgerCounts, budgets, budgetUsageById, hidden = false, toggleAmounts, organize, sidePanel,
 }: Props) {
   const t = useT()
   const { locale } = useLocale()
@@ -95,20 +95,20 @@ export function HomeHero({
           </button>}
         </div>
       </div>
-      <dl className={`grid gap-y-6 rounded-2xl border bg-card py-5 lg:py-6 ${spacious
-        ? 'grid-cols-1 max-sm:[&>div]:border-0 sm:grid-cols-2 [&>div:nth-child(odd)]:border-l-0'
-        : 'grid-cols-2 lg:grid-cols-[1.16fr_1fr_1fr_1fr]'}`}>
-        <Metric title={t('home.scope.' + scope + '.hint')}
-          value={<span className="text-[min(1.18em,15cqw)]">{amount(summary && balance)}</span>}
-          note={income > 0 ? <>{t('home.saving')} {hidden ? '•••' : (100 * balance / income).toFixed(1) + '%'}</>
-            : scope === 'month' && summary ? t('home.habit.savingRate.noIncome') : '—'} />
-        <Metric title={<><ArrowDownLeft size={16} className="text-income" />{t('home.hero.income', {scope: scopeLabel})}</>}
-          value={amount(summary && income, 'positive')}
-          note={<>{t('home.ux.records', {scope: scopeLabel})} <span>{count?.toLocaleString() ?? '—'}<span>{t('home.hero.countUnit')}</span></span></>} />
+      <dl className={`grid gap-2.5 sm:gap-4 ${spacious
+        ? 'grid-cols-1 sm:grid-cols-2 xl:grid-cols-4'
+        : 'grid-cols-2 lg:grid-cols-4'}`}>
         <Metric title={<><ArrowUpRight size={16} className="text-expense" />{t('home.hero.expense', {scope: scopeLabel})}</>}
           value={amount(summary && expense, 'negative')}
           note={scope === 'month' ? <>{t('home.ux.daily')} {amount(summary && expense / elapsedPeriodDays(startDay))}</>
             : null} />
+        <Metric title={<><ArrowDownLeft size={16} className="text-income" />{t('home.hero.income', {scope: scopeLabel})}</>}
+          value={amount(summary && income, 'positive')}
+          note={<>{t('home.ux.records', {scope: scopeLabel})} <span>{count?.toLocaleString() ?? '—'}<span>{t('home.hero.countUnit')}</span></span></>} />
+        <Metric title={t('home.scope.' + scope + '.hint')}
+          value={<span className="text-[min(1.18em,15cqw)]">{amount(summary && balance)}</span>}
+          note={income > 0 ? <>{t('home.saving')} {hidden ? '•••' : (100 * balance / income).toFixed(1) + '%'}</>
+            : scope === 'month' && summary ? t('home.habit.savingRate.noIncome') : '—'} />
         {scope === 'month' && budget
           ? <Metric title={t('home.ux.remaining')} value={amount(left, left != null && left < 0 ? 'negative' : 'default')}
               note={ratio != null && !hidden
@@ -123,9 +123,9 @@ export function HomeHero({
               value={<>{days?.toLocaleString() ?? '—'}<span className="ml-1 text-xs font-normal">{t('home.hero.daysUnit')}</span></>}
               note={duration != null ? t('home.ux.used', {n: duration.toLocaleString()}) : '—'} />}
       </dl>
-      <div className={`grid items-start gap-4 ${tasks ? 'lg:grid-cols-[minmax(0,1.96fr)_minmax(284px,1fr)]' : ''}`}>
+      <div className={`grid gap-4 ${sidePanel ? 'lg:grid-cols-[minmax(0,1.65fr)_minmax(370px,1fr)]' : ''}`}>
         <HomeTrend series={series} previous={lastMonthSeries} hidden={hidden} scope={scope} startDay={startDay} />
-        {tasks}
+        {sidePanel}
       </div>
     </>
   )

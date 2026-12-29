@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ReadAccount, ReadTransaction } from '@beecount/api-client'
 import { defaultFinancialDetails, financialAmounts, transactionEditDraft, transactionLinks, txDefaults } from '@beecount/web-features'
 import {
-  sameTransferAccount, swapTransferAccounts, switchTransactionMode, type TransactionModeMemory,
+  copyTransactionDraft, sameTransferAccount, swapTransferAccounts, switchTransactionMode, type TransactionModeMemory,
 } from '../../../packages/web-features/src/lib/transactionEditor'
 
 const account = (id: string, name: string): ReadAccount => ({
@@ -119,4 +119,26 @@ it('拆分、分摊均须匹配实付，单次扣账，不丢退款优先项', (
   expect(financialAmounts({ ...form, financial_details: { ...details, shares: details.shares.slice(1) } })).toBeNull()
   expect(financialAmounts({ ...form, financial_details: { ...details, refund_category_id: 'stale' } })).toBeNull()
   expect(financialAmounts({ ...form, tx_type: 'transfer' })).toBeNull()
+})
+
+describe('交易页的复制操作', () => {
+  it('复制为新草稿，保留金额、分类、账户、标签和调整，但清空版本和附件', () => {
+    const draft = copyTransactionDraft(expense)
+    expect(draft).toMatchObject({
+      editingId: null, amount: '12.00', note: expense.note, account_id: 'cash', category_id: 'tea',
+      tags: ['出差'], original_currency: '', exclude_from_budget: true, attachments: [],
+      financial_details: { discount_minor: 100, reimbursement_closed: false },
+    })
+    expect(draft?.editingRevision).toBeUndefined()
+    expect(draft?.editingLedgerId).toBeUndefined()
+    expect(draft?.happened_at).not.toBe(expense.happened_at)
+    expect(expense.attachments).toHaveLength(1)
+  })
+
+  it('关联还款、退款和批量报销不能变成新的关联流水', () => {
+    for (const link of [{ original_transaction_id: 'x' }, { debt_origin_id: 'x' }, { reimbursement_batch_id: 'x' }]) {
+      expect(copyTransactionDraft({ ...expense, financial_details: { ...defaultFinancialDetails, ...link } })).toBeNull()
+    }
+    expect(copyTransactionDraft({ ...expense, reimbursement_group: [{ ...expense, ledger_id: 'trip', ledger_name: 'Trip', created_by_user_id: null, created_by_email: null }] })).toBeNull()
+  })
 })

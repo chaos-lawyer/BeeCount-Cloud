@@ -8,15 +8,7 @@ interface Props {
   onNavigate: (section: AppSection) => void
 }
 
-/**
- * 移动端固定底部 tab bar,5 个主视图:
- *   首页 / 交易 / 资产 / 分类 / 标签
- *
- * 更多视图(预算 / 账本 / 设置 / 管理员 / 更新日志 / 退出登录)都在顶部头像
- * 下拉(AvatarDropdown)里,跟这里重复反而占位,所以不再维护"更多"tab。
- *
- * 仅在 <md 显示;桌面端 layout 自带侧栏 + 顶部 nav,不需要这个。
- */
+// Keep the five thumb-friendly destinations independent of desktop preferences.
 export function MobileBottomNav({ activeSection, onNavigate }: Props) {
   const t = useT()
 

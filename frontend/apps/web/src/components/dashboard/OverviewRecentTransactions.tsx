@@ -50,10 +50,10 @@ export function OverviewRecentTransactions({ledger, categories, hidden}: {
       if (transaction) dispatchOpenDetailTx(transaction)
     },
   }
-  return <section className="overflow-hidden rounded-2xl border bg-card">
+  return <section className="overflow-hidden rounded-[14px] border bg-card">
     <div className="flex min-h-[60px] items-center justify-between gap-2 px-4 lg:px-[22px]">
       <h2 className="text-[17px] font-semibold">{t('overview.recent.title')}</h2>
-      <Link className="flex items-center gap-1 text-[13px] font-semibold text-[#09675d] hover:underline dark:text-[#8cdbce]"
+      <Link className="flex items-center gap-1 text-[13px] font-semibold text-primary hover:underline"
         to="/app/transactions">{t('home.recentAll')}<ChevronRight size={16} aria-hidden /></Link>
     </div>
     {failed && <div role="alert" className="border-t px-5 py-3 text-sm text-muted-foreground">

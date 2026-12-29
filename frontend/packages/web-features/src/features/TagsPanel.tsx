@@ -15,6 +15,8 @@ import {
 
 import type { ReadTag } from '@beecount/api-client'
 
+import { AmountVisibilityButton } from '../components/AmountVisibility'
+import { ResourceCardMenu } from '../components/ResourceCardMenu'
 import type { TagForm } from '../forms'
 import { useSingleFlight } from '../lib/singleFlight'
 import {
@@ -27,6 +29,8 @@ type TagsPanelProps = {
   rows: ReadTag[]
   canManage: boolean
   showCreatorColumn?: boolean
+  hideAmounts?: boolean
+  onToggleAmounts?: () => void
   /** 按 tag.id 查询的统计（交易数/支出/收入），未传则不展开详情。 */
   statsById?: Record<string, { count: number; expense: number; income: number }>
   onFormChange: (next: TagForm) => void
@@ -55,6 +59,8 @@ export function TagsPanel({
   rows,
   canManage,
   showCreatorColumn = false,
+  hideAmounts = false,
+  onToggleAmounts,
   statsById,
   onFormChange,
   onCreate,
@@ -71,7 +77,7 @@ export function TagsPanel({
   const { saving, guard } = useSingleFlight()
   const hasStats = Boolean(statsById)
   const fmt = (v: number) =>
-    v.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    hideAmounts ? '••••••' : v.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
   // 同名查重:把当前用户已有标签名字小写化收成 Set,提交时 O(1) 查。编辑模
   // 式下排除自己 (form.editingId 对应的行) 以允许"改色不改名"。
@@ -119,13 +125,15 @@ export function TagsPanel({
 
   return (
     <>
-      {/* 顶部操作条:右上角"新建标签"。即使 rows 为空也保留(EmptyState 那边
-          也会再放一个 CTA 按钮,两处都点都能创建)。 */}
-      {onCreate && canManage ? (
-        <div className="mb-4 flex justify-end">
-          <Button onClick={startCreate}>{t('tags.button.create')}</Button>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{t('nav.tags')}</h1>
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          {onToggleAmounts && <AmountVisibilityButton hidden={hideAmounts} onToggle={onToggleAmounts} />}
+          {onCreate && canManage && (
+            <Button size="sm" variant="secondary" onClick={startCreate}>{t('tags.button.create')}</Button>
+          )}
         </div>
-      ) : null}
+      </div>
 
       {rows.length === 0 ? (
         <EmptyState
@@ -146,15 +154,15 @@ export function TagsPanel({
           }
         />
       ) : (
-        <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,15rem),1fr))]">
+        <div className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(100%,16rem),1fr))]">
           {rows.map((row) => {
             const stats = statsById?.[row.id]
             const color = row.color || '#94a3b8'
             return (
               <div
                 key={row.id}
-                className={`group min-w-0 rounded-xl border border-border bg-card p-4 transition-colors ${
-                  onClickTag ? 'cursor-pointer focus-within:border-primary/40 hover:border-primary/40' : ''
+                className={`min-w-0 rounded-[14px] border border-border bg-card p-4 transition-shadow ${
+                  onClickTag ? 'cursor-pointer focus-within:shadow-sm hover:shadow-sm' : ''
                 }`}
                 onClick={() => onClickTag?.(row)}
               >
@@ -163,45 +171,26 @@ export function TagsPanel({
                     <div className="flex min-w-0 items-center gap-2">
                       <span
                         aria-hidden
-                        className="flex size-7 shrink-0 items-center justify-center rounded-lg text-base font-semibold"
+                        className="flex size-9 shrink-0 items-center justify-center rounded-xl text-lg font-semibold"
                         style={{ background: color, color: tagTextColorOn(color) }}
                       >
                         #
                       </span>
                       {onClickTag ? (
-                        <button type="button" title={row.name} className="truncate text-left text-sm font-semibold hover:text-primary">
+                        <button type="button" title={row.name} className="truncate text-left text-sm font-semibold hover:underline">
                           {row.name}
                         </button>
                       ) : (
                         <span className="truncate text-sm font-semibold">{row.name}</span>
                       )}
                     </div>
-                    <div className="flex shrink-0 items-center gap-0.5">
-                      <button
-                        className="min-h-8 rounded-md px-1.5 text-xs text-muted-foreground transition-colors hover:bg-primary/15 hover:text-primary"
-                        disabled={!canManage}
-                        type="button"
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          startEdit(row)
-                        }}
-                      >
-                        {t('common.edit')}
-                      </button>
-                      {onDelete ? (
-                        <button
-                          className="min-h-8 rounded-md px-1.5 text-xs text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
-                          disabled={!canManage}
-                          type="button"
-                          onClick={(event) => {
-                            event.stopPropagation()
-                            onDelete(row)
-                          }}
-                        >
-                          {t('common.delete')}
-                        </button>
-                      ) : null}
-                    </div>
+                    {canManage && (
+                      <ResourceCardMenu
+                        name={row.name}
+                        onEdit={() => startEdit(row)}
+                        onDelete={onDelete ? () => onDelete(row) : undefined}
+                      />
+                    )}
                   </div>
                   {hasStats ? (
                     <div className="space-y-2">
@@ -213,17 +202,17 @@ export function TagsPanel({
                         <span className="text-[11px] text-muted-foreground">{t('tags.count.unit')}</span>
                       </div>
                       {/* 次要统计：支出/收入左右排 */}
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3 text-xs">
                         <div className="flex min-w-0 flex-col gap-0.5 text-expense">
                           <span className="text-[11px] text-muted-foreground">{t('enum.txType.expense')}</span>
-                          <span className="font-semibold tabular-nums [overflow-wrap:anywhere]">
-                            {stats ? fmt(stats.expense) : '0.00'}
+                          <span className="text-sm font-semibold tabular-nums [overflow-wrap:anywhere]">
+                            {fmt(stats?.expense ?? 0)}
                           </span>
                         </div>
                         <div className="flex min-w-0 flex-col gap-0.5 text-income text-right">
                           <span className="text-[11px] text-muted-foreground">{t('enum.txType.income')}</span>
-                          <span className="font-semibold tabular-nums [overflow-wrap:anywhere]">
-                            {stats ? fmt(stats.income) : '0.00'}
+                          <span className="text-sm font-semibold tabular-nums [overflow-wrap:anywhere]">
+                            {fmt(stats?.income ?? 0)}
                           </span>
                         </div>
                       </div>

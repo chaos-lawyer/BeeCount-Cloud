@@ -65,13 +65,13 @@ export function HomeTrend({ series, previous, scope, startDay, hidden }: {
   const comparison = data.some(row => row.before != null)
   const ticks = useMemo(() => new Intl.NumberFormat(locale, {notation: 'compact', maximumFractionDigits: 1}), [locale])
   return (
-    <section className="flex min-h-[292px] min-w-0 flex-col gap-3 rounded-2xl border bg-card px-4 py-4 lg:px-[22px]">
+    <section className="flex min-h-[292px] min-w-0 flex-col gap-3 rounded-[14px] border bg-card px-4 py-4 lg:px-[22px]">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-[17px] font-semibold">{t('home.trends')}</h2>
         <div className="flex rounded-[9px] bg-background p-1">
           {(['expense', 'balance'] as const).map(item =>
             <button type="button" key={item} onClick={() => setMetric(item)} aria-pressed={metric === item}
-              className="rounded-md px-3 py-1 text-xs font-medium text-muted-foreground hover:text-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm">
+              className="rounded-md px-3 py-1 text-xs font-medium text-muted-foreground hover:text-foreground aria-pressed:bg-secondary aria-pressed:text-secondary-foreground">
               {t(item === 'expense' ? 'enum.txType.expense' : 'analytics.summary.balance')}
             </button>)}
         </div>

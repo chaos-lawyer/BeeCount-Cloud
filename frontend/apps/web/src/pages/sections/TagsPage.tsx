@@ -18,6 +18,7 @@ import {
   type TagForm,
 } from '@beecount/web-features'
 
+import { useAmountVisibility } from '../../components/AmountVisibility'
 import { dispatchOpenDetailTag } from '../../lib/txDialogEvents'
 import { useLedgerWrite } from '../../app/useLedgerWrite'
 import { useAuth } from '../../context/AuthContext'
@@ -36,6 +37,7 @@ const TAG_DETAIL_PAGE_SIZE = 20
 export function TagsPage() {
   const t = useT()
   const toast = useToast()
+  const [hideAmounts, toggleAmounts] = useAmountVisibility()
   const { token } = useAuth()
   const { activeLedgerId } = useLedgers()
   const { retryOnConflict, isWriteConflict } = useLedgerWrite()
@@ -128,6 +130,8 @@ export function TagsPage() {
   return (
     <>
       <TagsPanel
+        hideAmounts={hideAmounts}
+        onToggleAmounts={toggleAmounts}
         form={form}
         rows={rows}
         canManage

@@ -119,8 +119,8 @@ export function AccountDetailDialog({
 
   return (
     <Dialog open={Boolean(account)} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="flex max-h-[85vh] max-w-2xl flex-col gap-0 overflow-hidden p-0">
-        <DialogHeader className="flex flex-row items-center justify-between gap-3 border-b border-border/60 px-6 py-4">
+      <DialogContent className="flex max-h-[85vh] max-w-[760px] flex-col gap-0 overflow-hidden p-0">
+        <DialogHeader className="flex flex-row flex-wrap items-center justify-between gap-2 border-b border-border/60 py-4 pl-5 pr-12">
           <div className="flex min-w-0 items-center gap-2.5">
             {toggle}
             {account ? (
@@ -182,7 +182,7 @@ export function AccountDetailDialog({
                 {t('nav.reconciliation')} →
               </a>
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto bg-muted/50">
+            <div className="min-h-0 flex-1 overflow-y-auto bg-background">
               <TransactionList
                 dayCards={{ currency: account.currency }}
                 items={transactions}

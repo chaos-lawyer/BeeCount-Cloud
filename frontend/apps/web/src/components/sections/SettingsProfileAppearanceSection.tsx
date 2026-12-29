@@ -11,6 +11,7 @@ import {
   Pencil,
   Sun,
   Sunrise,
+  SlidersHorizontal,
   X,
   type LucideIcon,
 } from 'lucide-react'
@@ -43,6 +44,7 @@ import {
 import { patchProfileMe, uploadProfileAvatar } from '@beecount/api-client'
 import { CurrencySelectorTrigger } from '@beecount/web-features'
 
+import { useNavigationPreferences } from '../../layout/NavigationPreferences'
 import { useAuth } from '../../context/AuthContext'
 import {
   HEADER_SKINS,
@@ -86,6 +88,7 @@ export function SettingsProfileAppearanceSection() {
   const toast = useToast()
   const { token, profileMe, sessionUserId, refreshProfile } = useAuth()
   const { color: primaryColor } = usePrimaryColor()
+  const navigation = useNavigationPreferences()
   const [themeOpen, setThemeOpen] = useState(false)
   const [avatarUploading, setAvatarUploading] = useState(false)
   const [incomeColorSaving, setIncomeColorSaving] = useState(false)
@@ -416,6 +419,11 @@ export function SettingsProfileAppearanceSection() {
                   aria-hidden
                 />
                 <ChevronDown className="h-3 w-3 text-muted-foreground transition group-hover:translate-y-0.5" />
+              </button>
+              <button type="button" onClick={event => navigation.edit(event.currentTarget)}
+                className="inline-flex items-center gap-2 rounded-full border border-border/60 bg-muted/40 px-3 py-1.5 text-xs font-medium transition hover:bg-muted">
+                <SlidersHorizontal className="size-3.5 text-muted-foreground" aria-hidden />
+                {t('navigation.edit')}
               </button>
               <TwoFactorAuthInline />
             </div>

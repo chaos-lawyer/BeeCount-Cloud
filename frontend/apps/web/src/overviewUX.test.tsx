@@ -8,6 +8,7 @@ import { LocaleProvider, ThemeProvider } from '@beecount/ui'
 import { BudgetsPanel, budgetDefaults, currentMonthRange } from '@beecount/web-features'
 import { dictionaries } from './i18n'
 import { AvatarDropdown } from './components/AvatarDropdown'
+import { loadNavigation } from './lib/topNavigation'
 import { cumulativeTrend } from './components/dashboard/HomeTrend'
 import { HomeHero } from './components/dashboard/HomeHero'
 import { restoreAnalysis } from './components/dashboard/AnalysisArea'
@@ -115,11 +116,20 @@ describe('预算入口和工具', () => {
   })
   it('菜单未展开时不遮挡页面、置顶工具排在前面', () => {
     const html = render(<ThemeProvider><AvatarDropdown profileMe={{email:'test@demo.local', display_name:null,
-      avatar_url:null, avatar_version:null}} isAdminUser={false} pinned={['reconciliation']} onPin={vi.fn()}
+      avatar_url:null, avatar_version:null}} isAdminUser={false}
       currentSection="overview" avatarMenuItems={[]} onNavigate={vi.fn()} onOpenAbout={vi.fn()}
-      onLogout={vi.fn()} onOpenAnnualReport={vi.fn()}/></ThemeProvider>)
+      onLogout={vi.fn()} onOpenLogs={vi.fn()}/></ThemeProvider>)
     expect(html).toContain('aria-expanded="false"')
     expect(html).toContain(' hidden=""')
-    expect(html.indexOf(dictionaries.en['nav.reconciliation'])).toBeLessThan(html.indexOf(dictionaries.en['nav.budgets']))
+    expect(html).not.toContain(dictionaries.en['logs.open'])
+    vi.stubGlobal('window', { localStorage: { getItem: (key: string) =>
+      key === 'tools:pinned:user1' ? '["reconciliation"]' : null } })
+    try {
+      const restored = loadNavigation('user1')
+      expect(restored.filter(item => item.visible).map(item => item.key))
+        .toEqual(['overview', 'transactions', 'accounts', 'categories', 'tags', 'reconciliation'])
+      const order = restored.map(item => item.key)
+      expect(order.indexOf('reconciliation')).toBeLessThan(order.indexOf('budgets'))
+    } finally { vi.unstubAllGlobals() }
   })
 })

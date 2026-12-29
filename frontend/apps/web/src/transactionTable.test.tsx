@@ -133,3 +133,37 @@ describe('账单颜色和账户位置', () => {
     expect(html).not.toMatch(/text-(amber|violet|teal)-[789]00/)
   })
 })
+
+describe('桌面交易明细按本地自然日分组', () => {
+  const rows = [row, receipt, { ...row, id: 'previous', amount: 3 }].map((entry, i) => ({
+    ...entry, happened_at: new Date(2026, 0, i < 2 ? 2 : 1, 12 - i, 30).toISOString(),
+  }))
+  const render = (previous = false, next = false, sorted = false, hide = false) => renderToStaticMarkup(
+    <LocaleProvider dictionaries={dictionaries}>
+      <TransactionTable rows={rows} dayRange={{ previous, next }} currency="CNY" selectionMode={false}
+        hideAmounts={hide} showTransactionTime={!sorted} order={sorted ? 'ascending' : 'none'} />
+    </LocaleProvider>,
+  )
+  const headers = (html: string) => html.match(/<th scope="rowgroup".*?<\/th>/g) ?? []
+  it('同日一组，日小计包含当天收支，时间只显示一次', () => {
+    const html = render()
+    expect(html.match(/data-transaction-day="[^"]+"/g)).toEqual([
+      'data-transaction-day="2026-01-02"', 'data-transaction-day="2026-01-01"',
+    ])
+    expect(headers(html)[0]).toContain('1,234.50')
+    expect(headers(html)[0]).toContain('500.05')
+    expect(headers(html)[1]).toContain('3.00')
+    expect(html).toContain('12:30:00')
+  })
+  it('跨页日不误报小计，隐藏金额后不显示日小计或交易金额', () => {
+    expect(headers(render(true))[0]).not.toContain('1,234.50')
+    expect(headers(render(false, true))[1]).not.toContain('3.00')
+    expect(render(false, false, false, true)).not.toMatch(/1,234\.50|500\.05|3\.00/)
+  })
+  it('金额排序恢复单笔日期，维持原有排名', () => {
+    const html = render(false, false, true)
+    expect(headers(html)).toHaveLength(0)
+    expect(html).toContain('2026-01-01')
+    expect(html.indexOf('1,234.50')).toBeLessThan(html.indexOf('500.05'))
+  })
+})

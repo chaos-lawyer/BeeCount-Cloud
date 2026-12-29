@@ -449,7 +449,7 @@ describe('unified accounts overhaul — 4 分组 × 14 类型 & 负债溢缴对�
     }
   })
 
-  it('AccountsPanel 渲染 4 分组、deposit/receivable/loan 卡片、tx_count、不计入角标与统一修改余额入口', () => {
+  it('AccountsPanel 渲染 4 分组、deposit/receivable/loan 卡片、tx_count、不计入角标与统一操作菜单', () => {
     vi.stubGlobal('window', { localStorage: { getItem: () => 'zh-CN' } })
     const rows: WorkspaceAccount[] = [
       {
@@ -540,8 +540,10 @@ describe('unified accounts overhaul — 4 分组 × 14 类型 & 负债溢缴对�
     expect(html).toContain('-48.2万')
     expect(html).toContain('不计入')
     expect(html).toContain('12 笔')
-    // 全部 4 张卡片均暴露「修改余额」按钮（含 deposit / receivable / loan）
-    expect((html.match(/修改余额/g) || []).length).toBe(4)
+    // Each account's menu exposes balance adjustment without opening the card.
+    for (const {name} of rows) expect(html).toContain(`aria-label="${name}更多操作"`)
+    expect(html.match(/aria-haspopup="menu"/g)).toHaveLength(4)
+    expect(html).not.toContain('修改余额')
   })
 
   it('HomeTopAccounts 放开全账户类型并过滤隐藏与不计入账户；OverviewHero 跳过不计入账户', () => {
