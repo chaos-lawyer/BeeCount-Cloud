@@ -49,6 +49,7 @@ import {
   DEFAULT_EXCLUDE_ADJUSTMENT_TYPES,
   LIABILITY_TYPES,
   accountDefaults,
+  accountGroupId,
   computeCurrencySummary,
   computeTypeGroups,
   effectiveRateToBase,
@@ -68,6 +69,7 @@ import {
 import { AmountVisibilityButton, useAmountVisibility } from '../../components/AmountVisibility'
 import { AccountDeletionDialog } from '../../components/dialogs/AccountDeletionDialog'
 import { AccountGroupManager } from '../../components/dialogs/AccountGroupManager'
+import { assignAccountGroup, canAssignAccountGroup, emptyAccountGroups } from '../../lib/accountGroups'
 import { NetWorthTrend } from '../../components/dashboard/NetWorthTrend'
 import { ASSET_VIEW_KEY, type AssetView } from '../../lib/assetViewPrefs'
 import { CREDIT_ALLOCATION_CHANGED, loadCreditCardStatementsBatch } from '../../lib/creditStatementLoader'
@@ -262,7 +264,7 @@ export function AccountsPage() {
   const t = useT()
   const toast = useToast()
   const navigate = useNavigate()
-  const { token, profileMe } = useAuth()
+  const { token, profileMe, refreshProfile } = useAuth()
   const { activeLedgerId, ledgers } = useLedgers()
   const { retryOnConflict, isWriteConflict } = useLedgerWrite()
 
@@ -508,6 +510,13 @@ export function AccountsPage() {
       toast.error(t('accounts.error.currencyLocked'), t('notice.error'))
       return false
     }
+    const layout = profileMe?.appearance?.account_groups ?? emptyAccountGroups
+    const change = form.groupChange
+    if (change && !canAssignAccountGroup(layout, form.editingId, change)) {
+      setForm({ ...form, groupChange: undefined })
+      toast.warning(t('accounts.groups.reselect'))
+      return false
+    }
     try {
       const isCreditCard = form.account_type === 'credit_card'
       const isBankOrCredit = isCreditCard || form.account_type === 'bank_card'
@@ -537,11 +546,22 @@ export function AccountsPage() {
         // 不计入总资产(BeeCount #651):新建/编辑均可设置。
         exclude_from_total: form.exclude_from_total,
       }
-      await retryOnConflict(ownerWriteLedgerId, (base) =>
+      const commit = await retryOnConflict(ownerWriteLedgerId, (base) =>
         form.editingId
           ? updateAccount(token, ownerWriteLedgerId, form.editingId, base, payload)
           : createAccount(token, ownerWriteLedgerId, base, payload)
       )
+      // 账户已写入。分组保存失败时关闭创建表单，避免再次提交同一个账户。
+      if (change && accountGroupId(layout, form.editingId) !== change.to) {
+        const accountId = form.editingId ?? commit.entity_id
+        const profile = accountId && await assignAccountGroup(token, layout, accountId, change).catch(() => null)
+        if (!profile) {
+          toast.warning(t('accounts.groups.assignmentFailed'))
+          await Promise.all([refreshProfile().catch(() => undefined), refresh()])
+          return true
+        }
+        await refreshProfile(profile)
+      }
       // 刷新期间保留编辑状态。弹窗会在保存完成后关闭，下次打开时再填充表单。
       await refresh()
       notifySuccess(form.editingId ? t('notice.accountUpdated') : t('notice.accountCreated'))

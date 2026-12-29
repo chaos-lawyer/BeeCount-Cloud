@@ -26,7 +26,7 @@ import { Amount } from '../components/Amount'
 import { useDialogAmounts } from '../components/AmountVisibility'
 import { CurrencySelectorTrigger } from '../components/CurrencySelector'
 import type { AccountForm } from '../forms'
-import { accountDefaults, switchAccountFormType } from '../forms'
+import { accountDefaults, accountGroupId, switchAccountFormType } from '../forms'
 import {
   accountBalance,
   creditCardAmounts,
@@ -1091,6 +1091,48 @@ for (const group of ACCOUNT_TYPE_GROUPS) {
   for (const type of group.types) typeGroup.set(type, group.id)
 }
 
+function AccountGroupSelect({ layout, form, onChange }: {
+  layout?: AccountGroups
+  form: AccountForm
+  onChange: (next: AccountForm) => void
+}) {
+  const t = useT()
+  const trigger = useId()
+  if (!layout?.groups.length && !form.groupChange) return null
+  const current = accountGroupId(layout, form.editingId)
+  const selected = form.groupChange ? form.groupChange.to : current
+  const presetId = typeGroup.get(form.account_type) ?? 'daily'
+  const preset = layout?.removed_defaults?.includes(presetId)
+    ? undefined : ACCOUNT_TYPE_GROUPS.find((group) => group.id === presetId)
+  const automatic = t('accounts.groups.byType', { name: t(preset?.labelKey ?? 'accounts.groups.ungrouped') })
+  const groups = [...(layout?.groups ?? [])].sort(compareOrder(layout?.group_order))
+  const missing = selected !== null && !groups.some((group) => group.id === selected)
+  return (
+    <div className="min-w-0 space-y-1">
+      <Label htmlFor={trigger}>{t('accounts.groups.field')}</Label>
+      <Select value={selected ?? '@auto'} onValueChange={(value) => {
+        const to = value === '@auto' ? null : value
+        onChange({ ...form, groupChange: to === current ? undefined : { from: current, to } })
+      }}>
+        <SelectTrigger id={trigger} className="[&>span]:truncate">
+          <SelectValue>{missing ? t('accounts.groups.reselect') : undefined}</SelectValue>
+        </SelectTrigger>
+        <SelectContent className="max-h-80 max-w-[var(--radix-select-trigger-width)]">
+          <SelectItem value="@auto">{automatic}</SelectItem>
+          {groups.map((group) => (
+            <SelectItem key={group.id} value={group.id} textValue={group.name}>
+              <span className="flex items-center gap-2">
+                <AccountGroupIcon icon={group.icon} size={18} />
+                <span className="break-all">{group.name}</span>
+              </span>
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  )
+}
+
 /** 分组仅影响资产列表。自定义归属优先，删除默认组后没有其他归属的账户放入未分组。 */
 export function buildAccountSections(
   rows: ReadAccount[],
@@ -1438,6 +1480,7 @@ export function AccountsPanel({
                 />
               </div>
             </div>
+            <AccountGroupSelect layout={accountGroups} form={form} onChange={onFormChange} />
             {(() => {
               const isLiability = LIABILITY_TYPES.has(form.account_type || '')
               const overpaymentKey =

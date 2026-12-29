@@ -1,4 +1,4 @@
-import type { AttachmentRef, CreditBillingDayRule, FinancialDetails, ReadCategory, ReadTransaction } from '@beecount/api-client'
+import type { AccountGroups, AttachmentRef, CreditBillingDayRule, FinancialDetails, ReadCategory, ReadTransaction } from '@beecount/api-client'
 import { formatAmountInput } from './format'
 import { LIABILITY_TYPES } from './lib/assetAggregation'
 import { categoryPickerGroups } from './lib/categoryHierarchy'
@@ -91,7 +91,15 @@ export function financialAmounts(form: TxForm): { amount: number; debit: number;
   }
 }
 
+export function accountGroupId(layout: AccountGroups | undefined, accountId: string | null): string | null {
+  return accountId ? layout?.groups.find((group) => group.account_ids.includes(accountId))?.id ?? null : null
+}
+
+export type AccountGroupChange = { from: string | null; to: string | null }
+
 export type AccountForm = {
+  /** 未点选时跟随最新的个人分组。显式选择按类型归类时 to 为 null。 */
+  groupChange?: AccountGroupChange
   editingId: string | null
   editingOwnerUserId: string
   name: string
