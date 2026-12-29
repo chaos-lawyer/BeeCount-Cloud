@@ -3,11 +3,11 @@ import { BookOpen, BookOpenCheck, ChevronDown, Image, Plus, Users } from 'lucide
 import {
   Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem,
-  DropdownMenuSeparator, DropdownMenuTrigger, useT, useToast,
+  DropdownMenuSeparator, DropdownMenuTrigger, useT,
 } from '@beecount/ui'
 import { AccountGroupIcon, AccountIconPicker, isValidAccountIcon } from '@beecount/web-features'
 
-import { useAuth } from '../context/AuthContext'
+import { useNavigationPreferences } from './NavigationPreferences'
 import { useLedgers } from '../context/LedgersContext'
 
 function LedgerIcon({ value, size = 17 }: { value?: string; size?: number }) {
@@ -15,41 +15,17 @@ function LedgerIcon({ value, size = 17 }: { value?: string; size?: number }) {
     : <BookOpen aria-hidden size={size} className="shrink-0 text-muted-foreground" />
 }
 
-function readIcons(key: string | null) {
-  const icons = new Map<string, string>()
-  if (!key) return icons
-  try {
-    const saved = JSON.parse(window.localStorage.getItem(key) ?? '{}')
-    for (const [id, icon] of Object.entries(saved)) {
-      if (typeof icon === 'string' && isValidAccountIcon(icon)) icons.set(id, icon)
-    }
-  } catch { /* Storage disabled or corrupt. Keep the default ledger icon. */ }
-  return icons
-}
-
 export function LedgerSwitcher({ onCreate, onManage }: { onCreate: () => void; onManage: () => void }) {
-  const { sessionUserId } = useAuth()
+  const { icons, saveIcon } = useNavigationPreferences()
   const { ledgers, currentLedger, setActiveLedgerId } = useLedgers()
   const t = useT()
-  const toast = useToast()
   const trigger = useRef<HTMLButtonElement>(null)
-  const storageKey = sessionUserId ? 'beecount.ledgerIcons:' + sessionUserId : null
-  const [icons, setIcons] = useState(() => readIcons(storageKey))
   const [draft, setDraft] = useState<{ id: string; name: string; icon: string } | null>(null)
   const [uploading, setUploading] = useState(false)
 
-  function saveIcon() {
+  function save() {
     if (!draft) return
-    const next = new Map(icons)
-    if (draft.icon) next.set(draft.id, draft.icon)
-    else next.delete(draft.id)
-    setIcons(next)
-    try {
-      if (!storageKey) throw new Error('No user scope')
-      window.localStorage.setItem(storageKey, JSON.stringify(Object.fromEntries(next)))
-    } catch {
-      toast.warning(t('navigation.sessionOnly'))
-    }
+    saveIcon(draft.id, draft.icon)
     setDraft(null)
   }
 
@@ -115,7 +91,7 @@ export function LedgerSwitcher({ onCreate, onManage }: { onCreate: () => void; o
           )}
           <DialogFooter>
             <Button variant="outline" size="sm" type="button" onClick={() => setDraft(null)}>{t('common.cancel')}</Button>
-            <Button size="sm" type="button" disabled={uploading || !isValidAccountIcon(draft?.icon)} onClick={saveIcon}>
+            <Button size="sm" type="button" disabled={uploading || !isValidAccountIcon(draft?.icon)} onClick={save}>
               {t('common.save')}
             </Button>
           </DialogFooter>

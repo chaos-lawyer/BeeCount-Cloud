@@ -1,12 +1,16 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, GripVertical } from 'lucide-react'
 import {
-  Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, useT, useToast,
+  Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, useT,
 } from '@beecount/ui'
-import { defaultNavigation, loadNavigation, moveNavItem, navigationKey, type TopNavItem } from '../lib/topNavigation'
+import { useNavigationSync } from '../hooks/useNavigationSync'
+import { serializeItems } from '../lib/navigationSync'
+import { defaultNavigation, moveNavItem, type TopNavItem } from '../lib/topNavigation'
 
 type NavigationState = {
   items: TopNavItem[]
+  icons: Map<string, string>
+  saveIcon: (ledgerId: string, icon: string) => void
   edit: (trigger: HTMLElement) => void
 }
 
@@ -19,20 +23,9 @@ export function useNavigationPreferences() {
 }
 
 export function NavigationPreferences({ userId, children }: { userId: string | null; children: ReactNode }) {
-  const t = useT()
-  const toast = useToast()
-  const [items, setItems] = useState(() => loadNavigation(userId))
+  const { items, icons, edit: update } = useNavigationSync(userId)
   const [editing, setEditing] = useState(false)
   const trigger = useRef<HTMLElement | null>(null)
-
-  useEffect(() => {
-    if (!userId) return
-    const reload = (event: StorageEvent) => {
-      if (event.key === null || event.key === navigationKey(userId)) setItems(loadNavigation(userId))
-    }
-    window.addEventListener('storage', reload)
-    return () => window.removeEventListener('storage', reload)
-  }, [userId])
 
   function edit(button: HTMLElement) {
     trigger.current = button
@@ -40,19 +33,16 @@ export function NavigationPreferences({ userId, children }: { userId: string | n
   }
 
   function save(next: TopNavItem[]) {
-    setItems(next)
-    try {
-      if (!userId) throw new Error('No user scope')
-      const values = next.map(({ key, visible }) => ({ key, visible }))
-      window.localStorage.setItem(navigationKey(userId), JSON.stringify(values))
-    } catch {
-      toast.warning(t('navigation.sessionOnly'))
-    }
+    update({ web_navigation: serializeItems(next) })
     setEditing(false)
   }
 
+  function saveIcon(ledgerId: string, icon: string) {
+    update({ ledger_icons: { [ledgerId]: icon || null } })
+  }
+
   return (
-    <NavigationContext.Provider value={{ items, edit }}>
+    <NavigationContext.Provider value={{ items, edit, icons, saveIcon }}>
       {children}
       {editing && (
         <NavigationEditor items={items} onSave={save} onCancel={() => setEditing(false)}

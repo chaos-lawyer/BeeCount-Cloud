@@ -18,7 +18,7 @@ export function defaultNavigation(): TopNavItem[] {
 
 // Only accept known bookkeeping destinations. Settings and admin routes have
 // separate menus and must never be restored from an old browser preference.
-function restoreNavigation(value: unknown): TopNavItem[] | null {
+export function restoreNavigation(value: unknown): TopNavItem[] | null {
   if (!Array.isArray(value)) return null
   const remaining = new Map(defaultNavigation().map(item => [item.key, item]))
   const entries: TopNavItem[] = []
@@ -41,12 +41,15 @@ function read(key: string): unknown {
 }
 
 export function loadNavigation(userId: string | null): TopNavItem[] {
-  if (!userId) return defaultNavigation()
+  return (userId && savedNavigation(userId)) || defaultNavigation()
+}
+
+export function savedNavigation(userId: string): TopNavItem[] | null {
   const saved = restoreNavigation(read(navigationKey(userId)))
   if (saved) return saved
   // Inherit tool shortcuts in their original visual order on the first visit.
   const pinned = read('tools:pinned:' + userId)
-  if (!Array.isArray(pinned)) return defaultNavigation()
+  if (!Array.isArray(pinned) || !tools.some(item => pinned.includes(item.key))) return null
   return defaultNavigation()
     .map(item => ({ ...item, visible: item.visible || pinned.includes(item.key) }))
     .sort((a, b) => Number(b.visible) - Number(a.visible))
