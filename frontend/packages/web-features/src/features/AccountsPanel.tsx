@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react'
-import { AlertTriangle } from 'lucide-react'
+import { AlertTriangle, Plus } from 'lucide-react'
 
 import {
   Button,
@@ -71,7 +71,8 @@ type MobileStyleAssetsProps = {
   onEdit: (row: ReadAccount) => void
   onDelete?: (row: ReadAccount) => void
   onAdjustBalance?: (row: ReadAccount) => void
-  /** 点卡片（非编辑/删除按钮）：外层用来打开"账户详情+交易列表"弹窗。 */
+  onNewTransaction?: (row: ReadAccount) => void
+  /** 点卡片（非操作按钮）：外层用来打开账户详情。 */
   onClickAccount?: (row: ReadAccount) => void
   /** "新建账户"按钮回调 — 渲染在 stats 卡片下方,跟分组列表之间。 */
   onCreate?: () => void
@@ -97,6 +98,7 @@ function MobileStyleAssets({
   onDelete,
   onAdjustBalance,
   onClickAccount,
+  onNewTransaction,
   onCreate,
   hideCurrencyCards = false,
   onRestore,
@@ -197,6 +199,7 @@ function MobileStyleAssets({
                       onEdit={() => onEdit(row)}
                       onDelete={onDelete ? () => onDelete(row) : undefined}
                       onAdjustBalance={onAdjustBalance ? () => onAdjustBalance(row) : undefined}
+                      onNewTransaction={onNewTransaction ? () => onNewTransaction(row) : undefined}
                       onClick={onClickAccount ? () => onClickAccount(row) : undefined}
                       creditStatement={creditStatements?.[row.id] ?? null}
                     />
@@ -586,6 +589,7 @@ function BankCardTile({
   onAdjustBalance,
   onDelete,
   onClick,
+  onNewTransaction,
   creditStatement
 }: {
   hideAmounts: boolean
@@ -596,6 +600,7 @@ function BankCardTile({
   onAdjustBalance?: () => void
   onDelete?: () => void
   onClick?: () => void
+  onNewTransaction?: () => void
   creditStatement?: CreditCardStatement | null
 }) {
   const t = useT()
@@ -879,6 +884,18 @@ function BankCardTile({
       </div>
 
       <div className="flex flex-wrap items-center justify-end gap-1 px-2 pb-2">
+        {onNewTransaction && !row.hidden ? (
+          <button
+            type="button"
+            className="mr-auto inline-flex min-h-8 items-center gap-1 rounded-md bg-primary/15 px-2 text-xs font-medium text-card-foreground transition-colors hover:bg-primary/25"
+            onClick={(event) => {
+              event.stopPropagation()
+              onNewTransaction()
+            }}
+          >
+            <Plus size={14} aria-hidden />{t('accounts.button.record')}
+          </button>
+        ) : null}
         {onAdjustBalance ? (
           <button
             type="button"
@@ -1264,6 +1281,7 @@ type AccountsPanelProps = {
   onEdit: (row: ReadAccount) => void
   onDelete?: (row: ReadAccount) => void
   onAdjustBalance?: (row: ReadAccount) => void
+  onNewTransaction?: (row: ReadAccount) => void
   onClickAccount?: (row: ReadAccount) => void
   /** true 时跳过多币种「每币种一张卡」网格区(用于折算汇总视图);缺省 false,
    *  其它调用方零影响。详见 MobileStyleAssets。 */
@@ -1292,6 +1310,7 @@ export function AccountsPanel({
   onDelete,
   onAdjustBalance,
   onClickAccount,
+  onNewTransaction,
   hideCurrencyCards = false,
   onRestore,
   creditStatements,
@@ -1403,6 +1422,7 @@ export function AccountsPanel({
           onDelete={onDelete}
           onAdjustBalance={onAdjustBalance}
           onClickAccount={onClickAccount}
+          onNewTransaction={onNewTransaction}
           onCreate={handleOpenCreate}
           hideCurrencyCards={hideCurrencyCards}
           onRestore={onRestore}

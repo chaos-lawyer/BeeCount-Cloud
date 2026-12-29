@@ -17,7 +17,6 @@ import {
   type ExchangeRatesResponse,
   type NetWorthHistory,
   type ReadAccount,
-  type ReadLedger,
   type WorkspaceAccount,
   type WorkspaceTag,
   type WorkspaceTransaction,
@@ -73,9 +72,11 @@ import { assignAccountGroup, canAssignAccountGroup, emptyAccountGroups } from '.
 import { NetWorthTrend } from '../../components/dashboard/NetWorthTrend'
 import { ASSET_VIEW_KEY, type AssetView } from '../../lib/assetViewPrefs'
 import { CREDIT_ALLOCATION_CHANGED, loadCreditCardStatementsBatch } from '../../lib/creditStatementLoader'
+import { resolveOwnerWriteLedger } from '../../lib/accountTransactions'
 import { routePath } from '../../state/router'
 import {
   dispatchOpenDetailAccount,
+  dispatchOpenNewTx,
   onOpenEditAccount,
   type AccountEditFocusField,
 } from '../../lib/txDialogEvents'
@@ -85,6 +86,8 @@ import { usePageCache } from '../../context/PageDataCacheContext'
 import { useSyncRefresh } from '../../context/SyncSocketContext'
 import { localizeError } from '../../i18n/errors'
 import { useLedgerWrite } from '../../app/useLedgerWrite'
+
+export { resolveOwnerWriteLedger }
 
 const ACCOUNT_DETAIL_PAGE_SIZE = 20
 const BALANCE_SETTLEMENT_CATEGORY_NAME = '平账'
@@ -100,31 +103,6 @@ type BalanceAdjustmentDraft = {
   excludeFromStats: boolean
   excludeFromBudget: boolean
   targetLedgerId: string
-}
-
-/**
- * 解析账户页写操作使用的自有账本：
- * - 优先使用当前激活账本，但仅当当前用户是 Owner 且该账本为个人（非共享）账本；
- * - 否则优先挑选任一非共享的自有账本（避免对加入的共享账本发起写操作 403，
- *   也避免把个人「平账」流水泄露进共享家庭账本）；
- * - 若用户仅拥有共享账本，则退回第一个 role === 'owner' 的账本；
- * - 若用户没有任何自有账本，返回 null（由界面禁用写入口并提示错误）。
- */
-export function resolveOwnerWriteLedger(
-  ledgers: ReadonlyArray<ReadLedger>,
-  activeLedgerId?: string | null,
-): ReadLedger | null {
-  const currentLedger = activeLedgerId
-    ? ledgers.find((l) => l.ledger_id === activeLedgerId) ?? null
-    : null
-  if (currentLedger && currentLedger.role === 'owner' && !currentLedger.is_shared) {
-    return currentLedger
-  }
-  return (
-    ledgers.find((l) => l.role === 'owner' && !l.is_shared) ??
-    ledgers.find((l) => l.role === 'owner') ??
-    null
-  )
 }
 
 /** 仅统计计入总资产账户涉及的币种集合（缺省归一为 CNY，与 splitByCurrency 口径一致）。 */
@@ -910,6 +888,9 @@ export function AccountsPage() {
         onEdit={populateEditForm}
         onRestore={(row) => void onRestore(row)}
         onAdjustBalance={(row) => openBalanceAdjustment(row)}
+        onNewTransaction={ownerWriteLedgerId
+          ? (row) => dispatchOpenNewTx({ ledgerId: ownerWriteLedgerId, accountId: row.id })
+          : undefined}
         onClickAccount={(row) =>
           dispatchOpenDetailAccount(row as WorkspaceAccount, { defaultScope: 'all' })
         }

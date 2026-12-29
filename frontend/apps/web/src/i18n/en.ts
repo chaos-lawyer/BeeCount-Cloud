@@ -1911,6 +1911,8 @@ const en = {
   'accounts.placeholder.currency': 'currency',
   'accounts.placeholder.initialBalance': 'initial_balance',
   'accounts.button.create': 'Create Account',
+  'accounts.button.record': 'Add transaction',
+  'accounts.error.recordUnavailable': 'This account is unavailable in the selected ledger. Refresh your accounts and try again.',
   'accounts.button.update': 'Update Account',
   'accounts.button.adjustBalance': 'Adjust balance',
   'accounts.button.reset': 'Reset',

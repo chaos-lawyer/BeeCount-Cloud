@@ -7,6 +7,7 @@ import type {
   WorkspaceTransaction
 } from '@beecount/api-client'
 import {
+  Button,
   Dialog,
   DialogContent,
   DialogHeader,
@@ -30,6 +31,7 @@ import {
   ChevronDown,
   CreditCard,
   Info,
+  Plus,
   RotateCcw
 } from 'lucide-react'
 
@@ -50,6 +52,7 @@ type AccountWithStats = ReadAccount & {
 
 interface Props {
   account: AccountWithStats | null
+  onNewTransaction?: () => void
   scope: DetailScope
   onScopeChange: (next: DetailScope) => void
   transactions: WorkspaceTransaction[]
@@ -75,6 +78,7 @@ const formatAmount = (v: number) =>
 /** 点账户卡片弹出的详情:顶部账户名 + 当前余额/本期应还 + 信用卡账单明细 + 交易列表(无限滚动加载)。 */
 export function AccountDetailDialog({
   account,
+  onNewTransaction,
   scope,
   onScopeChange,
   transactions,
@@ -167,10 +171,17 @@ export function AccountDetailDialog({
                 账单日 / 还款日 + 倒计时。普通账户类型不渲染。 */}
             <AccountCardInfo masked={masked} account={account} hasStatementHero={Boolean(isCreditCard && creditStatement)} t={t} />
 
-            <a href={`/app/reconciliation?account=${encodeURIComponent(account.id)}`}
-              className="self-end px-5 py-2 text-xs font-medium text-primary hover:underline">
-              {t('nav.reconciliation')} →
-            </a>
+            <div className="flex flex-wrap items-center justify-end gap-2 px-5 py-2">
+              {onNewTransaction && !account.hidden ? (
+                <Button type="button" size="sm" className="mr-auto gap-1" onClick={onNewTransaction}>
+                  <Plus size={15} aria-hidden />{t('accounts.button.record')}
+                </Button>
+              ) : null}
+              <a href={`/app/reconciliation?account=${encodeURIComponent(account.id)}`}
+                className="text-xs font-medium text-primary hover:underline">
+                {t('nav.reconciliation')} →
+              </a>
+            </div>
             <div className="min-h-0 flex-1 overflow-y-auto">
               <TransactionList
                 items={transactions}

@@ -1953,6 +1953,8 @@ const zhCN = {
   'accounts.placeholder.currency': '币种',
   'accounts.placeholder.initialBalance': '初始余额',
   'accounts.button.create': '新建账户',
+  'accounts.button.record': '记一笔',
+  'accounts.error.recordUnavailable': '此账户在所选账本中不可用，请刷新账户列表后重试。',
   'accounts.button.update': '更新账户',
   'accounts.button.adjustBalance': '修改余额',
   'accounts.button.reset': '重置',

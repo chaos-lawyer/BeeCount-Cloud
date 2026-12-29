@@ -36,10 +36,12 @@ let editCategoryHandlerCount = 0
  * 打开"新建交易" dialog 的可选预填项。
  * - happenedAt:ISO 8601 字符串,日历视图选中某一天后调用,prefill 到 happened_at 字段
  * - ledgerId:目标账本(留空 = 用 active ledger)
+ * - accountId:从账户发起记账时，在目标账本的可用账户中按 ID 预选
  */
 export type NewTxPrefill = {
   happenedAt?: string
   ledgerId?: string
+  accountId?: string
   settlement?: Pick<FinancialDetails, 'original_transaction_id' | 'settlement_kind'>
   debtPayment?: {
     kind: 'repay' | 'collect'

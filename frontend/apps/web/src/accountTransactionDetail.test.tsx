@@ -35,6 +35,25 @@ const tx: WorkspaceTransaction = {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('账户详情中的交易行', () => {
+  it('空账户可以记第一笔，隐藏或无可写账本时不显示记账入口', () => {
+    const render = (hidden: boolean, onNewTransaction?: () => void) =>
+      renderToStaticMarkup(
+        <LocaleProvider dictionaries={dictionaries}>
+          <AccountDetailDialog
+            account={{ id: 'cash', name: '钱包', account_type: 'cash', currency: 'CNY',
+              initial_balance: 0, last_change_id: 1, hidden }}
+            scope="all" transactions={[]} tags={[]} total={0} offset={0} loading={false}
+            onScopeChange={vi.fn()} onClose={vi.fn()} onLoadMore={vi.fn()}
+            onNewTransaction={onNewTransaction}
+          />
+        </LocaleProvider>,
+      )
+    const label = dictionaries.en['accounts.button.record']
+    expect(render(false, vi.fn())).toContain(label)
+    expect(render(false)).not.toContain(label)
+    expect(render(true, vi.fn())).not.toContain(label)
+  })
+
   it.each(['current', 'all'] as const)('按原账本和交易身份打开详情 (%s)', (scope) => {
     const edit = vi.fn()
     const remove = vi.fn()

@@ -30,6 +30,7 @@ import { sharedCategoryToReadCategory } from '../lib/shared-ledger-mappers'
 import {
   dispatchOpenEditAccount,
   dispatchOpenEditCategory,
+  dispatchOpenNewTx,
   dispatchOpenEditTx,
   onOpenDetailAccount,
   onOpenDetailCategory,
@@ -39,6 +40,7 @@ import {
   type DetailScope,
 } from '../lib/txDialogEvents'
 import { AccountDetailDialog } from './dialogs/AccountDetailDialog'
+import { accountTransactionLedger } from '../lib/accountTransactions'
 import { CategoryDetailDialog } from './dialogs/CategoryDetailDialog'
 import { TagDetailDialog } from './dialogs/TagDetailDialog'
 import { TransactionDetailDialog } from './dialogs/TransactionDetailDialog'
@@ -518,6 +520,10 @@ export function GlobalEntityDialogs() {
     [navigate, activeLedgerId, categoryScope],
   )
 
+  const recordLedger = account && !account.hidden
+    ? accountTransactionLedger(ledgers, activeLedgerId, accountScope)
+    : null
+
   return (
     <>
       <TransactionDetailDialog
@@ -530,6 +536,9 @@ export function GlobalEntityDialogs() {
       />
       <AccountDetailDialog
         account={account}
+        onNewTransaction={account && recordLedger
+          ? () => dispatchOpenNewTx({ accountId: account.id, ledgerId: recordLedger.ledger_id })
+          : undefined}
         scope={accountScope}
         onScopeChange={handleAccountScopeChange}
         transactions={accountTxs}
