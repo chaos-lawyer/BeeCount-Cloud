@@ -23,6 +23,15 @@ describe('router path mapping', () => {
     expect(parseRoute('/')).toEqual({ kind: 'login' })
   })
 
+  it('recognizes ledger management without treating it as a legacy ledger ID', () => {
+    const route = parseRoute('/app/ledgers/')
+    expect(route).toEqual({ kind: 'app', ledgerId: '', section: 'ledgers' })
+    expect(routePath(route)).toBe('/app/ledgers')
+    expect(parseRoute('/app/ledgers/transactions')).toEqual({
+      kind: 'app', ledgerId: 'ledgers', section: 'transactions'
+    })
+  })
+
   it('parses app route with section', () => {
     expect(parseRoute('/app/ledger-1/transactions')).toEqual({
       kind: 'app',

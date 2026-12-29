@@ -523,7 +523,8 @@ const zhCN = {
 
   // 账本列表页
   'ledgers.title': '账本',
-  'ledgers.subtitle': '点击账本卡片可编辑名称和主币种,顶部「新建账本」可直接创建。',
+  'ledgers.subtitle': '点击账本卡片可设置个人图标。所有者还可修改名称、主币种和每月起始日。',
+  'ledgers.edit': '编辑账本',
   'ledgers.empty': '还没有账本,点击「新建账本」开始记录。',
   'ledgers.button.create': '新建账本',
   'ledgers.button.update': '保存修改',

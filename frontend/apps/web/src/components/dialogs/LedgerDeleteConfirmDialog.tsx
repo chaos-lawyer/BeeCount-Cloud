@@ -79,11 +79,13 @@ export function LedgerDeleteConfirmDialog({
         if (!open && !loading) onCancel()
       }}
     >
-      <DialogContent className="max-w-md">
+      <DialogContent className="flex max-h-[90dvh] max-w-md flex-col overflow-y-auto">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-destructive">
-            <AlertTriangle className="h-5 w-5" />
-            {t('ledgers.delete.title').replace('{name}', ledger?.ledger_name || '')}
+          <DialogTitle className="flex items-start gap-2 pr-5 text-destructive">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
+            <span className="min-w-0 break-words">
+              {t('ledgers.delete.title', { name: ledger?.ledger_name || '' })}
+            </span>
           </DialogTitle>
           <DialogDescription>{t('ledgers.delete.description')}</DialogDescription>
         </DialogHeader>

@@ -1113,7 +1113,8 @@ const en = {
   'about.repos.docs.desc': 'Product intro + usage docs',
 
   'ledgers.title': 'Ledgers',
-  'ledgers.subtitle': 'Click any ledger card to edit name & currency. Use "New Ledger" to create one.',
+  'ledgers.subtitle': 'Click a ledger to choose your own icon. Owners can also edit its name, currency and month start day.',
+  'ledgers.edit': 'Edit ledger',
   'ledgers.empty': 'No ledgers yet. Click "New Ledger" to start.',
   'ledgers.button.create': 'New Ledger',
   'ledgers.button.update': 'Save',

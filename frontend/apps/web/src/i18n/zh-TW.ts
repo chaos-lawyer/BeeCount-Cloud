@@ -1045,7 +1045,8 @@ const zhTW = {
   'about.repos.docs.desc': '產品介紹 + 使用文檔',
 
   'ledgers.title': '帳本',
-  'ledgers.subtitle': '點選帳本卡片可編輯名稱與幣種,頂部「新建帳本」可直接建立。',
+  'ledgers.subtitle': '點選帳本卡片可設定個人圖示。擁有者還可修改名稱、主幣別和每月起始日。',
+  'ledgers.edit': '編輯帳本',
   'ledgers.empty': '還沒有帳本,點擊「新建帳本」開始記錄。',
   'ledgers.button.create': '新建帳本',
   'ledgers.button.update': '儲存修改',
