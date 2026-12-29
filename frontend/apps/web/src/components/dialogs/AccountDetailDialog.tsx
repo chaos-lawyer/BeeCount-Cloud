@@ -182,8 +182,9 @@ export function AccountDetailDialog({
                 {t('nav.reconciliation')} →
               </a>
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="min-h-0 flex-1 overflow-y-auto bg-muted/50">
               <TransactionList
+                dayCards={{ currency: account.currency }}
                 items={transactions}
                 tags={tags}
                 variant="compact"

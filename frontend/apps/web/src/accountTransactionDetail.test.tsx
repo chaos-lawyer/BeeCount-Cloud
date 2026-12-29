@@ -68,6 +68,7 @@ describe('账户详情中的交易行', () => {
         />
       </LocaleProvider>,
     )
+    expect(html).toContain('data-transaction-day=')
     expect(html).toMatch(/<li><div role="button" tabindex="0"/)
     const props = vi.mocked(TransactionList).mock.lastCall![0]
     expect(html).toContain(dictionaries.en['common.delete'])
@@ -80,6 +81,76 @@ describe('账户详情中的交易行', () => {
     expect(loadMore).toHaveBeenCalledWith('bank', 1)
     props.onSelect!(props.items[0])
     expect(dispatchOpenDetailTx).toHaveBeenLastCalledWith(tx)
+  })
+})
+
+describe('账户流水日卡', () => {
+  const local = (day: number, hour: number) => new Date(2026, 0, day, hour, 15, 42).toISOString()
+  const expense = { ...tx, tx_type: 'expense' as const, amount: 11.15, happened_at: local(1, 0) }
+  const previous = { ...expense, id: 'previous', amount: 7.25, happened_at: local(0, 23) }
+  const render = (items: WorkspaceTransaction[], options: { hasMore?: boolean; hideAmounts?: boolean; showTransactionTime?: boolean } = {}) =>
+    renderToStaticMarkup(
+      <LocaleProvider dictionaries={dictionaries}>
+        <TransactionList items={items} dayCards={{ currency: 'CNY' }} {...options} />
+      </LocaleProvider>,
+    )
+  const headers = (markup: string) => markup.match(/<header.*?<\/header>/g) ?? []
+
+  it('按本地自然日跨年分卡，保留跨账本同 ID，并按偏好单独显示时间', () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date(2026, 0, 1, 12))
+      const rows = [{ ...expense, ledger_id: 'other', happened_at: local(1, 2) }, expense, previous]
+      const html = render(rows)
+      expect(html.match(/data-transaction-day="[^"]+"/g)).toEqual([
+        'data-transaction-day="2026-01-01"', 'data-transaction-day="2025-12-31"',
+      ])
+      expect(headers(html)[0]).toContain('today')
+      expect(headers(html)[0]).toContain('22.30')
+      expect(headers(html)[1]).toContain('yesterday')
+      expect(headers(html)[1]).toContain('2025-12-31')
+      expect(html.match(/<li>/g)).toHaveLength(3)
+      expect(html).not.toContain('02:15:42')
+      const timed = render(rows, { showTransactionTime: true })
+      expect(timed).toContain('02:15:42')
+      expect(timed).not.toContain('2026-01-01 02:15:42')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('分页跨日只显示已完整加载的小计，同一天追加后仅有一张卡', () => {
+    const unfinished = headers(render([expense, previous], { hasMore: true }))
+    expect(unfinished[0]).toContain('11.15')
+    expect(unfinished[1]).not.toContain('7.25')
+    const complete = headers(render([expense, previous, { ...previous, id: 'last', amount: 0.05 }]))
+    expect(complete).toHaveLength(2)
+    expect(complete[1]).toContain('7.30')
+  })
+
+  it('按原币分别汇总，排除转账和不计收支，隐藏时不泄露小计', () => {
+    const rows = [
+      expense, { ...expense, id: 'usd', currency_code: 'USD', amount: 5, native_amount: 35 },
+      { ...expense, id: 'excluded', amount: 99, exclude_from_stats: true },
+      { ...tx, id: 'transfer', happened_at: expense.happened_at },
+    ]
+    const [heading] = headers(render(rows))
+    expect(heading).toContain('11.15')
+    expect(heading).toContain('5.00')
+    expect(heading).not.toMatch(/16\.15|35\.00|99\.00|135\.00/)
+    const hidden = render(rows, { hideAmounts: true })
+    expect(hidden).toContain('••••••')
+    expect(hidden).not.toMatch(/11\.15|5\.00|35\.00|99\.00|135\.00/)
+  })
+
+  it('批量报销在卡内保留一行，各成员只计一次', () => {
+    const first = { ...expense, tx_type: 'income' as const, amount: 0.1 }
+    const group = { ...first, reimbursement_group: [first, { ...first, id: 'second', amount: 0.2 }] }
+    const html = render([group], { showTransactionTime: true })
+    expect(html.match(/<li>/g)).toHaveLength(1)
+    expect(headers(html)[0]).toContain('0.30')
+    expect(html).toContain('00:15:42')
+    expect(html).not.toContain('2026-01-01 00:15:42')
   })
 })
 
@@ -111,6 +182,7 @@ describe('分类详情中的交易操作', () => {
         />
       </LocaleProvider>,
     )
+    expect(html).not.toContain('data-transaction-day=')
     const rows = html.match(/<li><div role="button".*?<\/li>/g)!
     expect(rows).toHaveLength(2)
     expect(rows[0]).toContain(dictionaries.en['common.edit'])

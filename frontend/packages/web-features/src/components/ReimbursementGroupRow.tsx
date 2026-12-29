@@ -5,20 +5,19 @@ import { useT } from '@beecount/ui'
 import { Amount } from './Amount'
 import { TransactionAccount, transactionAmountClass } from './TransactionPresentation'
 import { reimbursementAmount } from '../lib/transactionSettlements'
-import { formatTransactionTime } from '../lib/transactionTime'
 
 interface Props {
   row: ReadTransaction
   hideAmounts?: boolean
   compact: boolean
   showLedger: boolean
-  showTime: boolean
+  timestamp: string
   ledgerCurrency?: string
   onOpen?: () => void
 }
 
 /** Groups have no row-level edits, deletes, attachment previews or checkbox. */
-export function ReimbursementGroupRow({ row, hideAmounts, compact, showLedger, showTime, onOpen, ledgerCurrency }: Props) {
+export function ReimbursementGroupRow({ row, hideAmounts, compact, showLedger, timestamp, onOpen, ledgerCurrency }: Props) {
   const t = useT()
   const members = row.reimbursement_group
   if (!members?.length) return null
@@ -38,10 +37,11 @@ export function ReimbursementGroupRow({ row, hideAmounts, compact, showLedger, s
           {t('settlementView.group', { count: members.length })}
           <ChevronRight size={15} aria-hidden className="shrink-0 text-muted-foreground" />
         </span>
-        <span className="mt-1 block truncate text-xs text-muted-foreground">
-          {[formatTransactionTime(first.happened_at, showTime ? 'datetime' : 'date'),
-            showLedger && first.ledger_name].filter(Boolean).join(' · ')}
-        </span>
+        {(timestamp || (showLedger && first.ledger_name)) && (
+          <span className="mt-1 block truncate text-xs text-muted-foreground">
+            {[timestamp, showLedger && first.ledger_name].filter(Boolean).join(' · ')}
+          </span>
+        )}
       </span>
       <span className="flex min-w-0 max-w-[50%] flex-col items-end gap-1 break-words text-right tabular-nums">
         <span className={color}>

@@ -62,6 +62,7 @@ type CommonProps = {
   /** 「显示交易时间」偏好:开启 → meta 行时间显示 `YYYY-MM-DD HH:mm:ss`;关闭(默认,
    *  与 App 偏好默认值一致)→ 只显示日期 `YYYY-MM-DD`。 */
   showTransactionTime?: boolean
+  omitDate?: boolean
   /** 账户详情中的转账金额按该账户显示正负方向；不传时显示交易金额。 */
   currentAccountId?: string
   /** Single-ledger views can show explicit currency codes and missing conversions. */
@@ -94,14 +95,19 @@ export function TransactionRow({
   showLedger = false,
   noteDisplayMode = 'category',
   showTransactionTime = false,
+  omitDate = false,
   currentAccountId,
   ledgerCurrency,
   extraMeta,
 }: CommonProps) {
   const t = useT()
+  const timestamp = omitDate && !showTransactionTime ? '' : formatTransactionTime(
+    row.reimbursement_group?.[0]?.happened_at || row.happened_at,
+    omitDate ? 'time' : showTransactionTime ? 'datetime' : 'date',
+  )
   if (row.reimbursement_group?.length) {
     return <ReimbursementGroupRow hideAmounts={hideAmounts} ledgerCurrency={ledgerCurrency} row={row} compact={variant === 'compact'}
-      showTime={showTransactionTime} showLedger={showLedger}
+      timestamp={timestamp} showLedger={showLedger}
       onOpen={onSelect ? () => onSelect(row) : undefined} />
   }
   const receiptTitle = settlementTitle(row, t)
@@ -135,6 +141,9 @@ export function TransactionRow({
   // Keep the refund/reimbursement type visible on narrow screens, even with
   // action buttons, a note and a ledger chip in the same row.
   const stackActions = isCompact || Boolean(receiptTitle)
+  // Day cards have room for the ledger under the title, even when a
+  // transfer needs both account names in the opposite column.
+  const stackLedger = omitDate || Boolean(receiptTitle)
   const ledgerChip = showLedger && row.ledger_name ? (
     <span
       className="inline-flex max-w-full shrink-0 items-center rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium leading-none text-primary"
@@ -264,14 +273,14 @@ export function TransactionRow({
               ) : FallbackIcon && <FallbackIcon size={isCompact ? 16 : 18} />}
             </span>
           ) : null}
-          <span className={`min-w-0 truncate text-sm font-medium ${receiptTitle ? 'shrink-0 max-w-[calc(100%-26px)]' : ''}`}
+          <span className={`min-w-0 truncate text-sm font-medium ${stackLedger ? 'shrink-0 max-w-[calc(100%-26px)]' : ''}`}
             title={rowTitle.primary}>{rowTitle.primary}</span>
           {rowTitle.parenNote ? (
             <span className="truncate text-xs text-muted-foreground">
               ({rowTitle.parenNote})
             </span>
           ) : null}
-          {!receiptTitle && ledgerChip}
+          {!stackLedger && ledgerChip}
         </div>
 
         {/* 右上:hover 动作 + 金额 — self-start 钉顶 */}
@@ -293,9 +302,7 @@ export function TransactionRow({
         <div className={`mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 self-start ${
           isCompact ? 'text-[11px]' : 'text-xs'
         } text-muted-foreground`}>
-          <span className="font-mono tabular-nums">
-            {formatTransactionTime(row.happened_at, showTransactionTime ? 'datetime' : 'date')}
-          </span>
+          {timestamp && <span className="font-mono tabular-nums">{timestamp}</span>}
           {!hideAmounts && ledgerCurrency && fee > 0 && (
             <span className="tabular-nums">
               {t('recording.fee')} {currency} {(fee / 100).toFixed(2)}
@@ -305,7 +312,7 @@ export function TransactionRow({
             </span>
           )}
           {extraMeta}
-          {receiptTitle && ledgerChip}
+          {stackLedger && ledgerChip}
           {!hideAmounts && refund > 0 && (
             <span className="inline-flex items-center gap-1">
               {t(fullRefund(row, refund) ? 'settlementView.fullRefund' : 'settlementView.refunded')}
