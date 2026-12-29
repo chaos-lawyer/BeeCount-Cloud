@@ -150,25 +150,22 @@ export function AppShell({ token, onLogout }: Props) {
     applyServerPrimaryColor(row.theme_primary_color)
   }, [token, cacheScope, applyServerPrimaryColor])
 
+  // 续期会触发 token 更新，HTTP 层已负责重试，避免初始化再发一轮相同请求。
+  // 临时失败后保留在下次成功续期时重新加载的机会。
+  const needsInitialLoad = useRef(true)
   useEffect(() => {
-    if (!token) return
-    let cancelled = false
-    const run = async () => {
-      try {
-        await Promise.all([refreshLedgers(), refreshProfile()])
-      } catch (err) {
-        if (cancelled) return
-        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-          onLogout()
-        }
-        // eslint-disable-next-line no-console
-        console.warn('[AppShell] initial load error', err)
+    needsInitialLoad.current = true
+  }, [sessionUserId])
+
+  useEffect(() => {
+    if (!token || !needsInitialLoad.current) return
+    needsInitialLoad.current = false
+    void Promise.all([refreshLedgers(), refreshProfile()]).catch((err) => {
+      if (!(err instanceof ApiError && (err.status === 401 || err.status === 403))) {
+        needsInitialLoad.current = true
       }
-    }
-    void run()
-    return () => {
-      cancelled = true
-    }
+      console.warn('[AppShell] initial load error', err)
+    })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token])
 
@@ -186,10 +183,10 @@ export function AppShell({ token, onLogout }: Props) {
         } else {
           // eslint-disable-next-line no-console
           console.warn('[AppShell] admin probe error', err)
+          return
         }
-      } finally {
-        if (!cancelled) setIsAdminResolved(true)
       }
+      if (!cancelled) setIsAdminResolved(true)
     }
     void run()
     return () => {

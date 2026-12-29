@@ -1,5 +1,4 @@
-import { API_BASE, authedGet, authedPatch, resolveApiUrl } from './http'
-import { extractApiError } from './errors'
+import { authedGet, authedPatch, authedPostForm, resolveApiUrl } from './http'
 import type { AIConfig, AccountGroups, NavigationPatch, ProfileAppearance, ProfileMe } from './types'
 
 export async function fetchProfileMe(token: string): Promise<ProfileMe> {
@@ -74,15 +73,7 @@ export async function uploadProfileAvatar(
 ): Promise<UploadAvatarResponse> {
   const form = new FormData()
   form.append('file', file)
-  const response = await fetch(`${API_BASE}/profile/avatar`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}` },
-    body: form
-  })
-  if (!response.ok) {
-    throw await extractApiError(response)
-  }
-  const profile = (await response.json()) as UploadAvatarResponse
+  const profile = await authedPostForm<UploadAvatarResponse>('/profile/avatar', token, form)
   return {
     ...profile,
     avatar_url: resolveApiUrl(profile.avatar_url)

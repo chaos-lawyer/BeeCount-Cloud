@@ -1,5 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
-import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useState } from 'react'
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 
 import { API_BASE, clearStoredSession, configureHttp, getStoredUserId, refreshAuth } from '@beecount/api-client'
 import { useT } from '@beecount/ui'
@@ -9,6 +9,7 @@ import { AppShell } from './app/AppShell'
 import { loginDestination, RequireAuth } from './app/router'
 import { clearPersistedUserCache } from './lib/persistentCache'
 import { LoginPage } from './pages/LoginPage'
+import { jwtUserId } from './state/jwt'
 import { clearCursor } from './state/sync-client'
 
 // Section 页面全部懒加载 — 首屏只下载当前 route 需要的 chunk,显著降低
@@ -124,7 +125,6 @@ export function App() {
 }
 
 function AppRoutes() {
-  const navigate = useNavigate()
   const location = useLocation()
   const [token, setToken] = useState<string>(() => {
     const scoped = localStorage.getItem(TOKEN_KEY)
@@ -149,29 +149,30 @@ function AppRoutes() {
       clearUserScopedStorage(prev)
     }
     clearStoredSession()
+    // RequireAuth 在 token 清空时统一跳转到登录页。
     setToken('')
-    navigate('/login', { replace: true })
-  }, [navigate])
+  }, [])
 
-  useEffect(() => {
+  const loggedIn = !!token
+  useLayoutEffect(() => {
+    if (!loggedIn) return
+    const userId = jwtUserId(token) || getStoredUserId()
     configureHttp({
-      refreshToken: async () => {
-        const fresh = await refreshAuth()
-        setToken(fresh)
-        return fresh
-      },
-      onLogout: handleLogout
+      accessToken: token,
+      refreshToken: () => refreshAuth(userId),
+      onTokenRefreshed: setToken,
+      onLogout: handleLogout,
     })
-    return () => {
-      configureHttp({ refreshToken: null, onLogout: null })
-    }
-  }, [handleLogout])
+    return () => configureHttp({})
+    // 仅登录时读取初始 token，后续轮换由 HTTP 层维护，保留切页前的在途请求。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loggedIn, handleLogout])
 
   // Nested routes:AppShell 作为 /app 父路由的 element,其 <Outlet /> 渲染
   // 当前子路由,切换 section 时 AppShell 不 unmount —— profileMe / ledgers
   // 等全局数据跨页面保持。所有 section 都有独立 Page,挂到 Outlet 下。
   const shellElement = (
-    <RequireAuth isAuthed={!!token}>
+    <RequireAuth isAuthed={loggedIn}>
       <AppShell token={token} onLogout={handleLogout} />
     </RequireAuth>
   )

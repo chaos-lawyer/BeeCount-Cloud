@@ -1,4 +1,4 @@
-import { API_BASE } from '@beecount/api-client'
+import { authedFetch } from '@beecount/api-client'
 
 const POLL_INTERVAL_MS = 30_000
 
@@ -51,7 +51,8 @@ export function clearCursor(userId: string): void {
 export async function drainPull(
   token: string,
   userId: string,
-  deviceId: string | null
+  deviceId: string | null,
+  signal?: AbortSignal
 ): Promise<{ changes: SyncChangeEnvelope[]; cursor: number }> {
   let cursor = loadCursor(userId)
   const collected: SyncChangeEnvelope[] = []
@@ -61,8 +62,7 @@ export async function drainPull(
     params.set('since', String(cursor))
     params.set('limit', '1000')
     if (deviceId) params.set('device_id', deviceId)
-    const url = `${API_BASE}/sync/pull?${params.toString()}`
-    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } })
+    const res = await authedFetch(`/sync/pull?${params.toString()}`, token, { signal })
     if (!res.ok) {
       // Non-OK stops the drain; callers decide how to surface.
       break
@@ -73,10 +73,12 @@ export async function drainPull(
     }
     if (typeof body.server_cursor === 'number' && body.server_cursor > cursor) {
       cursor = body.server_cursor
-      saveCursor(userId, cursor)
     }
     if (!body.has_more) break
   }
+  // 续期会重建轮询。已停止的轮询不能推进游标，否则新轮询会漏掉尚未分发的变更。
+  signal?.throwIfAborted()
+  saveCursor(userId, cursor)
   return { changes: collected, cursor }
 }
 
@@ -97,15 +99,15 @@ export function startPoller(params: {
   deviceId: string | null
   onChanges: (changes: SyncChangeEnvelope[]) => void
 }): PollerControls {
-  let stopped = false
+  const controller = new AbortController()
   let inflight = false
   async function tick() {
-    if (stopped || inflight) return
+    if (controller.signal.aborted || inflight) return
     if (typeof document !== 'undefined' && document.hidden) return
     inflight = true
     try {
-      const { changes } = await drainPull(params.token, params.userId, params.deviceId)
-      if (changes.length > 0 && !stopped) {
+      const { changes } = await drainPull(params.token, params.userId, params.deviceId, controller.signal)
+      if (changes.length > 0 && !controller.signal.aborted) {
         params.onChanges(changes)
       }
     } catch (_) {
@@ -121,7 +123,7 @@ export function startPoller(params: {
 
   return {
     stop: () => {
-      stopped = true
+      controller.abort()
       clearInterval(interval)
     },
     tickNow: () => tick()

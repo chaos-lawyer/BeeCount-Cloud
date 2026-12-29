@@ -1,4 +1,4 @@
-import { extractApiError } from './errors'
+import { ApiError, extractApiError } from './errors'
 
 export const API_BASE = (import.meta as any).env?.VITE_API_BASE_URL || '/api/v1'
 
@@ -33,31 +33,25 @@ export function resolveApiUrl(value?: string | null): string | null {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Auth token coordination
-// ---------------------------------------------------------------------------
-//
-// Without a global 401 handler every caller has to remember to check for
-// ``status === 401`` and trigger a logout. In practice they don't, which means
-// one expired token mid-session leaves the UI half-alive: reads fail silently,
-// writes succeed until the next refresh. This module centralizes the retry:
-// call sites keep passing the old token; if the server rejects it, we do a
-// single-flight refresh here and replay the request transparently.
+type HttpSession = {
+  accessToken?: string
+  previousToken?: string
+  refreshToken: () => Promise<string>
+  onTokenRefreshed?: (token: string) => void
+  onLogout?: (() => void) | null
+  inFlight?: Promise<string>
+}
 
-type RefreshFn = () => Promise<string>
-type LogoutFn = () => void
+let session: HttpSession | undefined
 
-let refreshFn: RefreshFn | null = null
-let logoutFn: LogoutFn | null = null
-let refreshInFlight: Promise<string> | null = null
-
-/**
- * Wire the http layer to app-level auth callbacks. Call once after login
- * succeeds; no-op safe to call repeatedly.
- */
-export function configureHttp(opts: { refreshToken?: RefreshFn | null; onLogout?: LogoutFn | null }): void {
-  refreshFn = opts.refreshToken ?? null
-  logoutFn = opts.onLogout ?? null
+/** 每次登录建立独立的续期状态。切页和令牌轮换不应重置它。 */
+export function configureHttp(opts: {
+  accessToken?: string
+  refreshToken?: HttpSession['refreshToken'] | null
+  onTokenRefreshed?: HttpSession['onTokenRefreshed']
+  onLogout?: HttpSession['onLogout']
+}): void {
+  session = opts.refreshToken ? { ...opts, refreshToken: opts.refreshToken } : undefined
 }
 
 async function parseResponse<T>(res: Response): Promise<T> {
@@ -110,151 +104,133 @@ function currentDeviceId(): string | null {
   }
 }
 
-function authHeaders(token: string, idempotencyKey?: string): Record<string, string> {
+function authHeaders(token: string): Record<string, string> {
   const out: Record<string, string> = {
     Authorization: `Bearer ${token}`
   }
-  if (idempotencyKey) out['Idempotency-Key'] = idempotencyKey
   const deviceId = currentDeviceId()
   if (deviceId) out['X-Device-ID'] = deviceId
   return out
 }
 
-async function doRefresh(): Promise<string> {
-  if (!refreshFn) throw new Error('no refresh configured')
-  if (!refreshInFlight) {
-    refreshInFlight = refreshFn().finally(() => {
-      refreshInFlight = null
-    })
+async function doRefresh(auth: HttpSession, expired: string): Promise<string> {
+  let fresh: string
+  try {
+    fresh = await auth.refreshToken()
+  } catch (err) {
+    // 只有续期接口明确拒绝凭据（含本地缺失）才能结束本次登录。
+    // 在共享 Promise 内处理，多个等待者只触发一次退出。
+    if (session === auth && err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+      session = undefined
+      auth.onLogout?.()
+    }
+    throw err
   }
-  return refreshInFlight
+  if (session !== auth) throw new DOMException('Session changed', 'AbortError')
+  auth.previousToken = expired
+  auth.accessToken = fresh
+  auth.onTokenRefreshed?.(fresh)
+  return fresh
 }
 
-type FetchMaker = (token: string) => Promise<Response>
+function waitForRefresh(auth: HttpSession, token: string, signal?: AbortSignal): Promise<string> {
+  if (!auth.inFlight) {
+    auth.inFlight = doRefresh(auth, token).finally(() => {
+      auth.inFlight = undefined
+    })
+  }
+  if (!signal) return auth.inFlight
 
-/**
- * Perform an authed fetch with transparent single-flight token refresh on 401.
- * Callers provide a factory that builds the request given the current token
- * string so we can replay the call with a refreshed token.
- */
-async function authedFetch(makeRequest: FetchMaker, token: string): Promise<Response> {
-  const res = await makeRequest(token)
-  if (res.status !== 401) return res
-  // Drain the body so we don't leak the connection on node/fetch implementations.
-  try {
-    await res.text()
-  } catch (_) {
-    // ignore
-  }
-  if (!refreshFn) {
-    // No refresh path configured — surface 401 so caller logs out explicitly.
-    logoutFn?.()
-    return res
-  }
-  try {
-    const fresh = await doRefresh()
-    return await makeRequest(fresh)
-  } catch (_) {
-    logoutFn?.()
-    return res
-  }
+  // 及时结束被取消的等待者，但让共享续期继续完成令牌轮换。
+  const refresh = auth.inFlight
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+    refresh.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
+  })
+}
+
+type RequestOptions = {
+  method?: string
+  headers?: Record<string, string>
+  body?: string | FormData
+  signal?: AbortSignal
+  cache?: RequestCache
+}
+
+/** 只重放一次。请求体须可复用，下载和 SSE 的响应体由调用方读取。 */
+export async function authedFetch(path: string, token: string, options: RequestOptions = {}): Promise<Response> {
+  const makeRequest = (accessToken: string) => fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers: { ...options.headers, ...authHeaders(accessToken) },
+  })
+  const auth = session
+  // 异步回调可能仍持有上一枚令牌。仅使用本次登录已知的令牌重放。
+  const sent = auth?.previousToken === token && auth.accessToken ? auth.accessToken : token
+  const belongsToSession = !auth?.accessToken || sent === auth.accessToken
+  const res = await makeRequest(sent)
+  if (res.status !== 401 || !auth || !belongsToSession || auth !== session) return res
+
+  const error = await extractApiError(res)
+  options.signal?.throwIfAborted()
+  // 服务端对过期的访问令牌返回 AUTH_INVALID_TOKEN。兼容没有错误码的 401，
+  // 设备无效、二次密码校验失败和权限不足等业务错误直接交给调用方。
+  if (auth !== session || (error.code && error.code !== 'AUTH_INVALID_TOKEN')) throw error
+  // 旧请求的 401 可能比续期成功更晚到达，此时直接复用已换回的令牌。
+  const fresh = auth.accessToken && auth.accessToken !== sent
+    ? auth.accessToken
+    : await waitForRefresh(auth, sent, options.signal)
+  options.signal?.throwIfAborted()
+  if (auth !== session) throw new DOMException('Session changed', 'AbortError')
+  return makeRequest(fresh)
 }
 
 export async function authedGet<T>(path: string, token: string, signal?: AbortSignal): Promise<T> {
-  const res = await authedFetch(
-    (tok) =>
-      fetch(`${API_BASE}${path}`, {
-        headers: authHeaders(tok),
-        signal,
-        // 数据是事件日志 + 最新快照驱动的，任何缓存命中都会让 refresh-after-write
-        // 看到上一份数据。显式拒绝，避免浏览器/中间 CDN 给同路径返回旧响应。
-        cache: 'no-store'
-      }),
-    token
-  )
+  // 数据是事件日志 + 最新快照驱动的，任何缓存命中都会让 refresh-after-write
+  // 看到上一份数据。显式拒绝，避免浏览器/中间 CDN 给同路径返回旧响应。
+  const res = await authedFetch(path, token, { signal, cache: 'no-store' })
   return parseResponse<T>(res)
 }
 
 export async function authedPost<T>(
   path: string,
   token: string,
-  body: unknown,
+  body?: unknown,
   idempotencyKey?: string,
   signal?: AbortSignal
 ): Promise<T> {
-  const res = await authedFetch(
-    (tok) =>
-      fetch(`${API_BASE}${path}`, {
-        method: 'POST',
-        signal,
-        headers: {
-          ...authHeaders(tok, idempotencyKey),
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(body)
-      }),
-    token
-  )
+  const headers: Record<string, string> = {}
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey
+  const res = await authedFetch(path, token, { method: 'POST', headers, signal, body: JSON.stringify(body) })
   return parseResponse<T>(res)
 }
 
 export async function authedPatch<T>(path: string, token: string, body: unknown): Promise<T> {
-  const res = await authedFetch(
-    (tok) =>
-      fetch(`${API_BASE}${path}`, {
-        method: 'PATCH',
-        headers: {
-          ...authHeaders(tok),
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(body)
-      }),
-    token
-  )
+  const res = await authedFetch(path, token, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  })
   return parseResponse<T>(res)
 }
 
 export async function authedPostForm<T>(path: string, token: string, body: FormData, signal?: AbortSignal): Promise<T> {
   // Let the browser set the multipart boundary, including on a refreshed token.
-  const res = await authedFetch(
-    (tok) => fetch(`${API_BASE}${path}`, { method: 'POST', headers: authHeaders(tok), body, signal }),
-    token
-  )
+  const res = await authedFetch(path, token, { method: 'POST', body, signal })
   return parseResponse<T>(res)
 }
 
 export async function authedPut<T>(path: string, token: string, body: unknown, signal?: AbortSignal): Promise<T> {
-  const res = await authedFetch(
-    (tok) =>
-      fetch(`${API_BASE}${path}`, {
-        method: 'PUT',
-        signal,
-        headers: {
-          ...authHeaders(tok),
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(body)
-      }),
-    token
-  )
+  const res = await authedFetch(path, token, {
+    method: 'PUT', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  })
   return parseResponse<T>(res)
 }
 
 export async function authedDelete<T>(path: string, token: string, body?: unknown): Promise<T> {
-  const hasBody = typeof body !== 'undefined'
-  const res = await authedFetch(
-    (tok) =>
-      fetch(`${API_BASE}${path}`, {
-        method: 'DELETE',
-        headers: hasBody
-          ? {
-              ...authHeaders(tok),
-              'Content-Type': 'application/json'
-            }
-          : authHeaders(tok),
-        body: hasBody ? JSON.stringify(body) : undefined
-      }),
-    token
-  )
+  const res = await authedFetch(path, token, {
+    method: 'DELETE',
+    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
   return parseResponse<T>(res)
 }

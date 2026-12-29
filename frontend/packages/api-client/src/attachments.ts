@@ -1,7 +1,6 @@
 import { extractApiError } from './errors'
-import { API_BASE } from './http'
 import type { AttachmentBatchExistsResponse, AttachmentUploadOut, AttachmentRef } from './types'
-import { authedGet } from './http'
+import { authedFetch, authedGet, authedPost, authedPostForm } from './http'
 
 export type AttachmentTransaction = {
   id: string
@@ -48,9 +47,7 @@ export function fetchGalleryAttachments(token: string, options: {
 }
 
 export async function downloadAttachmentThumbnail(token: string, fileId: string, signal: AbortSignal): Promise<Blob> {
-  const response = await fetch(`${API_BASE}/attachments/${encodeURIComponent(fileId)}/thumbnail`, {
-    headers: { Authorization: `Bearer ${token}` }, signal,
-  })
+  const response = await authedFetch(`/attachments/${encodeURIComponent(fileId)}/thumbnail`, token, { signal })
   if (!response.ok) throw await extractApiError(response)
   return response.blob()
 }
@@ -59,18 +56,7 @@ export async function batchAttachmentExists(
   token: string,
   payload: { ledger_id: string; sha256_list: string[] }
 ): Promise<AttachmentBatchExistsResponse> {
-  const res = await fetch(`${API_BASE}/attachments/batch-exists`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify(payload)
-  })
-  if (!res.ok) {
-    throw await extractApiError(res)
-  }
-  return res.json()
+  return authedPost('/attachments/batch-exists', token, payload)
 }
 
 export async function uploadAttachment(
@@ -84,17 +70,7 @@ export async function uploadAttachment(
     body.append('mime_type', payload.mime_type.trim())
   }
 
-  const res = await fetch(`${API_BASE}/attachments/upload`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`
-    },
-    body
-  })
-  if (!res.ok) {
-    throw await extractApiError(res)
-  }
-  return res.json()
+  return authedPostForm('/attachments/upload', token, body)
 }
 
 export async function downloadAttachment(
@@ -102,12 +78,7 @@ export async function downloadAttachment(
   fileId: string,
   signal?: AbortSignal,
 ): Promise<{ blob: Blob; fileName: string | null; mimeType: string | null }> {
-  const res = await fetch(`${API_BASE}/attachments/${encodeURIComponent(fileId)}`, {
-    signal,
-    headers: {
-      Authorization: `Bearer ${token}`
-    }
-  })
+  const res = await authedFetch(`/attachments/${encodeURIComponent(fileId)}`, token, { signal })
   if (!res.ok) {
     throw await extractApiError(res)
   }

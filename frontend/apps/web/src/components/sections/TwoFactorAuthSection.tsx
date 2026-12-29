@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ShieldCheck, ShieldOff } from 'lucide-react'
 
 import {
@@ -47,14 +47,19 @@ export function TwoFactorAuthInline() {
   const [disableOpen, setDisableOpen] = useState(false)
   const [regenerateOpen, setRegenerateOpen] = useState(false)
 
+  const statusRequest = useRef(0)
   const reload = useMemo(
     () => async () => {
+      const request = ++statusRequest.current
       setLoading(true)
       try {
         const s = await fetchTwoFAStatus(token)
-        setStatus(s)
+        if (request === statusRequest.current) setStatus(s)
+      } catch {
+        // 续期或网络失败时不能把未知状态展示为「未启用」。
+        if (request === statusRequest.current) setStatus(null)
       } finally {
-        setLoading(false)
+        if (request === statusRequest.current) setLoading(false)
       }
     },
     [token]
@@ -68,9 +73,9 @@ export function TwoFactorAuthInline() {
   const StatusIcon = enabled ? ShieldCheck : ShieldOff
   const statusLabel = loading
     ? t('common.loading')
-    : enabled
-      ? t('twofa.status.enabled')
-      : t('twofa.status.disabled')
+    : !status
+      ? t('common.unknown')
+      : enabled ? t('twofa.status.enabled') : t('twofa.status.disabled')
 
   const enabledAtLabel = status?.enabled_at
     ? new Date(status.enabled_at).toLocaleDateString()
@@ -125,7 +130,9 @@ export function TwoFactorAuthInline() {
               )}
             </div>
             <DialogFooter>
-              {!enabled ? (
+              {!status ? (
+                <Button disabled={loading} onClick={() => void reload()}>{t('shell.refresh')}</Button>
+              ) : !enabled ? (
                 <Button
                   onClick={() => {
                     setManageOpen(false)

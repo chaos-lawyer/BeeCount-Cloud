@@ -1,5 +1,5 @@
 import { API_BASE } from './http'
-import { extractApiError } from './errors'
+import { ApiError, extractApiError } from './errors'
 import type { LoginResponse } from './types'
 
 const DEVICE_ID_KEY = `beecount.web.device_id.${API_BASE}`
@@ -128,28 +128,31 @@ export async function login(email: string, password: string): Promise<LoginRespo
   return payload
 }
 
-/**
- * Exchange the stored refresh token for a fresh access token. Throws if no
- * refresh token is stored or if the exchange fails — caller should then log
- * the user out.
- */
-export async function refreshAuth(): Promise<string> {
+/** 续期会轮换刷新令牌。请求失败时保留原会话，交给 HTTP 层判断是否需要重新登录。 */
+export async function refreshAuth(expectedUserId?: string | null): Promise<string> {
+  const storedUserId = getStoredUserId()
+  if (expectedUserId && storedUserId && expectedUserId !== storedUserId) {
+    throw new DOMException('Session changed', 'AbortError')
+  }
   const refreshToken = getStoredRefreshToken()
-  if (!refreshToken) throw new Error('no refresh token')
+  if (!refreshToken) {
+    throw new ApiError('no refresh token', { status: 401, code: 'AUTH_REFRESH_MISSING' })
+  }
   const res = await fetch(`${API_BASE}/auth/refresh`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ refresh_token: refreshToken })
+    body: JSON.stringify({ refresh_token: refreshToken }),
+    signal: AbortSignal.timeout?.(45_000),
   })
-  if (!res.ok) {
-    throw await extractApiError(res)
+  const result: LoginResponse | ApiError = res.ok ? await res.json() : await extractApiError(res)
+  // 退出、重新登录或其他标签页已轮换令牌，迟到的响应不能覆盖或清空新会话。
+  if (getStoredRefreshToken() !== refreshToken) {
+    throw new DOMException('Session changed', 'AbortError')
   }
-  const payload = (await res.json()) as LoginResponse
-  persistSession(payload)
-  // refresh 路径不会触发 2FA challenge(refresh_token 本身就代表已通过验证),
-  // 所以 access_token 必然有值。
-  if (!payload.access_token) {
+  if (result instanceof ApiError) throw result
+  if (typeof result.access_token !== 'string' || !result.access_token) {
     throw new Error('refresh response missing access_token')
   }
-  return payload.access_token
+  persistSession(result)
+  return result.access_token
 }

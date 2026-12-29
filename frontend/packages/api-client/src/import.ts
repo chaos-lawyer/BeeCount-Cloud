@@ -7,7 +7,7 @@
  *  - executeImport(token)          —— SSE 流,生成 stage / complete / error 事件
  *  - cancelImport(token)           —— DELETE 取消
  */
-import { API_BASE, authedDelete, authedGet, authedPost } from './http'
+import { authedDelete, authedFetch, authedGet, authedPost, authedPostForm } from './http'
 import { ApiError, extractApiError } from './errors'
 
 export type ImportSourceFormat = 'beecount' | 'alipay' | 'wechat' | 'generic'
@@ -163,13 +163,7 @@ export async function uploadImport(
   // CSV/Excel 里的时间是用户本地墙钟,带上浏览器时区偏移(东为正,UTC+8 = 480),
   // 让后端从上传起就正确换算成 UTC,sample/preview/execute 全程一致(issue #314)。
   form.append('tz_offset_minutes', String(-new Date().getTimezoneOffset()))
-  const response = await fetch(`${API_BASE}/import/upload`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}` },
-    body: form,
-  })
-  if (!response.ok) throw await extractApiError(response)
-  return (await response.json()) as ImportSummary
+  return authedPostForm('/import/upload', token, form)
 }
 
 // ──────────────── preview ────────────────
@@ -224,15 +218,10 @@ export async function* streamExecuteImport(
   importToken: string,
   previewId?: string,
 ): AsyncGenerator<ImportSseEvent> {
-  const response = await fetch(
-    `${API_BASE}/import/${encodeURIComponent(importToken)}/execute${previewId ? `?preview_id=${encodeURIComponent(previewId)}` : ''}`,
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: 'text/event-stream',
-      },
-    },
+  const response = await authedFetch(
+    `/import/${encodeURIComponent(importToken)}/execute${previewId ? `?preview_id=${encodeURIComponent(previewId)}` : ''}`,
+    token,
+    { method: 'POST', headers: { Accept: 'text/event-stream' } },
   )
   if (!response.ok) throw await extractApiError(response)
   if (!response.body) {
@@ -302,13 +291,7 @@ async function sendQianJiSource<T>(
   const body = new FormData()
   body.append('file', file)
   if (ledgerName) body.append('ledger_name', ledgerName)
-  const response = await fetch(`${API_BASE}/import/qianji/${action}`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}` },
-    body,
-  })
-  if (!response.ok) throw await extractApiError(response)
-  const { ledgers } = (await response.json()) as { ledgers: T }
+  const { ledgers } = await authedPostForm<{ ledgers: T }>(`/import/qianji/${action}`, token, body)
   return ledgers
 }
 

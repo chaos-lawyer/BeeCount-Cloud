@@ -140,7 +140,7 @@ type PendingDelete =
 
 
 // TransactionsPage 是 /app/transactions 的独立 Page,不再接 legacy 桥 props。
-// token / activeLedgerId / onLogout 全走 Auth/Ledgers context,route.section
+// token / activeLedgerId 走 Auth/Ledgers context,route.section
 // 固定为 'transactions'(外层 react-router 已经按 path 分派好了)。
 
 const reviewFilters = ['unattached_card', 'unclassified', 'pending'] as const
@@ -302,7 +302,7 @@ export function TransactionsPage() {
     () => ({ kind: 'app', ledgerId: '', section: 'transactions' }),
     []
   )
-  const { token, logout: onLogout } = useAuth()
+  const { token } = useAuth()
   const t = useT()
   const { locale } = useLocale()
   // mobile 推过来的主题色偏好:本地没 override 时跟随 server。
@@ -615,17 +615,8 @@ export function TransactionsPage() {
     toast.success(message, t('notice.success'))
   }
 
-  const isSessionError = (err: unknown): boolean => {
-    if (!(err instanceof ApiError)) return false
-    if (err.status === 401 || err.status === 403) return true
-    return err.code === 'AUTH_INVALID_TOKEN' || err.code === 'AUTH_INSUFFICIENT_SCOPE'
-  }
-
   const handleTopLevelLoadError = (err: unknown) => {
     setErrorNotice(renderError(err))
-    if (isSessionError(err)) {
-      onLogout()
-    }
   }
 
   const syncRouteWithLedgers = (rows: ReadLedger[]) => {

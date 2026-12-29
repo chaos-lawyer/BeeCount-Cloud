@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { startPoller } from './sync-client'
+import { loadCursor, startPoller } from './sync-client'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -34,5 +34,28 @@ describe('Web 同步补拉', () => {
     } finally {
       poller.stop()
     }
+  })
+
+  it('续期重建轮询时，停止的旧轮询不能提交尚未分发的游标', async () => {
+    vi.useFakeTimers()
+    const storage = new Map<string, string>()
+    vi.stubGlobal('window', { localStorage: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+    } })
+    let finish!: (response: Response) => void
+    const fetch = vi.fn().mockResolvedValueOnce(
+      Response.json({ changes: [{ change_id: 1 }], server_cursor: 1, has_more: true })
+    ).mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve }))
+    vi.stubGlobal('fetch', fetch)
+    const onChanges = vi.fn()
+    const poller = startPoller({ token: 'old', userId: 'a', deviceId: 'web', onChanges })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetch.mock.calls[1][0]).toContain('since=1')
+    poller.stop()
+    finish(Response.json({ changes: [{ change_id: 2 }], server_cursor: 2, has_more: false }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(loadCursor('a')).toBe(0)
+    expect(onChanges).not.toHaveBeenCalled()
   })
 })
