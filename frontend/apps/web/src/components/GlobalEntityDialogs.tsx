@@ -457,10 +457,11 @@ export function GlobalEntityDialogs() {
     const closeViewedTransaction = () => setTx((current) => current === tx ? null : current)
     setDeleting(true)
     try {
-      await retryOnConflict(ledger_id, (base) => deleteTransaction(token, ledger_id, id, base, revision))
+      const result = await retryOnConflict(ledger_id, (base) => deleteTransaction(token, ledger_id, id, base, revision))
       closeViewedTransaction()
       notifyTransactionChange(ledger_id)
-      toast.success(t('notice.txDeleted'), t('notice.success'))
+      if (result.pending) toast.info(t('localSync.saved'))
+      else toast.success(t('notice.txDeleted'), t('notice.success'))
     } catch (err) {
       if (err instanceof ApiError && (err.code === 'REVISION_CONFLICT' || err.status === 404)) {
         closeViewedTransaction()

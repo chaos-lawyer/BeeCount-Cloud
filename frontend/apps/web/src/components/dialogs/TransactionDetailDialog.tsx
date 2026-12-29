@@ -8,6 +8,7 @@ import {
   DialogHeader,
   DialogTitle,
   useT,
+  useToast,
 } from '@beecount/ui'
 import { buildTagColorMap, formatTransactionTime, settlementTitle, TagChip } from '@beecount/web-features'
 import { Calendar, ChevronLeft, ChevronRight, Edit3, Hash, ImageOff, Tag, Trash2, User, Wallet, X } from 'lucide-react'
@@ -133,7 +134,9 @@ function TransactionContent({
 }: Props & { tx: WorkspaceTransaction; hideAmounts: boolean; onOpen: OpenSettlement }) {
   const t = useT()
   const token = useToken()
-  const originalId = tx.tx_type === 'expense' && tx.amount > 0 ? tx.id : null
+  const toast = useToast()
+  const localOnly = tx.id.startsWith('local:')
+  const originalId = !localOnly && tx.tx_type === 'expense' && tx.amount > 0 ? tx.id : null
   const ledgerId = tx.ledger_id
   const [settlement, setSettlement] = useState<SettlementSummary | null>(null)
   const [settlementError, setSettlementError] = useState(false)
@@ -153,7 +156,7 @@ function TransactionContent({
   }, [ledgerId, originalId, token])
 
   const debtKind = tx.financial_details?.debt_kind
-  const debtId = debtKind === 'borrow' || debtKind === 'lend' ? tx.id : undefined
+  const debtId = !localOnly && (debtKind === 'borrow' || debtKind === 'lend') ? tx.id : undefined
   const [debt, setDebt] = useState<DebtSummary | null>(null)
   useEffect(() => {
     let current = true
@@ -199,6 +202,11 @@ function TransactionContent({
         expected_revision: revision,
         financial_details: { ...tx.financial_details, reimbursement_closed: !settlement.reimbursement_closed },
       })
+      if (saved.pending) {
+        toast.info(t('localSync.saved'))
+        onClose()
+        return
+      }
       setRevision(saved.new_change_id)
       setSettlement(await readSettlement(token, ledgerId, originalId))
       setSettlementError(false)

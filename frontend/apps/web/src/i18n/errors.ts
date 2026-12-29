@@ -5,6 +5,7 @@ import { ApiError } from '@beecount/api-client'
 const ERROR_KEYS: Record<string, string> = {
   AUTH_INVALID_CREDENTIALS: 'error.AUTH_INVALID_CREDENTIALS',
   INTERNAL_ERROR: 'error.INTERNAL_ERROR',
+  PENDING_TRANSACTION: 'localSync.pendingTx',
   WRITE_CONFLICT: 'error.WRITE_CONFLICT',
   ACCOUNT_DELETION_AMBIGUOUS: 'accounts.delete.ambiguous',
   REVISION_CONFLICT: 'error.REVISION_CONFLICT',

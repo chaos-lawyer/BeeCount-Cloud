@@ -71,7 +71,7 @@ export function usePageCache<T>(
   initial: T | (() => T)
 ): [T, Dispatch<SetStateAction<T>>] {
   const store = useContext(PageDataCacheContext)
-  const [state, setState] = useState<T>(() => {
+  const read = () => {
     if (store) {
       if (store.map.has(key)) {
         return store.map.get(key) as T
@@ -85,24 +85,28 @@ export function usePageCache<T>(
       }
     }
     return typeof initial === 'function' ? (initial as () => T)() : initial
-  })
+  }
+  // 在切账本的首帧切换数据。迟到的异步回调不能把旧账本写进新桶。
+  const [bucket, setBucket] = useState(() => ({ store, key, value: read() }))
+  if (bucket.store !== store || bucket.key !== key) setBucket({ store, key, value: read() })
 
   const set: Dispatch<SetStateAction<T>> = useCallback(
     (next) => {
-      setState((prev) => {
+      setBucket((prev) => {
+        if (prev.key !== key || prev.store !== store) return prev
         const value =
-          typeof next === 'function' ? (next as (p: T) => T)(prev) : next
+          typeof next === 'function' ? (next as (p: T) => T)(prev.value) : next
         if (store) {
           store.map.set(key, value)
           if (store.scope) {
             writePersistedValue(store.scope, key, value)
           }
         }
-        return value
+        return { store, key, value }
       })
     },
     [store, key]
   )
 
-  return [state, set]
+  return [bucket.value, set]
 }

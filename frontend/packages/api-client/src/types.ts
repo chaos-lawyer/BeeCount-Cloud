@@ -143,6 +143,7 @@ export type ProfileMe = {
 }
 
 export type WriteCommitMeta = {
+  pending?: boolean
   ledger_id: string
   base_change_id: number
   new_change_id: number
@@ -176,6 +177,7 @@ export type LedgerMetaPayload = {
 }
 
 export type ReadLedger = {
+  is_member?: boolean
   ledger_id: string
   ledger_name: string
   currency: string

@@ -1,3 +1,4 @@
+import type { TxPayload, WriteCommitMeta } from './types'
 import { ApiError, extractApiError } from './errors'
 
 export const API_BASE = (import.meta as any).env?.VITE_API_BASE_URL || '/api/v1'
@@ -33,7 +34,15 @@ export function resolveApiUrl(value?: string | null): string | null {
   }
 }
 
+export type TransactionBody = Partial<TxPayload> & { base_change_id: number; expected_revision?: number }
+export interface LocalData {
+  read(path: string, fallback: () => Promise<unknown>, signal?: AbortSignal): Promise<unknown>
+  transaction(ledgerId: string, txId: string | null, method: 'POST' | 'PATCH' | 'DELETE', body: TransactionBody): Promise<WriteCommitMeta>
+  changed(): void
+}
+
 type HttpSession = {
+  local?: LocalData
   accessToken?: string
   previousToken?: string
   refreshToken: () => Promise<string>
@@ -46,12 +55,18 @@ let session: HttpSession | undefined
 
 /** 每次登录建立独立的续期状态。切页和令牌轮换不应重置它。 */
 export function configureHttp(opts: {
+  local?: LocalData
   accessToken?: string
   refreshToken?: HttpSession['refreshToken'] | null
   onTokenRefreshed?: HttpSession['onTokenRefreshed']
   onLogout?: HttpSession['onLogout']
 }): void {
   session = opts.refreshToken ? { ...opts, refreshToken: opts.refreshToken } : undefined
+}
+
+export function localDataFor(token: string) {
+  return session && (session.accessToken === token || session.previousToken === token)
+    ? session.local : undefined
 }
 
 async function parseResponse<T>(res: Response): Promise<T> {
@@ -160,11 +175,19 @@ type RequestOptions = {
 
 /** 只重放一次。请求体须可复用，下载和 SSE 的响应体由调用方读取。 */
 export async function authedFetch(path: string, token: string, options: RequestOptions = {}): Promise<Response> {
-  const makeRequest = (accessToken: string) => fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers: { ...options.headers, ...authHeaders(accessToken) },
-  })
   const auth = session
+  const makeRequest = async (accessToken: string) => {
+    const response = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers: { ...options.headers, ...authHeaders(accessToken) },
+    })
+    if (response.ok && auth === session && options.method && options.method !== 'GET'
+      && /^\/(write|ledgers|import|recurring)\//.test(path)
+      && !options.headers?.['Idempotency-Key']?.startsWith('web-tx:')) {
+      localDataFor(accessToken)?.changed()
+    }
+    return response
+  }
   // 异步回调可能仍持有上一枚令牌。仅使用本次登录已知的令牌重放。
   const sent = auth?.previousToken === token && auth.accessToken ? auth.accessToken : token
   const belongsToSession = !auth?.accessToken || sent === auth.accessToken
@@ -186,10 +209,9 @@ export async function authedFetch(path: string, token: string, options: RequestO
 }
 
 export async function authedGet<T>(path: string, token: string, signal?: AbortSignal): Promise<T> {
-  // 数据是事件日志 + 最新快照驱动的，任何缓存命中都会让 refresh-after-write
-  // 看到上一份数据。显式拒绝，避免浏览器/中间 CDN 给同路径返回旧响应。
-  const res = await authedFetch(path, token, { signal, cache: 'no-store' })
-  return parseResponse<T>(res)
+  const network = async () => parseResponse<T>(await authedFetch(path, token, { signal, cache: 'no-store' }))
+  const local = localDataFor(token)
+  return local ? local.read(path, network, signal) as Promise<T> : network()
 }
 
 export async function authedPost<T>(

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import {
@@ -42,7 +42,17 @@ export function OverviewPage() {
   // 态后台 refetch。accounts / tags 实体本身是 user-global,但首页 Top 卡片
   // 想看的是「当前账本里活跃的账户/标签」,所以 stats 用 ledger 过滤,
   // 缓存也按账本分桶。资产页/标签页要跨账本时另外不带 ledgerId 拉。
-  const bucket = activeLedgerId || '__none__'
+  const [today, setToday] = useState(() => new Date().toDateString())
+  useEffect(() => {
+    const tick = () => setToday(new Date().toDateString())
+    const timer = window.setInterval(tick, 60000)
+    document.addEventListener('visibilitychange', tick)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', tick)
+    }
+  }, [])
+  const bucket = (activeLedgerId || '__none__') + ':' + periodLabel(new Date(), currentLedger?.month_start_day ?? 1)
   const [accounts, setAccounts] = usePageCache<WorkspaceAccount[]>(`overview:${bucket}:accounts`, [])
   const [tags, setTags] = usePageCache<WorkspaceTag[]>(`overview:${bucket}:tags`, [])
   // 当前账本下的全部分类(用于把 TopCategoriesList 里的 category_name 反查
@@ -113,7 +123,7 @@ export function OverviewPage() {
     } catch {
       // dashboard 静默降级
     }
-  }, [token, activeLedgerId])
+  }, [today, token, activeLedgerId])
 
   const loadCategories = useCallback(async () => {
     if (!activeLedgerId) {
@@ -137,7 +147,7 @@ export function OverviewPage() {
     }
     // setCategories 是 usePageCache 稳定 setter
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token, activeLedgerId, currentLedger?.is_shared])
+  }, [today, token, activeLedgerId, currentLedger?.is_shared])
 
   const loadBudgets = useCallback(async () => {
     if (!activeLedgerId) {
@@ -159,7 +169,7 @@ export function OverviewPage() {
     }
     // setBudgets / setBudgetUsageById 是 usePageCache 返回的稳定 setter
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token, activeLedgerId])
+  }, [today, token, activeLedgerId])
 
   const loadAnalytics = useCallback(async () => {
     const now = new Date()
@@ -227,7 +237,7 @@ export function OverviewPage() {
         first_tx_at: s?.first_tx_at ?? null,
       })
     }
-  }, [token, activeLedgerId, currentLedger])
+  }, [today, token, activeLedgerId, currentLedger])
 
   useEffect(() => {
     void loadAccountsAndTags()

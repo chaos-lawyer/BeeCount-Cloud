@@ -508,6 +508,8 @@ DataCleanupResult.model_rebuild()
 
 
 class ReadLedgerOut(BaseModel):
+    # 管理员可以在线查看非成员账本，Web 不应把它们同步到本机。
+    is_member: bool = True
     ledger_id: str
     ledger_name: str
     currency: str

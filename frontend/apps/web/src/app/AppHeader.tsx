@@ -7,6 +7,7 @@ import { NAV_GROUPS, type AppSection } from '@beecount/web-features'
 
 import { AnnualHost } from '../annual-story/AnnualHost'
 import { AvatarDropdown } from '../components/AvatarDropdown'
+import { LocalSyncStatus } from '../components/LocalSyncStatus'
 import { NotificationCenter } from '../components/NotificationCenter'
 import { useAuth } from '../context/AuthContext'
 import { useLedgers } from '../context/LedgersContext'
@@ -145,6 +146,7 @@ export function AppHeader({ onOpenLogs, onOpenAbout }: Props) {
               className="hidden size-9 items-center justify-center rounded-lg hover:bg-muted aria-[current=page]:bg-secondary aria-[current=page]:text-secondary-foreground md:flex">
               <CalendarDays size={18} aria-hidden />
             </Link>
+            <LocalSyncStatus />
             <NotificationCenter />
             {ledgers.some(ledger => ledger.role === 'owner' || ledger.role === 'editor') && (
               <button type="button" aria-label={t('cmdk.action.newTransaction')} title={t('cmdk.action.newTransaction')}

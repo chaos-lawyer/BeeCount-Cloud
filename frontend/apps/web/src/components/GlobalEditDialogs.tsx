@@ -323,19 +323,15 @@ export function GlobalEditDialogs() {
     }
 
     try {
-      if (editTxForm.editingId) {
-        await retryOnConflict(ledgerId, (base) =>
-          updateTransaction(token, ledgerId, editTxForm.editingId!, base, {
-            ...payload, expected_revision: editTxForm.editingRevision,
-          }),
-        )
-        notifySuccess(t('notice.txUpdated'))
-      } else {
-        await retryOnConflict(ledgerId, (base) =>
-          createTransaction(token, ledgerId, base, payload),
-        )
-        notifySuccess(t('notice.txCreated'))
-      }
+      const result = await retryOnConflict(ledgerId, (base) =>
+        editTxForm.editingId
+          ? updateTransaction(token, ledgerId, editTxForm.editingId, base, {
+              ...payload, expected_revision: editTxForm.editingRevision,
+            })
+          : createTransaction(token, ledgerId, base, payload),
+      )
+      if (result.pending) toast.info(t('localSync.saved'))
+      else notifySuccess(t(editTxForm.editingId ? 'notice.txUpdated' : 'notice.txCreated'))
       notifyTransactionChange(ledgerId)
       return true
     } catch (err) {
@@ -359,6 +355,7 @@ export function GlobalEditDialogs() {
     t,
     notifyError,
     notifySuccess,
+    toast,
   ])
 
   void currency

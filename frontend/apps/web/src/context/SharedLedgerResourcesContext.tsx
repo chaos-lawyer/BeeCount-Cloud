@@ -136,6 +136,13 @@ export function SharedLedgerResourcesProvider({ children }: Props) {
     [loading],
   )
 
+  // 离线重连或另一标签页同步后，重新从已更新的本地字典取值。
+  useEffect(() => {
+    const reset = () => setBundles(prev => prev.size ? new Map() : prev)
+    window.addEventListener('beecount:local-data', reset)
+    return () => window.removeEventListener('beecount:local-data', reset)
+  }, [])
+
   // §7 共享账本 WS 同步:
   // - shared_resource_change(Owner 改 category/account/tag)→ invalidate
   //   该 ledger,下次 useSharedLedgerResources 会 re-fetch

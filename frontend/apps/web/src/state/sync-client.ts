@@ -98,12 +98,14 @@ export function startPoller(params: {
   userId: string
   deviceId: string | null
   onChanges: (changes: SyncChangeEnvelope[]) => void
+  pollLocal?: () => boolean
 }): PollerControls {
   const controller = new AbortController()
   let inflight = false
   async function tick() {
     if (controller.signal.aborted || inflight) return
     if (typeof document !== 'undefined' && document.hidden) return
+    if (params.pollLocal?.()) return
     inflight = true
     try {
       const { changes } = await drainPull(params.token, params.userId, params.deviceId, controller.signal)

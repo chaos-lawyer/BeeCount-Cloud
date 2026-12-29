@@ -10,6 +10,8 @@ import { loginDestination, RequireAuth } from './app/router'
 import { clearPersistedUserCache } from './lib/persistentCache'
 import { LoginPage } from './pages/LoginPage'
 import { jwtUserId } from './state/jwt'
+import { checkPendingLogout, clearWorkspace, startWorkspace, stopWorkspace } from './local/store'
+import { confirmDiscardOnLogout } from './components/LocalSyncStatus'
 import { clearCursor } from './state/sync-client'
 
 // Section 页面全部懒加载 — 首屏只下载当前 route 需要的 chunk,显著降低
@@ -142,9 +144,10 @@ function AppRoutes() {
     }
   }, [token])
 
-  const handleLogout = useCallback(() => {
+  const handleLogout = useCallback((discard = false) => {
     const prev = getStoredUserId()
     if (prev) {
+      clearWorkspace(prev, discard)
       clearCursor(prev)
       clearUserScopedStorage(prev)
     }
@@ -157,23 +160,45 @@ function AppRoutes() {
   useLayoutEffect(() => {
     if (!loggedIn) return
     const userId = jwtUserId(token) || getStoredUserId()
+    const local = startWorkspace(userId || '', token)
     configureHttp({
+      local,
       accessToken: token,
       refreshToken: () => refreshAuth(userId),
-      onTokenRefreshed: setToken,
+      onTokenRefreshed: fresh => {
+        if (local) local.token = fresh
+        setToken(fresh)
+      },
       onLogout: handleLogout,
     })
-    return () => configureHttp({})
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === 'beecount.user_id.' + API_BASE && event.newValue !== userId) {
+        // 新登录由另一个标签页完成，不能用本标签的退出逻辑清掉新凭据。
+        stopWorkspace()
+        window.location.reload()
+      }
+    }
+    window.addEventListener('storage', onStorage)
+    return () => {
+      window.removeEventListener('storage', onStorage)
+      stopWorkspace()
+      configureHttp({})
+    }
     // 仅登录时读取初始 token，后续轮换由 HTTP 层维护，保留切页前的在途请求。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loggedIn, handleLogout])
+
+  const manualLogout = useCallback(async () => {
+    await checkPendingLogout()
+    if (confirmDiscardOnLogout()) handleLogout(true)
+  }, [handleLogout])
 
   // Nested routes:AppShell 作为 /app 父路由的 element,其 <Outlet /> 渲染
   // 当前子路由,切换 section 时 AppShell 不 unmount —— profileMe / ledgers
   // 等全局数据跨页面保持。所有 section 都有独立 Page,挂到 Outlet 下。
   const shellElement = (
     <RequireAuth isAuthed={loggedIn}>
-      <AppShell token={token} onLogout={handleLogout} />
+      <AppShell token={token} onLogout={manualLogout} />
     </RequireAuth>
   )
 

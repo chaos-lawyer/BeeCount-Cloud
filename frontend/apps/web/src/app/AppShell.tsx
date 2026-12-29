@@ -69,6 +69,7 @@ export function AppShell({ token, onLogout }: Props) {
     [sessionUserId]
   )
 
+  const [cacheGeneration, setCacheGeneration] = useState(0)
   const [ledgers, setLedgers] = useState<ReadLedger[]>(() => {
     const cached = readPersistedValue<ReadLedger[]>(cacheScope, 'shell:ledgers')
     return cached.hit && Array.isArray(cached.value) ? cached.value : []
@@ -131,12 +132,30 @@ export function AppShell({ token, onLogout }: Props) {
     [activeLedgerId, setActiveLedgerId]
   )
 
-  const refreshLedgers = useCallback(async () => {
-    const rows = await fetchReadLedgers(token)
+  const acceptLedgers = useCallback((rows: ReadLedger[]) => {
     setLedgers(rows)
-    writePersistedValue(cacheScope, 'shell:ledgers', rows)
+    writePersistedValue(cacheScope, 'shell:ledgers', rows.filter(l => l.is_member !== false))
     reconcileActiveLedger(rows)
-  }, [token, cacheScope, reconcileActiveLedger])
+  }, [cacheScope, reconcileActiveLedger])
+
+  const refreshLedgers = useCallback(async () => {
+    acceptLedgers(await fetchReadLedgers(token))
+  }, [token, acceptLedgers])
+
+  useEffect(() => {
+    const clear = () => {
+      setLedgers([])
+      setCacheGeneration(prev => prev + 1)
+      void refreshLedgers().catch(() => {})
+    }
+    const accept = (event: Event) => acceptLedgers((event as CustomEvent<ReadLedger[]>).detail)
+    window.addEventListener('beecount:local-ledgers', accept)
+    window.addEventListener('beecount:local-clear', clear)
+    return () => {
+      window.removeEventListener('beecount:local-ledgers', accept)
+      window.removeEventListener('beecount:local-clear', clear)
+    }
+  }, [refreshLedgers, acceptLedgers])
 
   const profileRequest = useRef(0)
   const refreshProfile = useCallback(async (updated?: ProfileMe) => {
@@ -149,6 +168,15 @@ export function AppShell({ token, onLogout }: Props) {
     applyIncomeColorScheme(row.income_is_red ?? true)
     applyServerPrimaryColor(row.theme_primary_color)
   }, [token, cacheScope, applyServerPrimaryColor])
+
+  useEffect(() => {
+    const resume = () => { void refreshProfile().catch(() => {}) }
+    window.addEventListener('online', resume)
+    return () => {
+      profileRequest.current++
+      window.removeEventListener('online', resume)
+    }
+  }, [refreshProfile])
 
   // 续期会触发 token 更新，HTTP 层已负责重试，避免初始化再发一轮相同请求。
   // 临时失败后保留在下次成功续期时重新加载的机会。
@@ -230,7 +258,7 @@ export function AppShell({ token, onLogout }: Props) {
         refreshLedgers={refreshLedgers}
       >
         <SyncSocketProvider>
-        <PageDataCacheProvider scope={cacheScope}>
+        <PageDataCacheProvider key={cacheGeneration} scope={ledgers.some(l => l.ledger_id === activeLedgerId && l.is_member === false) ? '' : cacheScope}>
         <AttachmentCacheProvider>
         <AttachmentPreviewProvider>
         <SharedLedgerResourcesProvider>
@@ -348,20 +376,20 @@ function AppShellSyncReactor({
   })
 
   useSyncEvent('sync_change', () => {
-    void refreshLedgers()
+    void refreshLedgers().catch(() => {})
   })
   useSyncEvent('backup_restore', () => {
-    void refreshLedgers()
+    void refreshLedgers().catch(() => {})
   })
   useSyncEvent('sync_change_batch', () => {
-    void refreshLedgers()
+    void refreshLedgers().catch(() => {})
   })
   // §7 共享账本:member_change(joined/role_changed/removed)可能改动用户的
   // 可见 ledger 集合(被加入新共享账本 / 被踢)。刷一次列表让 sidebar 立即
   // 反映。SharedLedgerResources cache 单独由 SharedLedgerResourcesProvider
   // 监听同一事件做 per-ledger invalidate。
   useSyncEvent('member_change', () => {
-    void refreshLedgers()
+    void refreshLedgers().catch(() => {})
   })
 
   return null

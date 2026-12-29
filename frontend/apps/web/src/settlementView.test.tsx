@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fetchWorkspaceTransactions, type WorkspaceTransaction } from '@beecount/api-client'
-import { LocaleProvider } from '@beecount/ui'
+import { LocaleProvider, ToastProvider } from '@beecount/ui'
 import { reimbursementAmount, TransactionList } from '@beecount/web-features'
 
 import { SettlementRecords } from './components/dialogs/SettlementLinks'
@@ -44,12 +44,20 @@ const group = { ...one, reimbursement_group: [one, two] }
 const refund = receipt('3', 12.3, true)
 
 function render(content: ReactNode) {
-  return renderToStaticMarkup(<LocaleProvider dictionaries={dictionaries}>{content}</LocaleProvider>)
+  return renderToStaticMarkup(<LocaleProvider dictionaries={dictionaries}><ToastProvider>{content}</ToastProvider></LocaleProvider>)
 }
 
 afterEach(() => vi.unstubAllGlobals())
 
 describe('报销清单和退款金额', () => {
+  it('本机新交易同步前不允许用临时 ID 挂接收款', () => {
+    const actions = { onClose: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn() }
+    const local = render(<TransactionDetailDialog tx={{ ...expense, id: 'local:pending' }} {...actions} />)
+    expect(local).not.toContain(dictionaries.en['recording.registerRefund'])
+    const saved = render(<TransactionDetailDialog tx={expense} {...actions} />)
+    expect(saved).toContain(dictionaries.en['recording.registerRefund'])
+  })
+
   it('合计按分相加，合并行不会把首笔当作可操作的交易', () => {
     const members = Array.from({ length: 37 }, (_, i) => receipt(String(i), i === 0 ? 93.64 : 36.91))
     const tx = { ...members[0], reimbursement_group: members }

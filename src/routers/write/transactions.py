@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from ...schemas import WriteTransactionDeleteRequest
 
 from ._shared import *  # noqa: F401,F403 — 集中从 _shared 取所有 symbol
+from ._shared import _tx_receipt_device
 
 router = APIRouter()
 
@@ -40,7 +41,7 @@ async def create_tx(
         ledger_external_id=ledger_id,
         required_roles=_TRANSACTION_WRITE_ROLES,
         idempotency_key=idempotency_key,
-        device_id=device_id,
+        device_id=_tx_receipt_device(device_id, idempotency_key),
         method=request.method,
         path=request.url.path,
         payload=payload,
@@ -105,7 +106,7 @@ async def update_tx(
         ledger_external_id=ledger_id,
         required_roles=_TRANSACTION_WRITE_ROLES,
         idempotency_key=idempotency_key,
-        device_id=device_id,
+        device_id=_tx_receipt_device(device_id, idempotency_key),
         method=request.method,
         path=request.url.path,
         payload=payload,
@@ -166,7 +167,7 @@ async def delete_tx(
         ledger_external_id=ledger_id,
         required_roles=_TRANSACTION_WRITE_ROLES,
         idempotency_key=idempotency_key,
-        device_id=device_id,
+        device_id=_tx_receipt_device(device_id, idempotency_key),
         method=request.method,
         path=request.url.path,
         payload=payload,

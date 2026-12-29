@@ -77,6 +77,7 @@ import {
   type ProfileMe,
   deleteLedger,
   createTransaction,
+  type WriteCommitMeta,
   deleteTransaction,
   downloadWorkspaceTransactionsCsv,
   fetchAdminUsers,
@@ -1260,6 +1261,18 @@ export function TransactionsPage() {
     }
   }
 
+  const afterTransactionWrite = (ledgerId: string, result: WriteCommitMeta, message: string) => {
+    if (result.pending) toast.info(t('localSync.saved'))
+    else {
+      if (activeLedgerId === ledgerId) setBaseChangeId(result.new_change_id)
+      setSuccessNotice(message)
+    }
+    // 列表刷新失败不影响已保存的修改，不能让用户再次提交同一笔。
+    void refreshSectionData(activeLedgerId || ledgerId, 'transactions').catch(() => {
+      toast.warning(t('transactions.notice.savedRefreshFailed'))
+    })
+  }
+
   const onSaveTransaction = async (attachments = txForm.attachments): Promise<boolean> => {
     const ledgerId = txWriteLedgerId.trim()
     if (!ledgerId || (txForm.editingLedgerId && txForm.editingLedgerId !== ledgerId)) {
@@ -1345,20 +1358,13 @@ export function TransactionsPage() {
             })
           : createTransaction(token, ledgerId, base, payload)
       )
-      if (activeLedgerId === ledgerId) {
-        setBaseChangeId(res.new_change_id)
-      }
+      afterTransactionWrite(ledgerId, res, t(txForm.editingId ? 'notice.txUpdated' : 'notice.txCreated'))
     } catch (err) {
       if (await handleWriteFailure(err, 'transactions', ledgerId).catch(() => false)) return false
       setErrorNotice(renderError(err))
       return false
     }
 
-    // 写入成功后由编辑器决定关闭或继续。列表刷新失败不能让已保存的草稿再次提交。
-    setSuccessNotice(txForm.editingId ? t('notice.txUpdated') : t('notice.txCreated'))
-    void refreshSectionData(activeLedgerId || ledgerId, 'transactions').catch(() => {
-      toast.warning(t('transactions.notice.savedRefreshFailed'))
-    })
     return true
   }
 
@@ -1367,11 +1373,7 @@ export function TransactionsPage() {
     const res = await retryOnConflict(ledgerId, (base) =>
       deleteTransaction(token, ledgerId, txId, base, revision)
     )
-    if (activeLedgerId === ledgerId) {
-      setBaseChangeId(res.new_change_id)
-    }
-    await refreshSectionData(activeLedgerId || ledgerId, 'transactions')
-    setSuccessNotice(t('notice.txDeleted'))
+    afterTransactionWrite(ledgerId, res, t('notice.txDeleted'))
   }
 
   // onSaveAccount 已迁到 AccountsPage。onDeleteAccount 走下面的 pendingDelete 链路。

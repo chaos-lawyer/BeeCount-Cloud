@@ -1,3 +1,4 @@
+import { pollLocalWorkspace, syncNow } from '../local/store'
 import {
   createContext,
   useCallback,
@@ -99,6 +100,9 @@ export function SyncSocketProvider({ children }: { children: ReactNode }) {
   const pollerRef = useRef<PollerControls | null>(null)
 
   const emit = useCallback((payload: SyncEventPayload) => {
+    if (['sync_change', 'sync_change_batch', 'member_change', 'shared_resource_change', 'backup_restore'].includes(payload.type || '')) {
+      syncNow(payload.type === 'backup_restore')
+    }
     // 遍历快照,避免 handler 内部 unsubscribe 时 mutate 列表。
     const snapshot = Array.from(subscribersRef.current)
     for (const sub of snapshot) {
@@ -144,6 +148,7 @@ export function SyncSocketProvider({ children }: { children: ReactNode }) {
       token,
       userId,
       deviceId: getStoredDeviceId(),
+      pollLocal: pollLocalWorkspace,
       onChanges: changes => emit({ type: 'sync_change_batch', changes }),
     })
     pollerRef.current = poller
@@ -195,6 +200,10 @@ export function useSyncRefresh(handler: () => void): void {
   const handlerRef = useRef(handler)
   handlerRef.current = handler
   const wrapped = useCallback(() => handlerRef.current(), [])
+  useEffect(() => {
+    window.addEventListener('beecount:local-data', wrapped)
+    return () => window.removeEventListener('beecount:local-data', wrapped)
+  }, [wrapped])
   useSyncEvent('sync_change', wrapped)
   useSyncEvent('backup_restore', wrapped)
   useSyncEvent('sync_change_batch', wrapped)

@@ -649,6 +649,7 @@ export function AccountsPage() {
         notifySuccess(t('accounts.balance.adjust.unchanged'))
         return
       }
+      let pending = false
       if (createAdjustment) {
         const transactionType = difference > 0 ? 'income' : 'expense'
         const categories = await fetchWorkspaceCategories(token, {
@@ -686,7 +687,7 @@ export function AccountsPage() {
           amount: Math.abs(difference),
         })
         const currencyFields = resolvedCurrencyFields || {}
-        await retryOnConflict(targetLedgerId, (base) =>
+        const result = await retryOnConflict(targetLedgerId, (base) =>
           createTransaction(token, targetLedgerId, base, {
             tx_type: transactionType,
             amount: Math.abs(difference),
@@ -702,6 +703,7 @@ export function AccountsPage() {
             ...currencyFields,
           }),
         )
+        pending = Boolean(result.pending)
       } else {
         const initial = row.initial_balance ?? 0
         const newInitialBalance = target - (current - initial)
@@ -712,8 +714,9 @@ export function AccountsPage() {
         )
       }
       setBalanceAdjustment(null)
-      await refresh()
-      notifySuccess(t('notice.accountUpdated'))
+      if (pending) toast.info(t('localSync.saved'))
+      else notifySuccess(t('notice.accountUpdated'))
+      await refresh().catch(() => toast.warning(t('transactions.notice.savedRefreshFailed')))
     } catch (err) {
       if (isWriteConflict(err)) await refresh()
       notifyError(err)

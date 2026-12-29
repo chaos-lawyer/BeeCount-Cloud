@@ -703,6 +703,7 @@ export function TransactionsPanel({
                   attachments={form.attachments}
                   disabled={!canWrite || saving || selectingImages || !writeLedgerId}
                   onSelectingChange={setSelectingImages}
+                  localOnly={form.editingId?.startsWith('local:')}
                   upload={onUploadAttachment}
                   resolvePreview={resolveAttachmentPreviewUrl}
                 /> : null}
