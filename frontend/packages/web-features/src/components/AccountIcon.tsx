@@ -11,7 +11,7 @@ import { accountEmoji, EMOJI_PREFIX, isAccountPng, isValidAccountIcon, thumbnail
 // 拷到 `web/public/icons/account/`，公共资源目录直接通过 URL 访问即可（不用
 // 打包到 bundle）。`other` 回退到 `other_account.svg`，其它直接同名。
 export const ACCOUNT_TYPE_ICON_URL: Record<string, string> = {
-  cash: '/icons/account/cash.svg',
+  cash: '/icons/account/cash.svg?v=lucide1',
   bank_card: '/icons/account/bank_card.svg',
   alipay: '/icons/account/alipay.svg',
   wechat: '/icons/account/wechat.svg',
@@ -46,7 +46,7 @@ export function AccountIcon({
   const brand = upload ? undefined : resolveAccountBrand(type, name, bankName, brandIcon)
   const src = upload ?? (brand ? accountBrandIconUrl(brand.key) : generic)
   // Square card artwork follows the rounded corners of the bundled bank logos.
-  const roundCard = brand && generalAccountIcons.includes(brand)
+  const roundCard = brand && (brand.key === 'cash' || generalAccountIcons.includes(brand))
   return (
     <img
       key={src}

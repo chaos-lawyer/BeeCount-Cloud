@@ -2,6 +2,7 @@ import { AccountGroupIcon, AccountIcon, resolveAccountBrand } from '@beecount/we
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it } from 'vitest'
+import { accountBrands } from '../../../packages/web-features/src/lib/accountBrands'
 
 it('matches bank names by bank field, simplified and traditional aliases, and abbreviations', () => {
   expect(resolveAccountBrand('bank_card', '建行工资卡')?.key).toBe('ccb')
@@ -18,6 +19,8 @@ it.each([
   ['meal', '食堂饭卡', '飯卡', 'Canteen card'],
   ['haircut', '理发', '美髮', 'Hair salon'],
   ['transit', '公交卡', '悠遊卡', 'Transit pass'],
+  ['medical', '职工医保卡', '兒童就診卡', 'Medical card'],
+  ['laundry', '干洗卡', '洗衣儲值卡', 'Laundry card'],
   ['topup', '充值卡', '儲值卡', 'Top-up card'],
   ['gift', '礼品卡', '禮券', 'Gift card'],
   ['shopping', '超市卡', '購物卡', 'Store card'],
@@ -29,7 +32,7 @@ it.each([
   expect(resolveAccountBrand('other', tw)?.key).toBe(key)
   expect(resolveAccountBrand('other', en.toUpperCase())?.key).toBe(key)
   const auto = renderToStaticMarkup(createElement(AccountIcon, { type: 'cash', name: cn }))
-  expect(auto).toContain(`/icons/account/brands/${key}.webp`)
+  expect(auto).toContain(`/icons/account/brands/${key}.webp?v=lucide1`)
   expect(auto).toContain('border-radius:26%')
   expect(renderToStaticMarkup(createElement(AccountGroupIcon, { icon: key }))).toContain('border-radius:26%')
 })
@@ -37,6 +40,27 @@ it.each([
 it('prefers haircut membership cards over generic membership cards', () => {
   expect(resolveAccountBrand('cash', '理发会员卡')?.key).toBe('haircut')
   expect(resolveAccountBrand('other', '美髮會員卡')?.key).toBe('haircut')
+})
+
+it('recognizes specialist cards ahead of generic top-up and membership cards', () => {
+  for (const name of ['医疗充值卡', '醫療儲值卡', '医院卡', '診療卡', 'Health insurance card']) {
+    expect(resolveAccountBrand('cash', name)?.key).toBe('medical')
+  }
+  for (const name of ['自助洗衣充值卡', '洗衣店儲值卡', '干洗店会员卡', '社區乾洗卡', 'Dry cleaning card']) {
+    expect(resolveAccountBrand('other', name)?.key).toBe('laundry')
+  }
+})
+
+it('offers cash as the first manual choice without overriding automatic matches', () => {
+  expect(accountBrands[0].key).toBe('cash')
+  expect(renderToStaticMarkup(createElement(AccountIcon, { type: 'cash' }))).toContain('/cash.svg?v=lucide1')
+  const manual = renderToStaticMarkup(createElement(AccountGroupIcon, { icon: 'cash' }))
+  expect(manual).toContain('/brands/cash.webp?v=lucide1')
+  expect(manual).toContain('border-radius:26%')
+  expect(resolveAccountBrand('cash', '现金')).toBeUndefined()
+  expect(resolveAccountBrand('other', '建行医疗卡', null, 'cash')?.key).toBe('cash')
+  expect(resolveAccountBrand('other', '建行医疗卡')?.key).toBe('ccb')
+  expect(resolveAccountBrand('wechat', '洗衣卡')?.key).toBe('wechat')
 })
 
 it('keeps banks, merchants and payment types ahead of general icons', () => {
@@ -78,7 +102,7 @@ it('prefers a manually selected brand and falls back to automatic matching for u
 })
 
 it('allows a general icon to override a brand until automatic matching is restored', () => {
-  for (const brandIcon of ['vip', 'meal', 'haircut', 'transit', 'topup', 'gift', 'shopping', 'fuel', 'fitness', 'parking']) {
+  for (const brandIcon of ['cash', 'vip', 'meal', 'haircut', 'transit', 'medical', 'laundry', 'topup', 'gift', 'shopping', 'fuel', 'fitness', 'parking']) {
     expect(resolveAccountBrand('other', '京东礼品卡', null, brandIcon)?.key).toBe(brandIcon)
   }
   expect(resolveAccountBrand('other', '京东礼品卡', null, '')?.key).toBe('jd')
