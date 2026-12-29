@@ -2,13 +2,14 @@ import { useMemo, type ReactNode } from 'react'
 import type { ReadTransaction } from '@beecount/api-client'
 import { useLocale } from '@beecount/ui'
 
-import { accountDayTotals, transactionDays } from '../lib/transactionDays'
+import { transactionDayTotals, transactionDays, type TransactionDayOptions } from '../lib/transactionDays'
 import { currencySymbol } from '../lib/currencies'
 import { Amount } from './Amount'
 
 interface Props {
   items: ReadTransaction[]
-  currency: string | null
+  options: TransactionDayOptions
+  ledgerCurrencyFor?: (row: ReadTransaction) => string | undefined
   hideAmounts?: boolean
   hasMore: boolean
   renderRows: (rows: ReadTransaction[]) => ReactNode
@@ -19,7 +20,7 @@ function civilDate(date: Date) {
   return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())
 }
 
-export function TransactionDayCards({ items, currency, hideAmounts, hasMore, renderRows }: Props) {
+export function TransactionDayCards({ items, options, ledgerCurrencyFor, hideAmounts, hasMore, renderRows }: Props) {
   const { t, locale } = useLocale()
   const days = useMemo(() => transactionDays(items), [items])
   const now = new Date()
@@ -36,7 +37,7 @@ export function TransactionDayCards({ items, currency, hideAmounts, hasMore, ren
           ? relative.format(distance, 'day') : weekday.format(day)
         // A page boundary can fall in the middle of a day. Wait for its last row.
         const complete = !hasMore || index < days.length - 1
-        const totals = !hideAmounts && complete ? accountDayTotals(rows, currency) : null
+        const totals = !hideAmounts && complete ? transactionDayTotals(rows, options, ledgerCurrencyFor) : null
         return (
           <section key={key} data-transaction-day={key}
             className="overflow-hidden rounded-xl border border-border/60 bg-card">

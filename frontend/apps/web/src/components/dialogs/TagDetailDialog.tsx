@@ -1,5 +1,5 @@
-import type { AttachmentRef } from '@beecount/api-client'
-import type { ReadTag, WorkspaceTag, WorkspaceTransaction } from '@beecount/api-client'
+import { useMemo } from 'react'
+import type { AttachmentRef, ReadLedger, ReadTag, WorkspaceTag, WorkspaceTransaction } from '@beecount/api-client'
 import {
   Dialog,
   DialogContent,
@@ -7,11 +7,12 @@ import {
   DialogTitle,
   useT
 } from '@beecount/ui'
-import { TransactionList } from '@beecount/web-features'
+import { TransactionList, useDialogAmounts } from '@beecount/web-features'
 
 import { useAuth } from '../../context/AuthContext'
 import { useShowTransactionTime } from '../../hooks/useShowTransactionTime'
 import { dispatchOpenDetailTx, type DetailScope } from '../../lib/txDialogEvents'
+import { useAmountVisibility } from '../AmountVisibility'
 import { DetailScopeToggle } from './DetailScopeToggle'
 
 interface TagStats {
@@ -22,6 +23,8 @@ interface TagStats {
 
 interface Props {
   tag: ReadTag | null
+  currency: string
+  ledgers: ReadLedger[]
   scope: DetailScope
   onScopeChange: (next: DetailScope) => void
   transactions: WorkspaceTransaction[]
@@ -39,6 +42,8 @@ interface Props {
 /** 点标签卡片弹出的详情:顶部标签色块 + 统计摘要 + 该标签下交易列表(无限加载)。 */
 export function TagDetailDialog({
   tag,
+  currency,
+  ledgers,
   scope,
   onScopeChange,
   transactions,
@@ -54,16 +59,22 @@ export function TagDetailDialog({
 }: Props) {
   const t = useT()
   const { profileMe } = useAuth()
+  const [hideAmounts] = useAmountVisibility()
+  const { masked, toggle } = useDialogAmounts(hideAmounts, Boolean(tag))
+  const ledgerCurrencies = useMemo(
+    () => new Map(ledgers.map(book => [book.ledger_id, book.currency])), [ledgers],
+  )
   const noteDisplayMode = profileMe?.appearance?.note_display_mode ?? 'category'
   const showTransactionTime = useShowTransactionTime()
   const stats = tag ? tagStatsById[tag.id] : null
   return (
     <Dialog open={Boolean(tag)} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="flex max-h-[85vh] max-w-2xl flex-col gap-0 overflow-hidden p-0">
-        <DialogHeader className="flex flex-row items-center justify-between gap-3 border-b border-border/60 px-6 py-4">
-          <DialogTitle className="flex items-center gap-2">
+        <DialogHeader className="flex flex-row flex-wrap items-center justify-between gap-2 border-b border-border/60 py-4 pl-5 pr-12">
+          <DialogTitle className="flex min-w-0 items-center gap-2">
+            {toggle}
             <span
-              className="flex h-6 w-6 items-center justify-center rounded-md text-xs font-bold text-white"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-xs font-bold text-white"
               style={{ background: tag?.color || '#94a3b8' }}
             >
               #
@@ -79,20 +90,25 @@ export function TagDetailDialog({
                 <StatCell label={t('detail.stats.txCount')} value={stats.count} bold />
                 <StatCell
                   label={t('detail.stats.accumExpense')}
+                  masked={masked}
                   value={stats.expense}
                   tone="expense"
                 />
                 <StatCell
                   label={t('detail.stats.accumIncome')}
+                  masked={masked}
                   value={stats.income}
                   tone="income"
                 />
               </div>
             ) : null}
 
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="min-h-0 flex-1 overflow-y-auto bg-muted/50">
               <TransactionList
                 items={transactions}
+                dayCards={{ currency }}
+                ledgerCurrencyFor={row => ledgerCurrencies.get(row.ledger_id ?? '') ?? currency}
+                hideAmounts={masked}
                 onSelect={(row) => dispatchOpenDetailTx(row as WorkspaceTransaction)}
                 tags={tags}
                 variant="compact"
@@ -122,11 +138,13 @@ function StatCell({
   value,
   tone,
   bold,
+  masked,
 }: {
   label: string
   value: number
   tone?: 'income' | 'expense'
   bold?: boolean
+  masked?: boolean
 }) {
   const colorClass =
     tone === 'income' ? 'text-income' : tone === 'expense' ? 'text-expense' : ''
@@ -138,7 +156,7 @@ function StatCell({
       <div
         className={`mt-0.5 font-mono ${bold ? 'text-xl' : 'text-base'} font-bold tabular-nums ${colorClass}`}
       >
-        {bold
+        {masked ? '••••••' : bold
           ? value
           : value.toLocaleString(undefined, {
               minimumFractionDigits: 2,

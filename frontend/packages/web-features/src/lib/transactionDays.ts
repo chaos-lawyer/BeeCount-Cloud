@@ -13,17 +13,32 @@ export function transactionDays(items: readonly ReadTransaction[]) {
   return [...days]
 }
 
-/** Account amounts use the posted currency, not the ledger conversion. */
-export function accountDayTotals(rows: readonly ReadTransaction[], accountCurrency: string | null) {
+export interface TransactionDayOptions {
+  currency: string | null
+  /** An optional filtered net posting in the reporting currency. Null excludes the row. */
+  postingFor?: (tx: ReadTransaction) => { amount: number } | null
+}
+
+export function transactionDayTotals(
+  rows: readonly ReadTransaction[],
+  { currency, postingFor }: TransactionDayOptions,
+  ledgerCurrencyFor?: (row: ReadTransaction) => string | undefined,
+) {
   const totals = new Map<string, { income: number; expense: number }>()
   for (const row of rows) {
     // A reimbursement group reuses its first member's ID and amount.
     for (const tx of row.reimbursement_group?.length ? row.reimbursement_group : [row]) {
-      if (tx.tx_type === 'transfer' || tx.exclude_from_stats) continue
-      const currency = (tx.currency_code || accountCurrency || '').toUpperCase()
-      const total = totals.get(currency) ?? { income: 0, expense: 0 }
-      total[tx.tx_type] += Math.round(tx.amount * 100)
-      totals.set(currency, total)
+      if (tx.tx_type === 'transfer') continue
+      // Category postings apply their own exclusions, including settlement excess.
+      // Account and tag details keep original currencies separate.
+      const posting = postingFor?.(tx)
+      if (postingFor ? !posting : tx.exclude_from_stats) continue
+      const code = (posting ? currency : tx.currency_code || ledgerCurrencyFor?.(tx) || currency)
+        ?.toUpperCase() ?? ''
+      const total = totals.get(code) ?? { income: 0, expense: 0 }
+      // Keep proportional FX refunds at full precision through aggregation, like category KPIs.
+      total[tx.tx_type] += posting ? posting.amount * 100 : Math.round(tx.amount * 100)
+      totals.set(code, total)
     }
   }
   return totals

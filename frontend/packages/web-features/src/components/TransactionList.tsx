@@ -4,6 +4,7 @@ import type { AttachmentRef, ReadCategory, ReadTag, ReadTransaction } from '@bee
 import { EmptyState, useT } from '@beecount/ui'
 
 import { TransactionDayCards } from './TransactionDayCards'
+import type { TransactionDayOptions } from '../lib/transactionDays'
 import { buildTagColorMap } from '../lib/tagColorPalette'
 
 import {
@@ -65,8 +66,8 @@ interface Props {
   showTransactionTime?: boolean
   /** 账户详情透传账户身份，转账显示该账户的资金方向。 */
   currentAccountId?: string
-  /** Only the account dialog groups the loaded range by local calendar day. */
-  dayCards?: { currency: string | null }
+  /** Group the loaded detail range by local calendar day. */
+  dayCards?: TransactionDayOptions
   ledgerCurrencyFor?: (row: ReadTransaction) => string | undefined
   renderMeta?: (row: ReadTransaction) => React.ReactNode
 }
@@ -194,7 +195,7 @@ export function TransactionList({
         />
       ) : (
         dayCards ? (
-          <TransactionDayCards items={items} currency={dayCards.currency} hideAmounts={hideAmounts}
+          <TransactionDayCards items={items} options={dayCards} ledgerCurrencyFor={ledgerCurrencyFor} hideAmounts={hideAmounts}
             hasMore={hasMore} renderRows={renderRows} />
         ) : renderRows(items)
       )}

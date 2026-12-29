@@ -595,6 +595,8 @@ export function GlobalEntityDialogs() {
       />
       <TagDetailDialog
         tag={tag}
+        currency={activeCurrency}
+        ledgers={ledgers}
         scope={tagScope}
         onScopeChange={handleTagScopeChange}
         transactions={tagTxs}
