@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { RecurringRuleList, RecurringRuleRow, RuleConfig } from '@beecount/api-client'
 import { LocaleProvider } from '@beecount/ui'
-import { RecurringOptions } from '../components/RecurringOptions'
+import { RecurringOptions, recurringModeChange } from '../components/RecurringOptions'
 import { dictionaries } from '../i18n'
 import { noticeId, noticesFor, occurrenceChange } from './recurringNotices'
 
@@ -67,6 +67,16 @@ describe('recurring bill reminders', () => {
     expect(noticesFor(list({...item, status:'completed', next_due_at:null}))).toMatchObject([{kind:'posted', dueAt:postedAt}])
   })
 
+  it('moves a same-day reminder to a post notification when switching to automatic posting', () => {
+    expect(recurringModeChange('auto', 0)).toEqual({
+      execution_mode:'auto', reminder_days:null, notify_after:true,
+    })
+    expect(recurringModeChange('auto', 3)).toEqual({execution_mode:'auto'})
+    expect(recurringModeChange('auto', null)).toEqual({execution_mode:'auto'})
+    expect(recurringModeChange('confirm', 0)).toEqual({execution_mode:'confirm'})
+    expect(recurringModeChange('remind', 0)).toEqual({execution_mode:'remind', notify_after:false})
+  })
+
   it('preserves the three modes, custom advance value and conditional post notification setting', () => {
     const render = (options: Partial<RuleConfig>) => renderToStaticMarkup(
       <LocaleProvider dictionaries={dictionaries}><RecurringOptions rule={{...rule,...options}} edit={() => {}} /></LocaleProvider>,
@@ -74,6 +84,12 @@ describe('recurring bill reminders', () => {
     const automatic = render({})
     expect(automatic).toContain('Post automatically')
     expect(automatic).toContain('Notify after posting')
+    expect(automatic).not.toContain('On the due date')
+    expect(render({reminder_days:11})).toContain('min="1"')
+    for (const mode of ['confirm', 'remind'] as const) {
+      expect(render({execution_mode:mode, reminder_days:0})).toContain('On the due date')
+      expect(render({execution_mode:mode, reminder_days:11})).toContain('min="0"')
+    }
     expect(render({execution_mode:'remind'})).not.toContain('Notify after posting')
     const custom = render({execution_mode:'confirm', reminder_days:11, notify_after:true})
     expect(custom).toContain('value="11"')
