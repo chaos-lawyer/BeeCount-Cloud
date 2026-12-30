@@ -94,6 +94,61 @@ describe('资产金额隐私', () => {
     expect(html).not.toContain('万')
   })
 
+  it('日常净额、隐藏区与正余额环图各按其范围计入，大额保留到分', () => {
+    vi.stubGlobal('window', { localStorage: { getItem: () => 'zh-CN' } })
+    const rows: WorkspaceAccount[] = [
+      { ...wallet, name: '日常现金', balance: 123_456.78 },
+      { ...wallet, name: '日常透支', id: 'negative', account_type: 'bank_card', balance: -4_567.89 },
+      { ...wallet, name: '代管现金', id: 'excluded', balance: 987_654.32, exclude_from_total: true },
+      { ...wallet, name: '旧现金', id: 'hidden', balance: 41_000.01, hidden: true },
+      { ...wallet, name: '旧代管', id: 'both', balance: 64_000.54, hidden: true, exclude_from_total: true },
+      { ...wallet, name: '投资', id: 'fund', account_type: 'investment', balance: 70_000.35 },
+      { ...card, balance: -30_000.22 },
+    ]
+    const html = renderToStaticMarkup(
+      <LocaleProvider dictionaries={dictionaries}>
+        <AccountsPanel canManage form={accountDefaults()} rows={rows}
+          onFormChange={vi.fn()} onEdit={vi.fn()} onSave={vi.fn()} onReset={vi.fn()} />
+      </LocaleProvider>,
+    )
+    const group = html.split('日常资金')[1].split('</button>')[0]
+    const hidden = html.split('已隐藏(2)')[1].split('</button>')[0]
+    expect(group).toContain('>118,888.89<')
+    expect(hidden).toContain('>41,000.01<')
+    for (const section of [group, hidden]) expect(section).toContain('含不计入')
+    // 可见的排除项仍保留自身余额，但不参与组内占比的分子或分母。
+    const tiles = html.match(/<article\b.*?<\/article>/gs) ?? []
+    const tile = (name: string) => tiles.find(part => part.includes(name))
+    expect(tile('日常现金')).toContain('100%')
+    expect(tile('代管现金')).toContain('987,654.32')
+    expect(tile('代管现金')).not.toContain('%')
+    expect(html.split('正余额资产')[1].split('<ul')[0]).toContain('>234,457.14<')
+    expect(html).toContain('>164,456.79<') // 现金构成含隐藏账户
+    for (const total of ['¥229,889.25', '¥30,000.22', '¥199,889.03']) expect(html).toContain(`>${total}<`)
+    expect(html).not.toMatch(/64,000\.54|105,000\.55|万/)
+  })
+
+  it('分币种明细的净值、资产、负债和环图金额均显示完整数字', () => {
+    vi.stubGlobal('window', { localStorage: { getItem: () => 'zh-CN' } })
+    const rows: WorkspaceAccount[] = [
+      { ...wallet, balance: 67_890.12 },
+      { ...wallet, id: 'foreign', name: '外币现金', currency: 'USD', balance: 345_678.91 },
+      { ...card, currency: 'USD', balance: -12_345.67 },
+    ]
+    const html = renderToStaticMarkup(
+      <LocaleProvider dictionaries={dictionaries}>
+        <AccountsPanel canManage form={accountDefaults()} rows={rows}
+          onFormChange={vi.fn()} onEdit={vi.fn()} onSave={vi.fn()} onReset={vi.fn()} />
+      </LocaleProvider>,
+    )
+    for (const total of ['¥67,890.12', '$333,333.24', '$345,678.91', '$12,345.67']) expect(html).toContain(`>${total}<`)
+    const totals = html.split('正余额资产').slice(1).map(part => part.split('<ul')[0])
+    expect(totals).toHaveLength(2)
+    expect(totals[0]).toContain('>$345,678.91<')
+    expect(totals[1]).toContain('>¥67,890.12<')
+    expect(html).not.toContain('万')
+  })
+
   it('隐藏分币种总额、构成、组小计、已隐藏账户、信用卡应还和还款金额', () => {
     const render = (hideAmounts: boolean) => renderToStaticMarkup(
       <LocaleProvider dictionaries={dictionaries}>

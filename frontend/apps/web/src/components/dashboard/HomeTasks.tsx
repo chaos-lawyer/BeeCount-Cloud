@@ -106,9 +106,11 @@ export function HomeTasks({ ledger, accounts, budgets, usage, hidden, days }: Pr
     let active = true
     const now = new Date()
     const candidates = personal ? dueCandidates(accounts, now) : []
+    setCards(undefined)
     loadCreditCardStatementsBatch(token, candidates, now).then(bills => {
       if (!active) return
-      setIncomplete(candidates.some(account => !bills[account.id]))
+      setIncomplete(candidates.some(account => !bills[account.id] &&
+        (account.tx_count !== 0 || account.balance !== account.initial_balance)))
       setCards(candidates.map(account => ({account, bill: bills[account.id]}))
         .filter(row => row.bill?.remainingDue > 0)
         .sort((a, b) => a.bill.cycle.daysUntilDue! - b.bill.cycle.daysUntilDue!))
@@ -154,7 +156,9 @@ export function HomeTasks({ ledger, accounts, budgets, usage, hidden, days }: Pr
         hint={cards[0].account.name + ' · ' + formatCreditMonthDay(cards[0].bill.cycle.dueDate!)} title={t('home.ux.toPay')}>
         {cards.map(({account, bill}) => <button type="button" key={account.id} className={rowStyle}
           onClick={() => dispatchOpenDetailAccount(account, { defaultScope: 'all' })}>
-          <span className="truncate">{account.name} · {formatCreditMonthDay(bill.cycle.dueDate!)}</span>
+          <span className="truncate">{account.name} · {formatCreditMonthDay(bill.cycle.dueDate!)} · {t(
+            bill.decision?.amount_minor != null ? 'accounts.credit.actual.actual' : 'accounts.credit.actual.estimate',
+          )}</span>
           {hidden ? '••••••' : <Amount compact={false} value={bill.remainingDue} currency={account.currency || ledger.currency} tone="negative" />}
         </button>)}
       </TaskGroup>}

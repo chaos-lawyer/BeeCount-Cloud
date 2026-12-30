@@ -32,7 +32,6 @@ export function CreditPayments({ statement, currency, refresh, onAddForDate }: {
         offset_minutes: -new Date(tx.happened_at).getTimezoneOffset(),
       })
       window.dispatchEvent(new Event(CREDIT_ALLOCATION_CHANGED))
-      refresh?.()
     } catch {
       setFailed(true)
     } finally {

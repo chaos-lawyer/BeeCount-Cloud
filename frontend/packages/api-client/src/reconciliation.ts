@@ -221,3 +221,23 @@ export function fetchCreditAllocations(token: string, since: string) {
 export function saveCreditAllocation(token: string, entry: CreditAllocation & { offset_minutes: number }) {
   return authedPut<CreditAllocation>(creditPath, token, entry, timeout())
 }
+
+export type CreditStatementDecision = {
+  account_id: string
+  statement_date: string
+  rule: CreditAllocation['rule']
+  amount_minor: number | null
+  confirmed_paid: boolean
+  version: number
+  candidate: { statement_id: string; bank: string; amount_minor: number } | null
+}
+
+const creditStatementsPath = '/reconciliation/credit-statements'
+export function fetchCreditStatements(token: string, since: string) {
+  return authedGet<CreditStatementDecision[]>(creditStatementsPath + '?since=' + encodeURIComponent(since), token, timeout())
+}
+export function saveCreditStatement(
+  token: string, entry: Omit<CreditStatementDecision, 'candidate'> & { bank_statement_id?: string },
+) {
+  return authedPut<CreditStatementDecision>(creditStatementsPath, token, entry, timeout())
+}

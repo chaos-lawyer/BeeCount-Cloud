@@ -24,7 +24,7 @@ import { useAuth } from '../context/AuthContext'
 import { useLedgers } from '../context/LedgersContext'
 import { useNotifyTransactionChange, useSyncRefresh } from '../context/SyncSocketContext'
 import { localizeError } from '../i18n/errors'
-import { loadCreditCardStatement } from '../lib/creditStatementLoader'
+import { CREDIT_ALLOCATION_CHANGED, loadCreditCardStatement } from '../lib/creditStatementLoader'
 import { detailTransactionActions, loadDetailRange } from '../lib/detailTransactions'
 import { sharedCategoryToReadCategory } from '../lib/shared-ledger-mappers'
 import {
@@ -189,6 +189,14 @@ export function GlobalEntityDialogs() {
     },
     [token],
   )
+
+  // 操作期间可能已切换卡片或隐藏金额，只刷新仍打开的信用卡。
+  useEffect(() => {
+    if (account?.account_type !== 'credit_card') return
+    const changed = () => { void loadAccountCreditStatement(account) }
+    window.addEventListener(CREDIT_ALLOCATION_CHANGED, changed)
+    return () => window.removeEventListener(CREDIT_ALLOCATION_CHANGED, changed)
+  }, [account, loadAccountCreditStatement])
 
   // 监听 account detail
   useEffect(() => {

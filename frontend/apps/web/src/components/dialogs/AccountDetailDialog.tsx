@@ -37,10 +37,12 @@ import {
 
 import { useAuth } from '../../context/AuthContext'
 import { useShowTransactionTime } from '../../hooks/useShowTransactionTime'
+import { hasCreditBill } from '../../lib/creditStatementLoader'
 import type { DetailTransactionActions } from '../../lib/detailTransactions'
 import { dispatchOpenDetailTx, type DetailScope } from '../../lib/txDialogEvents'
 import { useAmountVisibility } from '../AmountVisibility'
 import { CreditPayments } from './CreditPayments'
+import { CreditStatementEditor } from './CreditStatementEditor'
 import { DetailScopeToggle } from './DetailScopeToggle'
 
 type AccountWithStats = ReadAccount & {
@@ -168,7 +170,7 @@ export function AccountDetailDialog({
               ) : (
                 <AccountStatsHeader masked={masked} account={account} t={t} />
               )}
-              {!isCreditCard || !creditStatement ? (
+              {!isCreditCard || !creditStatement || !hasCreditBill(creditStatement) ? (
                 <AccountCardInfo masked={masked} account={account} t={t} />
               ) : null}
               <div className="bg-background">
@@ -297,7 +299,11 @@ function CreditCardStatementHero({
     )
   }
 
-  if (!statement) {
+  const editor = !masked && statement ? (
+    <CreditStatementEditor key={statement.cycle.statementDate.getTime() + ':' + statement.rule}
+      statement={statement} currency={currency} refresh={onRetry} />
+  ) : null
+  if (!statement || !hasCreditBill(statement)) {
     return (
       <div className="border-b border-border/60 bg-muted/20 px-6 py-4 text-center">
         <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
@@ -331,6 +337,7 @@ function CreditCardStatementHero({
             <div className="mt-1.5 text-xs text-muted-foreground">
               {t('accounts.credit.statement.noHistoryHint')}
             </div>
+            {editor}
             {!hasPaymentDueDay ? renderMissingDateBanner('payment_due') : null}
           </>
         )}
@@ -351,10 +358,10 @@ function CreditCardStatementHero({
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:gap-x-6">
         <div className="contents sm:block">
           <div className="flex flex-wrap items-center gap-2 text-[11px] uppercase tracking-wider text-muted-foreground">
-            <span>{t('accounts.credit.allocation.remaining')}</span>
+            <span>{t(statement.decision?.amount_minor != null ? 'accounts.credit.actual.remaining' : 'accounts.credit.allocation.remaining')}</span>
             {statement.isPaidOff ? (
               <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
-                {t('accounts.credit.statement.paidOff')}
+                {t(statement.decision?.confirmed_paid ? 'accounts.credit.actual.confirmed' : 'accounts.credit.statement.paidOff')}
               </span>
             ) : null}
           </div>
@@ -391,7 +398,8 @@ function CreditCardStatementHero({
             ) : null}
           </div>
           <p className="mt-1 text-xs tabular-nums text-muted-foreground">
-            {t('accounts.credit.allocation.amounts', {
+            {statement.decision?.amount_minor == null && <>{t('accounts.credit.actual.estimate')} · </>}
+            {t(statement.decision?.amount_minor != null ? 'accounts.credit.actual.amounts' : 'accounts.credit.allocation.amounts', {
               billed: fmtAmount(statement.statementDue), paid: fmtAmount(statement.appliedPayment),
             })} {currency}
           </p>
@@ -413,6 +421,7 @@ function CreditCardStatementHero({
           />
         </button>
       </div>
+      {editor}
       {!hasPaymentDueDay ? renderMissingDateBanner('payment_due') : null}
 
       <div id={breakdownId} hidden={!breakdownOpen}>
@@ -481,12 +490,16 @@ function CreditCardStatementHero({
 
             {/* 合计 */}
             <div className="border-t border-border/60 pt-2">
-              <StatementBreakdownRow
-                label={t('accounts.credit.allocation.billed')}
+              {statement.hasHistory && <StatementBreakdownRow
+                label={t('accounts.credit.actual.estimate')}
+                value={`${fmtAmount(statement.estimatedDue)} ${currency}`.trim()}
+                bold={statement.decision?.amount_minor == null}
+              />}
+              {statement.decision?.amount_minor != null && <StatementBreakdownRow
+                label={t('accounts.credit.actual.actual')}
                 value={`${fmtAmount(statement.statementDue)} ${currency}`.trim()}
                 bold
-                tone={masked ? 'default' : statement.isPaidOff ? 'positive' : 'negative'}
-              />
+              />}
             </div>
           </div>
 
