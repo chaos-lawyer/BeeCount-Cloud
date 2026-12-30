@@ -9,7 +9,7 @@ import {
   useLocale,
   useT,
 } from '@beecount/ui'
-import { CategoryIcon, transactionAmountClass } from '@beecount/web-features'
+import { CategoryIcon, suggestedCategoryIcon, transactionAmountClass } from '@beecount/web-features'
 import { useSharedLedgerResources } from '../context/SharedLedgerResourcesContext'
 import { useAttachmentCache } from '../context/AttachmentCacheContext'
 import {
@@ -256,9 +256,10 @@ export function RecurringScheduleList({
                         }
                         aria-hidden="true"
                       >
-                        {cat?.icon || cat?.icon_cloud_file_id ? (
+                        {cat && (cat.icon || cat.icon_cloud_file_id || suggestedCategoryIcon(category)) ? (
                           <CategoryIcon
                             icon={cat.icon}
+                            fallbackLabel={category}
                             iconType={cat.icon_type}
                             iconCloudFileId={cat.icon_cloud_file_id}
                             iconPreviewUrlByFileId={previewMap}

@@ -190,7 +190,7 @@ export function TransactionTable({
                       (dense ? 'h-7 w-7 ' : 'h-8 w-8 ') + color}>
                       {members?.length ? <Files size={17} /> : row.tx_type === 'transfer' ? <ArrowLeftRight size={17} /> :
                         entry ? <CategoryIcon icon={entry.icon} iconType={entry.icon_type} iconCloudFileId={entry.icon_cloud_file_id}
-                          iconPreviewUrlByFileId={iconPreviewUrlByFileId} fallbackLabel={category} size={18} /> :
+                          iconPreviewUrlByFileId={iconPreviewUrlByFileId} fallbackLabel={entry.name} size={18} /> :
                           <span className="text-[13px]">{Array.from(category)[0]}</span>}
                     </span>
                     <span className="truncate">{category}</span>

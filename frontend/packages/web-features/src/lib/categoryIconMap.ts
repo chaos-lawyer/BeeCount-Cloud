@@ -1,58 +1,27 @@
-/**
- * 分类图标名解析 & Material Symbols 字体子集清单。
- *
- * BeeCount 移动端分类表的 `icon` 字段存的是 Material Icons 名字(例如
- * `'restaurant'` / `'build'` / `'handyman'`)—— 见 `lib/services/data/seed_service.dart`
- * 的 `expenseIcons` / `incomeIcons` 字面量。Material Symbols 是 Material Icons
- * 的超集,绝大多数名字 1:1 通用,**web 端直接把 stored 值透传给字体** 就能
- * 渲染出正确图标。
- *
- * 真正需要"重映射"的只有 Flutter 侧 `getCategoryIcon` switch 里做的**内部
- * 重命名**(例如 `money → Icons.attach_money` / `boat → Icons.directions_boat`)。
- * 这些 stored 值本身不是合法 Material Symbols 名,必须转成 Flutter 实际渲
- * 染的 Icons 名再喂给字体。全部列在下面 {@link FLUTTER_RENAMES}。
- *
- * 安全网:stored 值既不在 {@link KNOWN_NAMES} 也不在重命名源 → 返回
- * `category` 兜底(跟 Flutter `getCategoryIcon` 的 default 分支一致)。
- *
- * 性能:字体通过 Google Fonts 的 `icon_names=` 参数子集化,只下载 {@link
- * MATERIAL_SYMBOLS_SUBSET} 里的 ~290 个字形(~45KB WOFF2),完整字体要 500KB+。
- * `apps/web/index.html` 的 `<link>` URL 必须跟本文件的 SUBSET 同步。
- *
- * 维护:Flutter 侧 `seed_service.dart` / `icon_picker_page.dart` / `category_service.dart`
- * 三处新增图标时,`scripts/gen-category-icons.mjs`(随后补)可一键重扫 + 输出本
- * 文件。手工维护也可以,但要保证 KNOWN_NAMES 涵盖所有可能出现的 stored 值。
- */
+import type { CategoryForm } from '../forms'
+import { suggestedCategoryIcon } from './categoryIconGroups'
 
-/**
- * Flutter 内部重命名(stored 值 → Flutter 实际渲染的 `Icons.xxx` 名)。
- * 来源:`lib/services/data/category_service.dart` 的 `getCategoryIcon` switch
- * 里返回值跟 case 名不一致的分支。
- */
+/** 将 Flutter 存储键转换为 Web 字体中的连字。旧版种子中有少数名称没有对应字形。 */
 const FLUTTER_RENAMES: Record<string, string> = {
+  apple: 'local_grocery_store',
   boat: 'directions_boat', // Icons.directions_boat
+  candy: 'icecream',
+  chocolate: 'cake',
   compass: 'explore', // Icons.explore
   energy_savings_leaf: 'eco', // Icons.eco(Flutter 故意把"节能叶子"渲成"eco")
   euro: 'euro_symbol', // Icons.euro_symbol
   face_retouching: 'face', // Icons.face
+  food_bank: 'restaurant',
+  juice: 'local_cafe',
   money: 'attach_money', // Icons.attach_money
   oil_barrel: 'propane_tank', // Icons.propane_tank(Flutter 故意替换)
   part_time: 'schedule', // Icons.schedule
   real_estate_agent: 'home_work', // Icons.home_work
+  theaters: 'movie',
   yen: 'currency_yen', // Icons.currency_yen
 }
 
-/**
- * 数据库里可能出现的所有合法 stored 值 —— 来自扫描:
- *   - `lib/services/data/seed_service.dart` 的 `expenseIcons` / `incomeIcons` 全部 value
- *   - `lib/pages/category/icon_picker_page.dart` 的 `_IconItem` 第一参数
- *   - `lib/services/data/category_service.dart` 的 `getCategoryIcon` switch 全部 case
- *
- * 这些值**除了 FLUTTER_RENAMES 里的 key** 之外,理论上都是合法 Material Symbols
- * 名 → 可以直接透传。不在集合里的 stored 值走 `category` 兜底。
- *
- * Material Symbols 新增图标时需要同步扩充(或者重跑扫描脚本)。
- */
+/** 本地 material-symbols-outlined.woff2 的字形清单，更新时同时重新生成字体。 */
 const KNOWN_NAMES: ReadonlySet<string> = new Set([
   'access_time',
   'accessibility',
@@ -63,9 +32,9 @@ const KNOWN_NAMES: ReadonlySet<string> = new Set([
   'agriculture',
   'air',
   'airport_shuttle',
+  'alt_route',
   'analytics',
   'apartment',
-  'apple',
   'attach_money',
   'attractions',
   'auto_awesome',
@@ -79,6 +48,7 @@ const KNOWN_NAMES: ReadonlySet<string> = new Set([
   'bed',
   'biotech',
   'blender',
+  'blinds',
   'book',
   'bookmark',
   'breakfast_dining',
@@ -94,16 +64,17 @@ const KNOWN_NAMES: ReadonlySet<string> = new Set([
   'call_made',
   'call_received',
   'camera_alt',
-  'candy',
   'car_rental',
   'card_giftcard',
+  'card_travel',
+  'carpenter',
   'casino',
   'category',
   'celebration',
   'chair',
   'checkroom',
   'child_care',
-  'chocolate',
+  'child_friendly',
   'circle',
   'cleaning_services',
   'cloud',
@@ -116,17 +87,20 @@ const KNOWN_NAMES: ReadonlySet<string> = new Set([
   'content_cut',
   'cookie',
   'coronavirus',
+  'countertops',
   'create',
   'credit_card',
   'cruelty_free',
   'currency_exchange',
   'currency_yen',
+  'curtains',
   'delivery_dining',
   'description',
   'design_services',
   'desktop_windows',
   'developer_mode',
   'devices',
+  'devices_other',
   'diamond',
   'dinner_dining',
   'directions_bike',
@@ -135,7 +109,9 @@ const KNOWN_NAMES: ReadonlySet<string> = new Set([
   'directions_car',
   'directions_railway',
   'directions_subway',
+  'directions_transit',
   'directions_walk',
+  'door_sliding',
   'dry_cleaning',
   'eco',
   'edit',
@@ -158,6 +134,7 @@ const KNOWN_NAMES: ReadonlySet<string> = new Set([
   'flash_on',
   'flight',
   'forest',
+  'format_paint',
   'foundation',
   'free_breakfast',
   'games',
@@ -166,7 +143,9 @@ const KNOWN_NAMES: ReadonlySet<string> = new Set([
   'grade',
   'grain',
   'grass',
+  'grid_view',
   'group',
+  'groups',
   'handshake',
   'handyman',
   'headphones',
@@ -178,20 +157,23 @@ const KNOWN_NAMES: ReadonlySet<string> = new Set([
   'home',
   'home_repair_service',
   'home_work',
+  'hotel',
   'house',
   'hvac',
   'icecream',
+  'image',
   'input',
   'inventory',
   'inventory_2',
   'iron',
-  'juice',
   'keyboard',
   'kitchen',
   'label',
   'language',
   'laptop',
+  'layers',
   'library_books',
+  'light',
   'lightbulb',
   'liquor',
   'local_activity',
@@ -222,19 +204,23 @@ const KNOWN_NAMES: ReadonlySet<string> = new Set([
   'medication',
   'menu_book',
   'mic',
+  'microwave',
   'military_tech',
   'model_training',
   'monetization_on',
   'money_off',
   'monitor_heart',
+  'more_horiz',
   'motorcycle',
   'mouse',
   'move_down',
   'movie',
   'music_note',
   'music_video',
+  'network_cell',
   'new_releases',
   'nightlife',
+  'outlet',
   'paid',
   'palette',
   'park',
@@ -290,6 +276,7 @@ const KNOWN_NAMES: ReadonlySet<string> = new Set([
   'smartphone',
   'smoking_rooms',
   'solar_power',
+  'soup_kitchen',
   'south',
   'spa',
   'sports',
@@ -303,6 +290,7 @@ const KNOWN_NAMES: ReadonlySet<string> = new Set([
   'store',
   'storefront',
   'subscriptions',
+  'subway',
   'support_agent',
   'swap_horiz',
   'sync',
@@ -322,11 +310,13 @@ const KNOWN_NAMES: ReadonlySet<string> = new Set([
   'videocam',
   'volunteer_activism',
   'wallet',
+  'warning',
   'watch',
   'watch_later',
   'water_drop',
   'weekend',
   'wifi',
+  'window',
   'wine_bar',
   'work',
   'work_outline',
@@ -334,36 +324,27 @@ const KNOWN_NAMES: ReadonlySet<string> = new Set([
   'yard',
 ])
 
-/**
- * stored 值 → Material Symbols ligature 名。
- *
- * 逻辑:
- *   1. 空/null → `category`(正常不应命中:服务端 alembic 0002 迁移 + sync push
- *      handler 兜底已保证 DB 里 icon 字段永远非空)
- *   2. 在 {@link FLUTTER_RENAMES} 里 → 返回重命名 target
- *   3. 在 {@link KNOWN_NAMES} 里 → 直接透传
- *   4. 都不在 → `category` 兜底(避免字体渲出字面量文本)
- *
- * 注意:不再做 name-based 模糊匹配 —— 那套 40 条中文正则只存在于 Flutter
- * 移动端(lib/services/data/category_service.dart 的 getCategoryIconByName),
- * 服务端已经通过 migration + push handler 把该填的 icon 都填进 DB 了,web 这
- * 边保持纯透传就够。
- */
-export function resolveMaterialIconName(stored: string | null | undefined): string {
-  const s = (stored || '').trim()
-  if (!s) return 'category'
-  const target = FLUTTER_RENAMES[s] ?? s
-  return KNOWN_NAMES.has(target) ? target : 'category'
+/** 返回选择器使用的存储键。仅默认、空白或不支持的 Material 图标按分类名推荐。 */
+export function categoryDisplayIcon(stored: string | null | undefined, name?: string): string {
+  const key = stored?.trim() ?? ''
+  if (key !== 'category' && KNOWN_NAMES.has(FLUTTER_RENAMES[key] ?? key)) return key
+  return suggestedCategoryIcon(name) ?? 'category'
 }
 
-/**
- * Google Fonts 子集下载清单 —— 包含所有可能被渲染的 Material Symbols 名字,
- * 字典序排好。= `KNOWN_NAMES` ∪ `FLUTTER_RENAMES` 的 target(大多已在 KNOWN
- * 里,去重)。
- */
-export const MATERIAL_SYMBOLS_SUBSET: readonly string[] = Object.freeze(
-  Array.from(new Set([...KNOWN_NAMES, ...Object.values(FLUTTER_RENAMES)])).sort()
-)
+export function resolveMaterialIconName(stored: string | null | undefined, name?: string): string {
+  const key = categoryDisplayIcon(stored, name)
+  return FLUTTER_RENAMES[key] ?? key
+}
+
+/** 未选图标的新分类随预览保存。编辑已有分类时保留原值，避免把展示兜底写回。 */
+export function categoryIconForSave(form: Pick<CategoryForm, 'name' | 'icon' | 'icon_type' | 'editingId'>): string | null {
+  if (form.editingId || form.icon || (form.icon_type && form.icon_type !== 'material')) {
+    return form.icon || null
+  }
+  return suggestedCategoryIcon(form.name) ?? null
+}
+
+export const MATERIAL_SYMBOLS_SUBSET: readonly string[] = Object.freeze([...KNOWN_NAMES])
 
 /**
  * 生成 Google Fonts CSS URL(Material Symbols Outlined,子集化)。

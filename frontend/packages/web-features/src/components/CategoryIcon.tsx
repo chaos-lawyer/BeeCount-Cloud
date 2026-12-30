@@ -42,7 +42,7 @@ function useSymbolFont() {
  * 2. `iconType='custom'` + URL/data URI → 直接当 <img>
  * 3. 其他(material)→ Material Symbols Outlined 字体 ligature 渲染
  *
- * 字体通过 `index.html` 里的 Google Fonts CSS 子集化加载(见 categoryIconMap.ts)。
+ * 使用应用内置的 Material Symbols 字体子集，离线也能展示。
  * 字体未就绪时优先显示分类首字。
  */
 export function CategoryIcon({
@@ -136,7 +136,7 @@ export function CategoryIcon({
     )
   }
 
-  const name = resolveMaterialIconName(normalized)
+  const name = resolveMaterialIconName(normalized, kind === 'material' ? fallbackLabel : undefined)
   return (
     <span
       aria-hidden

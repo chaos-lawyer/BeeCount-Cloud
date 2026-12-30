@@ -11,15 +11,12 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="蜜蜂记账" />
     <link rel="apple-touch-icon" href="/branding/favicon-216.png" />
-    <!-- Material Symbols Outlined:分类图标靠它 ligature 渲染。已本地自托管
-         子集化 WOFF2(~30KB)到 /fonts/material-symbols-outlined.woff2,彻底消除
-         外网 Google Fonts 阻塞。若更新 categoryIconMap.ts 的 MATERIAL_SYMBOLS_SUBSET,
-         请同步重新生成该 WOFF2 文件。 -->
+    <!-- 与 styles.css 使用同一份本地字体。Vite 按内容生成 URL，避免旧缓存缺少新增图标。 -->
     <link
       rel="preload"
       as="font"
       type="font/woff2"
-      href="/fonts/material-symbols-outlined.woff2"
+      href="/src/fonts/material-symbols-outlined.woff2"
       crossorigin
     />
     <title>蜜蜂记账 · Web</title>

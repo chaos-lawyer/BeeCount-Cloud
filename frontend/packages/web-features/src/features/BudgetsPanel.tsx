@@ -575,6 +575,7 @@ function BudgetCard({
             ) : (
               <CategoryIcon
                 icon={category?.icon}
+                fallbackLabel={title}
                 iconType={category?.icon_type || 'material'}
                 iconCloudFileId={category?.icon_cloud_file_id || null}
                 iconPreviewUrlByFileId={iconPreviewUrlByFileId}

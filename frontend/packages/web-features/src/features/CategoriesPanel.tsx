@@ -24,7 +24,8 @@ import { ChevronDown } from 'lucide-react'
 import { ResourceCardMenu } from '../components/ResourceCardMenu'
 import { CategoryIcon } from '../components/CategoryIcon'
 import { CategoryPickerDialog } from '../components/CategoryPickerDialog'
-import { getIconGroupsByKind, type CategoryIconItem } from '../lib/categoryIconGroups'
+import { categoryDisplayIcon } from '../lib/categoryIconMap'
+import { getIconGroupsByKind, searchCategoryIcons, type CategoryIconItem } from '../lib/categoryIconGroups'
 import { useSingleFlight } from '../lib/singleFlight'
 import type { CategoryForm } from '../forms'
 import { categoryParent, groupCategories } from '../lib/categoryHierarchy'
@@ -77,11 +78,7 @@ type CardBodyProps = {
   showCreatorColumn: boolean
   /** 按 category.id 查询的笔数。card 上展示笔数 badge,跟 mobile 对齐。 */
   txCountById?: Record<string, number>
-  renderIcon: (
-    icon: string | null | undefined,
-    iconType: string | null | undefined,
-    iconCloudFileId?: string | null
-  ) => ReactNode
+  renderIcon: RenderIcon
 }
 
 type RenderIcon = (
@@ -548,20 +545,7 @@ function CategoriesCardBody({
   )
 }
 
-/**
- * 分类图标选择器。
- *
- * 跟 app 端 `lib/pages/category/icon_picker_page.dart` 行为一致:
- * - 按当前 `kind`(支出 / 收入)拿到分组(`getIconGroupsByKind`),组里都是
- *   app 已经在用的图标(8 组支出 + 4 组收入,≈70 个),所有 key 都在
- *   categoryIconMap.ts 的 KNOWN_NAMES / FLUTTER_RENAMES 里有定义,Material
- *   Symbols 字体一定能渲出来,不会再出现"图标渲成字面文字"的乱码。
- * - 顶部 group tabs(餐饮/出行/购物...)切换。
- * - 搜索框:有内容时切换为"跨组按 key 模糊匹配"的扁平结果(label 也参与匹配)。
- * - 选中后 onSelect 写回 form.icon 并关闭;stored 值保持跟 app 端 stored 值
- *   一致(例如"part_time" 这种 FLUTTER_RENAMES 的 key,保存的是 part_time
- *   不是 schedule,跨端解释靠 resolveMaterialIconName)。
- */
+/** 选择器始终保存 Flutter 存储键，字体别名只在展示时解析。 */
 function IconPickerDialog({
   open,
   kind,
@@ -584,40 +568,16 @@ function IconPickerDialog({
   useEffect(() => {
     if (!open) {
       setQuery('')
-      setActiveGroupIdx(0)
+      return
     }
-  }, [open])
-
-  // kind 改了重置选中 tab,避免上次留下的索引超出新 group 长度
-  useEffect(() => {
-    setActiveGroupIdx(0)
-  }, [kind])
+    const index = groups.findIndex(group => group.icons.some(item => item.key === currentIcon))
+    setActiveGroupIdx(Math.max(0, index))
+  }, [open, groups, currentIcon])
 
   const isSearching = query.trim().length > 0
-
-  // 搜索:跨组按 key 包含 / label 包含 模糊匹配
-  const searchResults = useMemo<CategoryIconItem[]>(() => {
-    const q = query.trim().toLowerCase()
-    if (!q) return []
-    const seen = new Set<string>()
-    const out: CategoryIconItem[] = []
-    for (const group of groups) {
-      for (const item of group.icons) {
-        if (seen.has(item.key)) continue
-        const matchKey = item.key.toLowerCase().includes(q)
-        const matchLabel = item.label.toLowerCase().includes(q)
-        if (matchKey || matchLabel) {
-          seen.add(item.key)
-          out.push(item)
-        }
-      }
-    }
-    return out
-  }, [groups, query])
-
-  const visibleIcons: CategoryIconItem[] = isSearching
-    ? searchResults
-    : groups[Math.min(activeGroupIdx, groups.length - 1)]?.icons ?? []
+  const visibleIcons = isSearching
+    ? searchCategoryIcons(kind, query)
+    : groups[activeGroupIdx]?.icons ?? []
 
   const renderItem = (item: CategoryIconItem) => {
     const isSelected =
@@ -628,6 +588,7 @@ function IconPickerDialog({
         type="button"
         title={item.key}
         aria-label={item.label}
+        aria-pressed={isSelected}
         onClick={() => {
           onSelect(item.key)
           onClose()
@@ -745,7 +706,7 @@ type CategoriesPanelProps = {
  * - 父子层级:选了"父分类"自动 level=2,清空则 level=1。隐藏 level/sort 文本输
  *   入,避免用户填错。父分类候选按当前 kind 过滤、只列已存在的 level=1。
  * - 同 kind 同名前端查重(workspace 维度,server 兜底)
- * - 图标用 Material Symbols 网格选择器替代裸文本输入,~290 个图标 + 搜索;
+ * - 图标用 Material Symbols 网格选择器，支持搜索；
  *   custom 模式仍走文件上传走 cloud attachment
  * - 编辑模式打开**所有字段**(原版只允许改名)
  */
@@ -777,6 +738,7 @@ export function CategoriesPanel({
     if (onDialogOpenChange) onDialogOpenChange(next)
     else setInternalOpen(next)
   }
+  const previewIcon = categoryDisplayIcon(form.icon, form.name)
   const [iconPickerOpen, setIconPickerOpen] = useState(false)
   const [parentPickerOpen, setParentPickerOpen] = useState(false)
   const [sortMode, setSortMode] = useState(false)
@@ -1043,6 +1005,7 @@ export function CategoriesPanel({
                         selectedParentRow.icon,
                         selectedParentRow.icon_type,
                         selectedParentRow.icon_cloud_file_id,
+                        selectedParentRow.name,
                       )}
                     </span>
                   ) : null}
@@ -1080,10 +1043,10 @@ export function CategoriesPanel({
                   className="flex h-10 w-full items-center gap-2 rounded-md border border-input bg-muted px-3 py-2 text-left text-sm shadow-sm transition-colors hover:bg-accent/40"
                 >
                   <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary/15">
-                    {renderIcon(form.icon || 'category', 'material')}
+                    {renderIcon(previewIcon, 'material', null, form.name)}
                   </span>
                   <span className="flex-1 truncate font-mono text-xs text-muted-foreground">
-                    {form.icon || t('categories.iconPicker.choose')}
+                    {previewIcon === 'category' ? t('categories.iconPicker.choose') : previewIcon}
                   </span>
                   <span className="text-xs text-muted-foreground opacity-60">▾</span>
                 </button>
@@ -1141,7 +1104,7 @@ export function CategoriesPanel({
               <Label>{t('categories.preview')}</Label>
               <div className="flex items-center gap-2 rounded-md border border-border/70 bg-muted/40 px-3 py-2">
                 <div className="flex h-9 w-9 items-center justify-center rounded-md bg-primary/10">
-                  {renderIcon(form.icon || 'category', form.icon_type, form.icon_cloud_file_id)}
+                  {renderIcon(form.icon, form.icon_type, form.icon_cloud_file_id, form.name)}
                 </div>
                 <span className="text-sm font-medium">
                   {form.name.trim() || t('categories.placeholder.name')}
@@ -1178,7 +1141,7 @@ export function CategoriesPanel({
       <IconPickerDialog
         open={iconPickerOpen}
         kind={form.kind}
-        currentIcon={form.icon}
+        currentIcon={previewIcon === 'category' && !form.icon ? undefined : previewIcon}
         onClose={() => setIconPickerOpen(false)}
         onSelect={(icon) => onFormChange({ ...form, icon, icon_type: 'material' })}
       />
