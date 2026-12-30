@@ -208,21 +208,32 @@ function LedgerCard({ ledger, isActive, roleLabel, onEdit, onDelete, onImport, o
 
   return (
     <div
-      className={`group relative overflow-hidden rounded-[14px] border text-left transition hover:-translate-y-0.5 hover:shadow-lg ${
+      className={`group relative overflow-hidden rounded-[14px] border bg-card text-left shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md ${
         isActive
-          ? 'border-primary/60 shadow-md ring-1 ring-primary/20'
-          : 'border-border/60'
+          ? 'border-primary/60 shadow-md ring-2 ring-primary/20'
+          : 'border-border/65 hover:border-primary/35'
       }`}
     >
       <button type="button" aria-label={`${editLabel} · ${ledger.ledger_name}`} onClick={onEdit}
         className="absolute inset-0 z-10 rounded-[inherit] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" />
       <div className={`absolute inset-x-0 top-0 h-1 ${accent.solid}`} />
+      <div
+        className="pointer-events-none absolute inset-x-0 top-1 h-px bg-gradient-to-r from-transparent via-foreground/10 to-transparent"
+        aria-hidden
+      />
+      {/* 右下角极淡首字母水印 */}
+      <span
+        className={`pointer-events-none absolute -bottom-4 -right-1 select-none text-[84px] font-black leading-none opacity-[0.045] transition-transform duration-300 group-hover:scale-105 ${accent.text}`}
+        aria-hidden
+      >
+        {initial}
+      </span>
 
       <div
-        className={`flex items-start gap-3 bg-gradient-to-br px-4 pb-3 pt-4 ${accent.bg}`}
+        className={`relative flex items-start gap-3 bg-gradient-to-br px-4 pb-3 pt-4 ${accent.bg}`}
       >
         <div
-          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg font-bold text-white shadow-sm ${icon ? 'bg-background' : accent.solid}`}
+          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg font-bold text-white shadow-sm ring-1 ring-black/5 ${icon ? 'bg-background' : accent.solid}`}
           aria-hidden
         >
           {icon ? <AccountGroupIcon icon={icon} size={32} /> : initial}
@@ -230,24 +241,29 @@ function LedgerCard({ ledger, isActive, roleLabel, onEdit, onDelete, onImport, o
         <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
-              <div className="truncate text-sm font-semibold">
-                {ledger.ledger_name || '—'}
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-sm font-semibold">
+                  {ledger.ledger_name || '—'}
+                </span>
+                {isActive ? (
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-primary shadow-[0_0_8px_hsl(var(--primary)/0.75)]" aria-hidden />
+                ) : null}
               </div>
               <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px]">
-                <span className="rounded bg-background/80 px-1.5 py-0.5 font-mono text-muted-foreground">
+                <span className="rounded-md bg-background/80 px-1.5 py-0.5 font-mono text-muted-foreground shadow-sm">
                   {ledger.currency}
                 </span>
                 <span className="text-muted-foreground">·</span>
                 <span className={`font-medium ${accent.text}`}>{roleLabel}</span>
                 {ledger.is_shared ? (
-                  <span className="inline-flex items-center gap-0.5 rounded bg-primary/15 px-1.5 py-0.5 text-primary">
+                  <span className="inline-flex items-center gap-0.5 rounded-md bg-primary/15 px-1.5 py-0.5 text-primary">
                     <Users className="h-2.5 w-2.5" />
                     {ledger.member_count || 1}
                   </span>
                 ) : null}
               </div>
             </div>
-            <div className="pointer-events-none relative z-20 flex shrink-0 items-center gap-1">
+            <div className="pointer-events-none relative z-20 flex shrink-0 items-center gap-0.5 rounded-lg border border-border/60 bg-background/80 p-0.5 shadow-sm backdrop-blur-md">
               <span aria-hidden className="inline-flex items-center gap-1 px-1.5 text-xs text-muted-foreground group-hover:text-primary">
                 {owner ? (
                   <><Pencil size={13} /><span className="hidden min-[380px]:inline">{t('common.edit')}</span></>

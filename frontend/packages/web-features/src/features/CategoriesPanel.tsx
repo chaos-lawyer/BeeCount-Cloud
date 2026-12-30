@@ -196,8 +196,10 @@ function ManageCategoryCell({
         onClick={interactive ? onActivate : undefined}
       >
         <span
-          className={`flex shrink-0 ${circleSize} items-center justify-center rounded-full transition-colors ${
-            expanded ? 'bg-primary/15' : 'bg-muted/60 group-hover:bg-primary/10'
+          className={`flex shrink-0 ${circleSize} items-center justify-center rounded-full shadow-sm ring-1 transition-all duration-200 ${
+            expanded
+              ? 'bg-primary/15 ring-2 ring-primary/50'
+              : 'bg-muted/70 ring-border/50 group-hover:scale-105 group-hover:bg-primary/10 group-hover:ring-primary/30'
           }`}
           aria-hidden
         >

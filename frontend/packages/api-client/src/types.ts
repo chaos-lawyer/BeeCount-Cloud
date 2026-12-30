@@ -140,6 +140,8 @@ export type ProfileMe = {
   ai_config?: Record<string, any> | null
   /** 主币种(本位币),资产折算目标。mobile prefs `baseCurrency` 同步而来。 */
   primary_currency?: string | null
+  /** 当前用户是否为实例管理员（用于避免前端启动时额外发 /admin/users 探测请求）。 */
+  is_admin?: boolean
 }
 
 export type WriteCommitMeta = {

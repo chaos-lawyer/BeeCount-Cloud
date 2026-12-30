@@ -378,13 +378,26 @@ export function TransactionsPage() {
   // 只取一次初值(search param 同步由 App 内部 setListQuery 自己走),避免
   // 每次 listQuery 改都跟 URL 双向拉扯。
   const [searchParams, setSearchParams] = useSearchParams()
-  const [listQuery, setListQueryRaw] = useState(() => searchParams.get('q') || '')
+  const initialSearchQ = searchParams.get('q') || ''
+  const [listQuery, setListQueryRaw] = useState(() => initialSearchQ)
+  const [searchInput, setSearchInput] = useState(() => initialSearchQ)
+  const searchComposingRef = useRef(false)
   const setListQuery = useCallback(
     (next: string) => {
+      setSearchInput(next)
       setListQueryRaw(next)
     },
     []
   )
+  // 输入防抖(220ms):避免每敲一个字符都发后端检索请求,IME 中文合成期间不触发。
+  useEffect(() => {
+    if (searchComposingRef.current) return
+    if (searchInput === listQuery) return
+    const timer = window.setTimeout(() => {
+      setListQueryRaw(searchInput)
+    }, 220)
+    return () => window.clearTimeout(timer)
+  }, [searchInput, listQuery])
   // URL → state 同步:CmdK / 其它入口 navigate 到 `?q=xxx` 时,如果当前页
   // 已挂载(useState 初值不会重跑),需要在这里把 URL 的 q 写入 listQuery,
   // 否则搜索结果对了但输入框还是空的(用户感知就是"搜索框没填上")。
@@ -393,6 +406,7 @@ export function TransactionsPage() {
   useEffect(() => {
     const urlQ = searchParams.get('q')
     if (urlQ && urlQ !== listQuery) {
+      setSearchInput(urlQ)
       setListQueryRaw(urlQ)
     }
     const category = categoryFilterFromUrl(searchParams)
@@ -468,14 +482,19 @@ export function TransactionsPage() {
     selectionMode,
   ])
   const txRequest = useRef({ scope: txReadScope, sequence: 0 })
+  const txAbortRef = useRef<AbortController | null>(null)
   txRequest.current.scope = txReadScope
   const [txResult, setTxResult] = usePageCache<{
     scope: string
+    ledgerId: string
     items: ReadTransaction[]
     total: number
   } | null>(`transactions:${activeLedgerId || '__none__'}:result`, null)
-  const transactions = txResult?.scope === txReadScope ? txResult.items : []
-  const txTotal = txResult?.scope === txReadScope ? txResult.total : 0
+  // 同一账本内翻页/搜索期间保留上一帧列表(keepPreviousData),避免输入或翻页时瞬间清空闪烁。
+  const txResultMatchesLedger =
+    txResult != null && (txResult.ledgerId === undefined || txResult.ledgerId === (activeLedgerId || ''))
+  const transactions = txResultMatchesLedger ? txResult.items : []
+  const txTotal = txResultMatchesLedger ? txResult.total : 0
   const [txFilterOpen, setTxFilterOpen] = useState(false)
   // filter dialog 内嵌的 category / tag picker。这两个 dialog 跟 filter dialog
   // 同级渲染(filter dialog z-index 之外),避免嵌套 dialog 导致 portal 抖动。
@@ -684,21 +703,33 @@ export function TransactionsPage() {
       // An earlier navigation or refresh callback can resume after the active filters change.
       if (txRequest.current.scope !== txReadScope) return
       const sequence = ++txRequest.current.sequence
-      const [txPageResult, accountRows, categoryRows, tagRows] = await Promise.all([
-        fetchWorkspaceTransactions(token, {
+      txAbortRef.current?.abort()
+      const controller = new AbortController()
+      txAbortRef.current = controller
+      let txPageResult
+      try {
+        txPageResult = await fetchWorkspaceTransactions(token, {
           ledgerId: ledgerId || undefined,
           ...transactionQuery(txFilterApplied, listQuery, txUserId),
           // Batch actions must select real IDs, never a group representative.
           groupReimbursements: !selectionMode,
           limit: txPageSize,
-          offset: (txPage - 1) * txPageSize
-        }),
-        fetchWorkspaceAccounts(token, { userId: txUserId, limit: 500 }),
-        fetchWorkspaceCategories(token, { userId: txUserId, limit: 500 }),
-        fetchWorkspaceTags(token, { userId: txUserId, limit: 500 })
-      ])
+          offset: (txPage - 1) * txPageSize,
+          signal: controller.signal
+        })
+      } catch (err) {
+        if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+          return
+        }
+        throw err
+      }
       if (txRequest.current.scope !== txReadScope || txRequest.current.sequence !== sequence) return
-      setTxResult({ scope: txReadScope, items: txPageResult.items, total: txPageResult.total })
+      setTxResult({
+        scope: txReadScope,
+        ledgerId: ledgerId || '',
+        items: txPageResult.items,
+        total: txPageResult.total
+      })
       if (txPageResult.total > 0 && txPage > 1 && txPageResult.items.length === 0) {
         const lastPage = Math.max(1, Math.ceil(txPageResult.total / txPageSize))
         if (lastPage !== txPage) {
@@ -706,9 +737,6 @@ export function TransactionsPage() {
           return
         }
       }
-      setAccounts(accountRows)
-      setCategories(categoryRows)
-      setTags(tagRows)
       return
     }
 
@@ -797,23 +825,12 @@ export function TransactionsPage() {
     ])
   }
 
+  // 首次挂载不再单独调用 refreshCurrent()，避免与下方 filter/page effect 重复拉取交易。
   useEffect(() => {
-    let cancelled = false
-    const run = async () => {
-      try {
-        await refreshCurrent()
-      } catch (err) {
-        if (!cancelled) {
-          handleTopLevelLoadError(err)
-        }
-      }
-    }
-    void run()
     return () => {
-      cancelled = true
+      txAbortRef.current?.abort()
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [route.section, route.ledgerId])
+  }, [])
 
 
   // profileMe 初次拉取已由 AppShell 负责,这里只在 isAdmin 解析完后
@@ -1062,6 +1079,10 @@ export function TransactionsPage() {
       setTxDictionaryAccounts(accountRows)
       setTxDictionaryCategories({ userId: targetUserId, rows: categoryRows })
       setTxDictionaryTags(tagRows)
+      // 与筛选器共用同一份字典，避免每次检索/翻页重复拉 accounts/categories/tags。
+      setAccounts(accountRows)
+      setCategories(categoryRows)
+      setTags(tagRows)
     } finally {
       if (!cancelled()) setTxDictionaryLoading(false)
     }
@@ -1457,7 +1478,7 @@ export function TransactionsPage() {
 
   // ──────────────── 批量选择 ────────────────
   // Pagination/search may hide rows, but never alter their identity, amount or revision.
-  const scopeReady = txResult?.scope === txReadScope
+  const scopeReady = txResult?.scope === txReadScope && searchInput === listQuery
   const selection = useMemo(() => selectionSnapshot(selectedRows, transactions), [selectedRows, transactions])
   const allVisibleSelected = transactions.length > 0 && transactions.every(row => selectedRows.has(row.id))
   const selectionCurrency = ledgers.find(ledger => ledger.ledger_id === activeLedgerId)?.currency || 'CNY'
@@ -1644,8 +1665,20 @@ export function TransactionsPage() {
                     className="h-9 min-w-0 w-full bg-card pl-9"
                     aria-label={t('txViews.search')}
                     placeholder={t('txViews.search')}
-                    value={listQuery}
-                    onChange={(event) => setListQuery(event.target.value)}
+                    value={searchInput}
+                    onCompositionStart={() => {
+                      searchComposingRef.current = true
+                    }}
+                    onCompositionEnd={(event) => {
+                      searchComposingRef.current = false
+                      setSearchInput(event.currentTarget.value)
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        setListQueryRaw(event.currentTarget.value)
+                      }
+                    }}
+                    onChange={(event) => setSearchInput(event.target.value)}
                   />
                 </div>
                 <Button type="button" size="sm" variant="outline" aria-label={t('shell.filter.title')}

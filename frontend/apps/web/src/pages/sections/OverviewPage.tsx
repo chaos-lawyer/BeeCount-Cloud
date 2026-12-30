@@ -2,12 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import {
-  fetchSharedResources,
-  fetchWorkspaceAccounts,
-  fetchWorkspaceAnalytics,
-  fetchWorkspaceCategories,
-  fetchWorkspaceLedgerCounts,
-  fetchWorkspaceTags,
+  fetchWorkspaceOverview,
   type ReadBudget,
   type WorkspaceAccount,
   type WorkspaceAnalytics,
@@ -15,7 +10,7 @@ import {
   type WorkspaceLedgerCounts,
   type WorkspaceTag,
 } from '@beecount/api-client'
-import { fetchBudgetsWithUsage, periodLabel, type BudgetUsage } from '@beecount/web-features'
+import { periodLabel, type BudgetUsage } from '@beecount/web-features'
 
 import { OverviewSection } from '../../components/sections/OverviewSection'
 import { useAuth } from '../../context/AuthContext'
@@ -23,7 +18,6 @@ import { useLedgers } from '../../context/LedgersContext'
 import { usePageCache } from '../../context/PageDataCacheContext'
 import { useSyncRefresh } from '../../context/SyncSocketContext'
 import { setAppBadge } from '../../lib/pwa-badge'
-import { sharedCategoryToReadCategory } from '../../lib/shared-ledger-mappers'
 import { dispatchOpenDetailCategory } from '../../lib/txDialogEvents'
 
 /**
@@ -106,162 +100,57 @@ export function OverviewPage() {
     Record<string, BudgetUsage>
   >(`overview:${bucket}:budgetUsage`, {})
 
-  const loadAccountsAndTags = useCallback(async () => {
-    if (!activeLedgerId) return
-    try {
-      const [a, globalAccounts, tg] = await Promise.all([
-        fetchWorkspaceAccounts(token, { ledgerId: activeLedgerId, limit: 500 }),
-        fetchWorkspaceAccounts(token, { limit: 500 }),
-        fetchWorkspaceTags(token, { ledgerId: activeLedgerId, limit: 500 }),
-      ])
-      const balances = new Map(globalAccounts.map((row) => [row.id, row]))
-      setAccounts(a.flatMap((row) => {
-        const full = balances.get(row.id)
-        return full ? [{ ...row, balance: full.balance, currency: full.currency }] : []
-      }))
-      setTags(tg)
-    } catch {
-      // dashboard 静默降级
-    }
-  }, [today, token, activeLedgerId])
-
-  const loadCategories = useCallback(async () => {
-    if (!activeLedgerId) {
-      setCategories([])
-      return
-    }
-    try {
-      const rows = currentLedger?.is_shared
-        ? ((await fetchSharedResources(token, activeLedgerId)).categories.map(
-            sharedCategoryToReadCategory,
-          ) as unknown as WorkspaceCategory[])
-        : await fetchWorkspaceCategories(token, {
-            ledgerId: activeLedgerId,
-            limit: 500,
-          })
-      setCategories(rows)
-    } catch {
-      // 静默降级:Top 卡片点击拿不到 detail 时回退到 jump-to-tx-page,
-      // 跟没装这个功能等价。
-      setCategories([])
-    }
-    // setCategories 是 usePageCache 稳定 setter
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [today, token, activeLedgerId, currentLedger?.is_shared])
-
-  const loadBudgets = useCallback(async () => {
-    if (!activeLedgerId) {
-      setBudgets([])
-      setBudgetUsageById({})
-      return
-    }
-    try {
-      const { budgets: b, usageById } = await fetchBudgetsWithUsage(
-        token,
-        activeLedgerId,
-      )
-      setBudgets(b)
-      setBudgetUsageById(usageById)
-    } catch {
-      // 静默降级 — 预算面板空时整卡片不显示,失败也走同分支
-      setBudgets([])
-      setBudgetUsageById({})
-    }
-    // setBudgets / setBudgetUsageById 是 usePageCache 返回的稳定 setter
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [today, token, activeLedgerId])
-
-  const loadAnalytics = useCallback(async () => {
+  const loadOverview = useCallback(async (signal?: AbortSignal) => {
     const now = new Date()
     const msd = Math.max(1, Math.min(28, currentLedger?.month_start_day ?? 1))
     const currentPeriod = periodLabel(now, msd)
     const tzOffsetMinutes = -now.getTimezoneOffset()
-    // allSettled:单个请求失败时其它请求的数据依然 set。
-    const results = await Promise.allSettled([
-      fetchWorkspaceAnalytics(token, {
-        scope: 'year',
-        metric: 'expense',
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined
+    try {
+      const data = await fetchWorkspaceOverview(token, {
         ledgerId: activeLedgerId || undefined,
-        tzOffsetMinutes,
-      }),
-      fetchWorkspaceAnalytics(token, {
-        scope: 'year',
-        metric: 'income',
-        ledgerId: activeLedgerId || undefined,
-        tzOffsetMinutes,
-      }),
-      fetchWorkspaceAnalytics(token, {
-        scope: 'month',
-        metric: 'expense',
         period: currentPeriod,
-        ledgerId: activeLedgerId || undefined,
         tzOffsetMinutes,
-      }),
-      fetchWorkspaceAnalytics(token, {
-        scope: 'all',
-        metric: 'expense',
-        ledgerId: activeLedgerId || undefined,
-        tzOffsetMinutes,
-      }),
-      fetchWorkspaceLedgerCounts(token, {
-        ledgerId: activeLedgerId || undefined,
-      }),
-    ])
-    const [rYearExpense, rYearIncome, rMonthly, rAll, rCounts] = results
-    if (rYearExpense.status === 'fulfilled') {
-      setAnalyticsData(rYearExpense.value)
-      setCurrentYearSummary(rYearExpense.value.summary)
-      setCurrentYearSeries(rYearExpense.value.series || [])
-    }
-    if (rYearIncome.status === 'fulfilled') {
-      setAnalyticsIncomeRanks(rYearIncome.value.category_ranks || [])
-    }
-    if (rMonthly.status === 'fulfilled') {
-      setCurrentMonthSummary(rMonthly.value.summary)
-      setCurrentMonthSeries(rMonthly.value.series || [])
-      setCurrentMonthCategoryRanks(rMonthly.value.category_ranks || [])
-    }
-    if (rAll.status === 'fulfilled') {
-      setAllTimeSummary(rAll.value.summary)
-      setAllTimeSeries(rAll.value.series || [])
-    }
-    if (rCounts.status === 'fulfilled') {
-      setLedgerCounts(rCounts.value)
-    } else if (rYearExpense.status === 'fulfilled') {
-      // fallback:rCounts 失败时用 analytics summary 凑出 counts
-      const s = rYearExpense.value.summary
-      setLedgerCounts({
-        tx_count: s?.transaction_count ?? 0,
-        days_since_first_tx: s?.distinct_days ?? 0,
-        distinct_days: s?.distinct_days ?? 0,
-        first_tx_at: s?.first_tx_at ?? null,
+        timeZone,
+        signal,
       })
+      if (signal?.aborted) return
+      setAnalyticsData(data.year_expense)
+      setCurrentYearSummary(data.year_expense.summary)
+      setCurrentYearSeries(data.year_expense.series || [])
+      setAnalyticsIncomeRanks(data.year_income.category_ranks || [])
+      setCurrentMonthSummary(data.month_expense.summary)
+      setCurrentMonthSeries(data.month_expense.series || [])
+      setCurrentMonthCategoryRanks(data.month_expense.category_ranks || [])
+      setAllTimeSummary(data.all_expense.summary)
+      setAllTimeSeries(data.all_expense.series || [])
+      setLedgerCounts(data.ledger_counts)
+      setAccounts(data.accounts)
+      setTags(data.tags)
+      setCategories(data.categories)
+      setBudgets(data.budgets)
+      const usageMap: Record<string, BudgetUsage> = {}
+      for (const it of data.budget_usage?.items || []) {
+        usageMap[it.budget_id] = { used: it.used }
+      }
+      setBudgetUsageById(usageMap)
+    } catch (err) {
+      if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) return
+      // dashboard 静默降级
     }
-  }, [today, token, activeLedgerId, currentLedger])
+    // set* 为 usePageCache 稳定 setter
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [today, token, activeLedgerId, currentLedger?.month_start_day])
 
   useEffect(() => {
-    void loadAccountsAndTags()
-  }, [loadAccountsAndTags])
+    const controller = new AbortController()
+    void loadOverview(controller.signal)
+    return () => controller.abort()
+  }, [loadOverview])
 
-  useEffect(() => {
-    void loadAnalytics()
-  }, [loadAnalytics])
-
-  useEffect(() => {
-    void loadBudgets()
-  }, [loadBudgets])
-
-  useEffect(() => {
-    void loadCategories()
-  }, [loadCategories])
-
-  // mobile 端或其它 tab 写入后 WS / poller 推事件时重拉 analytics + 账户 +
-  // 标签 + 预算。budget 跟随 tx 变化(used 是 tx 累加)。
+  // mobile 端或其它 tab 写入后 WS / poller 推事件时单次刷新聚合数据。
   useSyncRefresh(() => {
-    void loadAnalytics()
-    void loadAccountsAndTags()
-    void loadBudgets()
-    void loadCategories()
+    void loadOverview()
   })
 
   // 把 Top 卡片的点击事件优先按 category_id 反查成 WorkspaceCategory 后弹详情;

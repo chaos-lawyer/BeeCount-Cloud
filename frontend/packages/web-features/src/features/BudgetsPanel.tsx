@@ -263,30 +263,34 @@ export function BudgetsPanel({
               <span aria-hidden className="relative h-6 w-11 shrink-0 rounded-full bg-muted-foreground/40 after:absolute after:left-0.5 after:top-0.5 after:size-5 after:rounded-full after:bg-white after:shadow-sm after:transition-transform peer-checked:bg-primary peer-checked:after:translate-x-5 peer-focus-visible:ring-2 peer-focus-visible:ring-ring" />
             </label>
           ) : null}
-          {/* category 预算列表 */}
-          {budgets
-            .filter((b) => b.type === 'category')
-            .map((b) => {
-              const cat = b.category_id
-                ? categories.find((c) => c.id === b.category_id)
-                : null
-              return (
-                <BudgetCard
-                  key={b.id}
-                  budget={b}
-                  hideAmounts={hideAmounts}
-                  category={cat || null}
-                  highlighted={b.id === highlightId}
-                  used={usageById[b.id]?.used}
-                  currency={currency}
-                  iconPreviewUrlByFileId={iconPreviewUrlByFileId}
-                  summary={null}
-                  canManage={canManage}
-                  onEdit={() => handleOpenEdit(b)}
-                  onDelete={() => setPendingDelete(b)}
-                />
-              )
-            })}
+          {/* category 预算列表：桌面端 2~3 列响应式卡片网格 */}
+          {budgets.some((b) => b.type === 'category') ? (
+            <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,17rem),1fr))]">
+              {budgets
+                .filter((b) => b.type === 'category')
+                .map((b) => {
+                  const cat = b.category_id
+                    ? categories.find((c) => c.id === b.category_id)
+                    : null
+                  return (
+                    <BudgetCard
+                      key={b.id}
+                      budget={b}
+                      hideAmounts={hideAmounts}
+                      category={cat || null}
+                      highlighted={b.id === highlightId}
+                      used={usageById[b.id]?.used}
+                      currency={currency}
+                      iconPreviewUrlByFileId={iconPreviewUrlByFileId}
+                      summary={null}
+                      canManage={canManage}
+                      onEdit={() => handleOpenEdit(b)}
+                      onDelete={() => setPendingDelete(b)}
+                    />
+                  )
+                })}
+            </div>
+          ) : null}
         </div>
       )}
 
@@ -548,102 +552,151 @@ function BudgetCard({
     ? t('budgets.label.allLedger')
     : category?.name || budget.category_name || t('budgets.label.unknownCategory')
 
+  const pct = used != null && budget.amount > 0 ? Math.round((used / budget.amount) * 100) : null
+
   return (
-    <div id={'budget-' + budget.id} tabIndex={-1}
-      className={`min-w-0 scroll-mt-28 rounded-xl ${isTotal ? 'bg-muted/40 p-4' : 'border border-border p-3.5'} ${highlighted ? 'ring-2 ring-primary' : ''}`}>
-      <div className="flex items-start gap-3">
-        <span
-          aria-hidden
-          className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
-        >
-          {isTotal ? (
-            <Wallet aria-hidden size={24} />
-          ) : (
-            <CategoryIcon
-              icon={category?.icon}
-              iconType={category?.icon_type || 'material'}
-              iconCloudFileId={category?.icon_cloud_file_id || null}
-              iconPreviewUrlByFileId={iconPreviewUrlByFileId}
-              size={24}
-            />
-          )}
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <span className="truncate text-sm font-semibold">{title}</span>
-            {!budget.enabled ? (
-              <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                {t('budgets.disabled')}
-              </span>
+    <div
+      id={'budget-' + budget.id}
+      tabIndex={-1}
+      className={`flex min-w-0 scroll-mt-28 flex-col justify-between rounded-xl ${
+        isTotal ? 'bg-muted/40 p-4' : 'border border-border p-3.5'
+      } ${highlighted ? 'ring-2 ring-primary' : ''}`}
+    >
+      <div className="relative">
+        <div className="flex items-start gap-3">
+          <span
+            aria-hidden
+            className={`flex shrink-0 items-center justify-center rounded-lg ${
+              isTotal ? 'size-10 bg-primary/10 text-primary' : 'size-9 bg-muted text-primary'
+            }`}
+          >
+            {isTotal ? (
+              <Wallet aria-hidden size={24} />
+            ) : (
+              <CategoryIcon
+                icon={category?.icon}
+                iconType={category?.icon_type || 'material'}
+                iconCloudFileId={category?.icon_cloud_file_id || null}
+                iconPreviewUrlByFileId={iconPreviewUrlByFileId}
+                size={22}
+              />
+            )}
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <span className={`truncate font-semibold ${isTotal ? 'text-base' : 'text-sm'}`}>{title}</span>
+              {!budget.enabled ? (
+                <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                  {t('budgets.disabled')}
+                </span>
+              ) : null}
+            </div>
+            <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              <span>{t('budgets.period.monthly')}</span>
+              {!hideAmounts && pct !== null ? (
+                <>
+                  <span aria-hidden>·</span>
+                  <span className={`font-medium tabular-nums ${ratio >= 1 ? 'text-rose-600 dark:text-rose-400' : ''}`}>
+                    {pct}%
+                  </span>
+                </>
+              ) : null}
+            </div>
+          </div>
+          <div className="shrink-0 text-right">
+            <Amount masked={hideAmounts} value={budget.amount} currency={currency} size={isTotal ? 'lg' : 'md'} bold tone="default" />
+          </div>
+        </div>
+
+        {used != null && remaining != null ? (
+          <>
+            {isTotal ? (
+              <div className="mt-4 flex flex-wrap items-baseline justify-between gap-2">
+                <div>
+                  <div className="text-xs font-medium text-muted-foreground">
+                    {t('budgets.remaining')}
+                  </div>
+                  <Amount
+                    masked={hideAmounts}
+                    value={remaining}
+                    currency={currency}
+                    size="2xl"
+                    bold
+                    showCurrency
+                    tone={remaining >= 0 ? 'default' : 'negative'}
+                    className="mt-0.5 block leading-tight tracking-tight"
+                  />
+                </div>
+                <div className="text-right text-xs text-muted-foreground">
+                  {t('budgets.used')}{' '}
+                  <Amount masked={hideAmounts} value={used} currency={currency} size="sm" bold tone="default" />
+                </div>
+              </div>
             ) : null}
+
+            {!hideAmounts && <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-border">
+              <div
+                className={`h-full rounded-full transition-[width] ${barColor}`}
+                style={{ width: `${Math.max(ratio > 0 ? 3 : 0, ratio * 100)}%` }}
+              />
+            </div>}
+
+            {!isTotal ? (
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                <span>
+                  {t('budgets.used')}{' '}
+                  <Amount masked={hideAmounts} value={used} currency={currency} size="sm" bold tone="default" />
+                </span>
+                <span>
+                  {t('budgets.remaining')}{' '}
+                  <Amount
+                    masked={hideAmounts}
+                    value={remaining}
+                    currency={currency}
+                    size="sm"
+                    bold
+                    tone={remaining >= 0 ? 'default' : 'negative'}
+                  />
+                </span>
+              </div>
+            ) : null}
+          </>
+        ) : (
+          <p role="status" className="mt-3 text-xs text-muted-foreground">{t('budgets.used')} —</p>
+        )}
+
+        {isTotal && summary?.reserved != null && summary.disposable != null ? (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-border/45 pt-2.5 text-xs text-muted-foreground">
+            <ReserveDetails hideAmounts={hideAmounts} total={summary.reserved} items={summary.items}
+              period={summary.period} currency={currency} />
+            <span>{t('budgets.disposable')}{' '}
+              <Amount masked={hideAmounts} value={summary.disposable} currency={currency} bold
+                tone={summary.disposable < 0 ? 'negative' : 'default'} />
+            </span>
           </div>
-          <div className="mt-0.5 text-[11px] text-muted-foreground">
-            {t('budgets.period.monthly')}
+        ) : null}
+        {isTotal && summary?.reserved === null ? (
+          <p role="status" className="mt-2 text-xs text-muted-foreground">{t('budgets.reserveUnavailable')}</p>
+        ) : null}
+        {isTotal && summary && summary.dailyAvailable !== null ? (
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-muted-foreground">
+              {t('budgets.daysRemaining').replace('{n}', String(summary.daysRemaining))}
+            </span>
+            <span className="font-medium">
+              {t('budgets.dailyAvailable')}{' '}
+              <Amount masked={hideAmounts} value={summary.dailyAvailable} currency={currency} size="sm" bold tone="default" />
+            </span>
           </div>
-        </div>
-        <div className="shrink-0 text-right">
-          <Amount masked={hideAmounts} value={budget.amount} currency={currency} size="md" bold tone="default" />
-        </div>
+        ) : null}
       </div>
-
-      {used != null && remaining != null ? <>
-      {!hideAmounts && <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-border">
-        <div
-          className={`h-full rounded-full transition-[width] ${barColor}`}
-          style={{ width: `${ratio * 100}%` }}
-        />
-      </div>}
-
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-        <span>
-          {t('budgets.used')}{' '}
-          <Amount masked={hideAmounts} value={used} currency={currency} size="sm" tone="default" />
-        </span>
-        <span>
-          {t('budgets.remaining')}{' '}
-          <Amount
-            masked={hideAmounts}
-            value={remaining}
-            currency={currency}
-            size="sm"
-            tone={remaining >= 0 ? 'default' : 'negative'}
-          />
-        </span>
-      </div>
-
-      </> : <p role="status" className="mt-2 text-xs text-muted-foreground">{t('budgets.used')} —</p>}
-
-      {isTotal && summary?.reserved != null && summary.disposable != null ? (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t pt-2 text-xs text-muted-foreground">
-          <ReserveDetails hideAmounts={hideAmounts} total={summary.reserved} items={summary.items}
-            period={summary.period} currency={currency} />
-          <span>{t('budgets.disposable')}{' '}
-            <Amount masked={hideAmounts} value={summary.disposable} currency={currency} bold
-              tone={summary.disposable < 0 ? 'negative' : 'default'} />
-          </span>
-        </div>
-      ) : null}
-      {isTotal && summary?.reserved === null ? (
-        <p role="status" className="mt-2 text-xs text-muted-foreground">{t('budgets.reserveUnavailable')}</p>
-      ) : null}
-      {isTotal && summary && summary.dailyAvailable !== null ? (
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="text-muted-foreground">
-            {t('budgets.daysRemaining').replace('{n}', String(summary.daysRemaining))}
-          </span>
-          <span className="font-medium">
-            {t('budgets.dailyAvailable')}{' '}
-            <Amount masked={hideAmounts} value={summary.dailyAvailable} currency={currency} size="sm" tone="default" />
-          </span>
-        </div>
-      ) : null}
 
       {/* 操作按钮 */}
-      <div className="mt-3 flex items-center justify-end gap-2">
-        <Button size="sm" variant="ghost" disabled={!canManage} onClick={onEdit}>
+      <div className="mt-2 flex items-center justify-end gap-1">
+        <Button size="sm" variant="ghost" className="h-8 px-2.5 text-xs" disabled={!canManage} onClick={onEdit}>
           {t('common.edit')}
         </Button>
-        <Button size="sm" variant="ghost" disabled={!canManage} onClick={onDelete}>
+        <Button size="sm" variant="ghost" className="h-8 px-2.5 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive" disabled={!canManage} onClick={onDelete}>
           {t('common.delete')}
         </Button>
       </div>

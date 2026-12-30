@@ -61,7 +61,11 @@ def _references(db: Session, ledger_id: str):
         tx.sync_id, tx.happened_at, tx.note, tx.category_name, tx.category_sync_id,
         tx.amount, tx.tx_type, tx.currency_code, tx.native_amount, tx.account_name,
     ).select_from(tx).join(entries, true()).where(
-        tx.ledger_id == ledger_id, field("fileName").is_not(None),
+        tx.ledger_id == ledger_id,
+        tx.attachments_json.is_not(None),
+        tx.attachments_json != "",
+        tx.attachments_json != "[]",
+        field("fileName").is_not(None),
     ).subquery()
 
 

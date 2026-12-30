@@ -35,9 +35,9 @@ function Thumbnail({ item }: { item: GalleryAttachment }) {
     return () => { observer.disconnect(); controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl) }
   }, [item.attachment.cloudFileId, item.status, token])
   const status = item.status === 'ready' ? error : item.status
-  return <div ref={host} className="relative flex aspect-[4/3] items-center justify-center overflow-hidden bg-muted/45">
-    {url ? <img src={url} alt={item.attachment.originalName || item.attachment.fileName} className="h-full w-full object-contain p-2 transition-transform group-hover:scale-[1.03]" /> : <div className="flex flex-col items-center gap-2 p-4 text-center text-xs text-muted-foreground">{status ? <ImageOff className="h-6 w-6" /> : <FileImage className="h-6 w-6 animate-pulse" />}<span>{status ? t(`attachments.${status === 'pending' ? 'pendingShort' : status === 'missing' ? 'missingShort' : status}`) : t('attachments.loading')}</span></div>}
-    {item.transactions.length > 1 ? <span className="absolute right-2 top-2 rounded-md border border-border/50 bg-card px-2 py-1 text-[11px]">{t('attachments.references', { count: item.transactions.length })}</span> : null}
+  return <div ref={host} className="relative flex aspect-[4/3] items-center justify-center overflow-hidden bg-gradient-to-br from-muted/60 via-muted/35 to-muted/50">
+    {url ? <img src={url} alt={item.attachment.originalName || item.attachment.fileName} className="h-full w-full object-contain p-2 transition-transform duration-300 group-hover:scale-105" /> : <div className="flex flex-col items-center gap-2 p-4 text-center text-xs text-muted-foreground">{status ? <ImageOff className="h-6 w-6 opacity-70" /> : <FileImage className="h-6 w-6 animate-pulse opacity-70" />}<span>{status ? t(`attachments.${status === 'pending' ? 'pendingShort' : status === 'missing' ? 'missingShort' : status}`) : t('attachments.loading')}</span></div>}
+    {item.transactions.length > 1 ? <span className="absolute right-2 top-2 rounded-lg border border-border/60 bg-background/85 px-2 py-0.5 text-[10px] font-medium shadow-sm backdrop-blur-md">{t('attachments.references', { count: item.transactions.length })}</span> : null}
   </div>
 }
 
@@ -96,14 +96,46 @@ export function AttachmentsPage() {
   const reset = () => { setSearch(''); setFilters(f => ({ ...f, q: '', categoryId: '', categoryName: '', year: null, month: null, page: 1 })) }
   return <section className="space-y-5" data-testid="attachments-page">
     <div className="flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{t('attachments.title')}</h1><p className="mt-1 text-sm text-muted-foreground">{currentLedger?.ledger_name || t('attachments.subtitle')}</p></div></div>
-    <div className="flex flex-wrap gap-2"><label className="relative min-w-0 flex-[1_1_240px]"><Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" /><Input type="search" className="pl-9" aria-label={t('attachments.search')} placeholder={t('attachments.search')} value={search} onChange={e => setSearch(e.target.value)} /></label><YearMonthPicker year={filters.year} month={filters.month} onChange={(year, month) => setFilters(f => ({ ...f, year, month, page: 1 }))} /><Button variant="outline" onClick={() => setCategoryOpen(true)}><SlidersHorizontal className="mr-2 h-4 w-4" />{filters.categoryName || t('attachments.allCategories')}</Button>{filters.q || filters.categoryId || filters.year !== null ? <Button variant="ghost" onClick={reset}>{t('attachments.clear')}</Button> : null}</div>
-    {!activeLedgerId ? <p className="py-16 text-center text-sm text-muted-foreground">{t('attachments.noLedger')}</p> : error ? <div role="alert" className="py-16 text-center"><p className="text-sm text-destructive">{t('attachments.failed')}</p><Button variant="outline" className="mt-3" onClick={() => setRevision(v => v + 1)}>{t('attachments.retry')}</Button></div> : !data ? <p role="status" className="py-16 text-center text-sm text-muted-foreground">{t('attachments.loading')}</p> : <>
+    <div className="bc-toolbar flex flex-wrap items-center gap-2"><label className="relative min-w-0 flex-[1_1_240px]"><Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" /><Input type="search" className="pl-9" aria-label={t('attachments.search')} placeholder={t('attachments.search')} value={search} onChange={e => setSearch(e.target.value)} /></label><YearMonthPicker year={filters.year} month={filters.month} onChange={(year, month) => setFilters(f => ({ ...f, year, month, page: 1 }))} /><Button variant="outline" onClick={() => setCategoryOpen(true)}><SlidersHorizontal className="mr-2 h-4 w-4" />{filters.categoryName || t('attachments.allCategories')}</Button>{filters.q || filters.categoryId || filters.year !== null ? <Button variant="ghost" onClick={reset}>{t('attachments.clear')}</Button> : null}</div>
+    {!activeLedgerId ? <p className="py-16 text-center text-sm text-muted-foreground">{t('attachments.noLedger')}</p> : error ? <div role="alert" className="py-16 text-center"><p className="text-sm text-destructive">{t('attachments.failed')}</p><Button variant="outline" className="mt-3" onClick={() => setRevision(v => v + 1)}>{t('attachments.retry')}</Button></div> : !data ? (
+      <div role="status" aria-label={t('attachments.loading')} className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+        {Array.from({ length: 8 }).map((_, idx) => (
+          <div key={idx} className="overflow-hidden rounded-2xl border border-border/60 bg-card shadow-sm">
+            <div className="aspect-[4/3] animate-pulse bg-muted/60" />
+            <div className="space-y-2 p-3">
+              <div className="h-3.5 w-3/4 animate-pulse rounded bg-muted/70" />
+              <div className="h-3 w-1/2 animate-pulse rounded bg-muted/50" />
+            </div>
+          </div>
+        ))}
+      </div>
+    ) : <>
       <p className="text-xs text-muted-foreground" aria-live="polite">{t('attachments.count', { count: data.total, transactions: data.transaction_total })}</p>
-      {data.items.length === 0 ? <div className="rounded-xl border border-dashed border-border py-20 text-center"><FileImage className="mx-auto mb-3 h-8 w-8 text-muted-foreground" /><p className="text-sm text-muted-foreground">{t(filters.q || filters.categoryId || filters.year !== null ? 'attachments.noMatches' : 'attachments.empty')}</p></div> : groups.map(([month, items]) => <section key={month} className="space-y-3"><h2 className="text-sm font-medium">{new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long' }).format(new Date(`${month}-01T12:00:00`))}</h2><div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">{items.map(item => {
+      {data.items.length === 0 ? <div className="rounded-2xl border border-dashed border-border/70 bg-card/40 py-20 text-center"><FileImage className="mx-auto mb-3 h-8 w-8 text-muted-foreground/70" /><p className="text-sm text-muted-foreground">{t(filters.q || filters.categoryId || filters.year !== null ? 'attachments.noMatches' : 'attachments.empty')}</p></div> : groups.map(([month, items]) => <section key={month} className="space-y-3"><h2 className="flex items-center gap-2 text-sm font-semibold"><span>{new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long' }).format(new Date(`${month}-01T12:00:00`))}</span><span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">{items.length}</span></h2><div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">{items.map(item => {
         const tx = item.transactions[0]
         const name = item.attachment.originalName || item.attachment.fileName
-        return <button key={item.key} type="button" className="group min-w-0 overflow-hidden rounded-xl border border-border/60 bg-card text-left transition-colors hover:border-primary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={`${t('transactions.attachment.preview')} ${name}`} onClick={() => void preview(data.items.map(row => row.attachment), data.items.indexOf(item), data.items)}>
-          <Thumbnail item={item} /><div className="space-y-2 p-3"><p className="truncate text-xs font-medium" title={name}>{name}</p><div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-muted-foreground"><span>{new Date(item.happened_at).toLocaleDateString(locale, { month: '2-digit', day: '2-digit' })} · {tx?.category_name || t('common.none')}</span><span>{item.attachment.fileSize ? `${(item.attachment.fileSize / 1024).toFixed(0)} KB` : ''}</span></div><div className="flex flex-wrap items-center justify-between gap-1 text-xs"><span className="text-muted-foreground">{item.status === 'ready' ? '' : t(`attachments.${item.status}Short`)}</span>{item.transactions.length === 1 && tx ? <span className={`tabular-nums ${tx.tx_type === 'expense' ? 'text-expense' : tx.tx_type === 'income' ? 'text-income' : ''}`}>{tx.tx_type === 'expense' ? '−' : tx.tx_type === 'income' ? '+' : ''}{new Intl.NumberFormat(locale, { style: 'currency', currency: tx.currency_code || currency }).format(tx.amount)}</span> : <span>{t('attachments.references', { count: item.transactions.length })}</span>}</div></div>
+        return <button key={item.key} type="button" className="group relative min-w-0 overflow-hidden rounded-2xl border border-border/65 bg-card text-left shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/45 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={`${t('transactions.attachment.preview')} ${name}`} onClick={() => void preview(data.items.map(row => row.attachment), data.items.indexOf(item), data.items)}>
+          <div className="relative">
+            <Thumbnail item={item} />
+            {item.transactions.length === 1 && tx ? (
+              <span className={`absolute bottom-2 right-2 rounded-lg border border-border/60 bg-background/85 px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums shadow-sm backdrop-blur-md ${tx.tx_type === 'expense' ? 'text-expense' : tx.tx_type === 'income' ? 'text-income' : 'text-foreground'}`}>
+                {tx.tx_type === 'expense' ? '−' : tx.tx_type === 'income' ? '+' : ''}{new Intl.NumberFormat(locale, { style: 'currency', currency: tx.currency_code || currency }).format(tx.amount)}
+              </span>
+            ) : null}
+          </div>
+          <div className="space-y-1.5 border-t border-border/40 p-3">
+            <p className="truncate text-xs font-semibold text-card-foreground" title={name}>{name}</p>
+            <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-muted-foreground">
+              <span className="truncate">{new Date(item.happened_at).toLocaleDateString(locale, { month: '2-digit', day: '2-digit' })} · {tx?.category_name || t('common.none')}</span>
+              <span className="shrink-0 tabular-nums">{item.attachment.fileSize ? `${(item.attachment.fileSize / 1024).toFixed(0)} KB` : ''}</span>
+            </div>
+            {item.status !== 'ready' || item.transactions.length !== 1 ? (
+              <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-muted-foreground">
+                <span>{item.status === 'ready' ? '' : t(`attachments.${item.status}Short`)}</span>
+                {item.transactions.length !== 1 ? <span>{t('attachments.references', { count: item.transactions.length })}</span> : null}
+              </div>
+            ) : null}
+          </div>
         </button>
       })}</div></section>)}
       {data.total > 0 ? <Pagination page={filters.page} pageSize={filters.pageSize} total={data.total} pageSizes={[20, 40, 80]} onPageChange={page => setFilters(f => ({ ...f, page }))} onPageSizeChange={pageSize => setFilters(f => ({ ...f, pageSize, page: 1 }))} /> : null}

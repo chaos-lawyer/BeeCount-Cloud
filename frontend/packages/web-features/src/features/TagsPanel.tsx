@@ -158,6 +158,8 @@ export function TagsPanel({
           {rows.map((row) => {
             const stats = statsById?.[row.id]
             const color = row.color || '#94a3b8'
+            const totalFlow = (stats?.expense ?? 0) + (stats?.income ?? 0)
+            const expenseRatio = totalFlow > 0 ? Math.min(100, ((stats?.expense ?? 0) / totalFlow) * 100) : null
             return (
               <div
                 key={row.id}
@@ -193,7 +195,7 @@ export function TagsPanel({
                     )}
                   </div>
                   {hasStats ? (
-                    <div className="space-y-2">
+                    <div className="space-y-2.5">
                       {/* 主统计：笔数放最显眼位 */}
                       <div className="flex items-baseline gap-1.5">
                         <span className="text-xl font-semibold tabular-nums">
@@ -201,7 +203,19 @@ export function TagsPanel({
                         </span>
                         <span className="text-[11px] text-muted-foreground">{t('tags.count.unit')}</span>
                       </div>
-                      {/* 次要统计：支出/收入左右排 */}
+                      {!hideAmounts && expenseRatio !== null ? (
+                        <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted/80">
+                          <div
+                            className="h-full bg-expense/80 transition-[width]"
+                            style={{ width: `${expenseRatio}%` }}
+                          />
+                          <div
+                            className="h-full bg-income/80 transition-[width]"
+                            style={{ width: `${100 - expenseRatio}%` }}
+                          />
+                        </div>
+                      ) : null}
+                      {/* 次要统计：支出/收入左右排，严格跟随用户收支配色偏好 */}
                       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3 text-xs">
                         <div className={`flex min-w-0 flex-col gap-0.5 ${hideAmounts ? '' : 'text-expense'}`}>
                           <span className="text-[11px] text-muted-foreground">{t('enum.txType.expense')}</span>

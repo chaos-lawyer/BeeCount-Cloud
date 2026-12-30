@@ -335,6 +335,7 @@ def download_attachment(
         path=path,
         media_type=row.mime_type or "application/octet-stream",
         filename=row.file_name or path.name,
+        headers={"Cache-Control": "private, max-age=86400, immutable"},
     )
 
 
@@ -368,4 +369,8 @@ def attachment_thumbnail(
         finally:
             if temp_path and os.path.exists(temp_path):
                 os.unlink(temp_path)
-    return FileResponse(target, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
+    return FileResponse(
+        target,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "private, max-age=86400, immutable"},
+    )

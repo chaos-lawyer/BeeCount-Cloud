@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 
 import {
@@ -14,16 +14,33 @@ import {
 import { usePrimaryColor } from '@beecount/ui'
 import type { AppSection } from '@beecount/web-features'
 
-import { AboutDialog } from '../components/AboutDialog'
 import { PwaInstallBanner } from '../components/PwaInstallBanner'
 import { PwaUpdateBanner } from '../components/PwaUpdateBanner'
-import { GlobalAskDialog } from '../components/cmdk-ai/GlobalAskDialog'
-import { GlobalParseTxDialog } from '../components/cmdk-ai/GlobalParseTxDialog'
-import { GlobalEditDialogs } from '../components/GlobalEditDialogs'
-import { GlobalSharedLedgerDialogs } from '../components/GlobalSharedLedgerDialogs'
-import { GlobalEntityDialogs } from '../components/GlobalEntityDialogs'
-import { LogsDialog } from '../components/LogsDialog'
 import { MobileBottomNav } from '../components/MobileBottomNav'
+
+// 全局弹窗不在首屏关键路径上,全部懒加载避免把 TransactionsPanel / CategoriesPanel /
+// AI 弹窗等大块代码打进首屏主 bundle。
+const AboutDialog = lazy(() =>
+  import('../components/AboutDialog').then((m) => ({ default: m.AboutDialog }))
+)
+const LogsDialog = lazy(() =>
+  import('../components/LogsDialog').then((m) => ({ default: m.LogsDialog }))
+)
+const GlobalAskDialog = lazy(() =>
+  import('../components/cmdk-ai/GlobalAskDialog').then((m) => ({ default: m.GlobalAskDialog }))
+)
+const GlobalParseTxDialog = lazy(() =>
+  import('../components/cmdk-ai/GlobalParseTxDialog').then((m) => ({ default: m.GlobalParseTxDialog }))
+)
+const GlobalEditDialogs = lazy(() =>
+  import('../components/GlobalEditDialogs').then((m) => ({ default: m.GlobalEditDialogs }))
+)
+const GlobalSharedLedgerDialogs = lazy(() =>
+  import('../components/GlobalSharedLedgerDialogs').then((m) => ({ default: m.GlobalSharedLedgerDialogs }))
+)
+const GlobalEntityDialogs = lazy(() =>
+  import('../components/GlobalEntityDialogs').then((m) => ({ default: m.GlobalEntityDialogs }))
+)
 import { AttachmentPreviewProvider } from '../context/AttachmentPreviewContext'
 import { AttachmentCacheProvider, useAttachmentCache } from '../context/AttachmentCacheContext'
 import { AuthProvider } from '../context/AuthContext'
@@ -78,8 +95,10 @@ export function AppShell({ token, onLogout }: Props) {
     const cached = readPersistedValue<ProfileMe>(cacheScope, 'shell:profileMe')
     return cached.hit ? cached.value : null
   })
-  const [isAdmin, setIsAdmin] = useState(false)
-  const [isAdminResolved, setIsAdminResolved] = useState(false)
+  const [isAdmin, setIsAdmin] = useState<boolean>(() => Boolean(profileMe?.is_admin))
+  const [isAdminResolved, setIsAdminResolved] = useState<boolean>(
+    () => typeof profileMe?.is_admin === 'boolean'
+  )
   const [logsOpen, setLogsOpen] = useState(false)
   const [aboutOpen, setAboutOpen] = useState(false)
 
@@ -157,6 +176,7 @@ export function AppShell({ token, onLogout }: Props) {
     }
   }, [refreshLedgers, acceptLedgers])
 
+  const [profileLoaded, setProfileLoaded] = useState(false)
   const profileRequest = useRef(0)
   const refreshProfile = useCallback(async (updated?: ProfileMe) => {
     const request = ++profileRequest.current
@@ -164,6 +184,11 @@ export function AppShell({ token, onLogout }: Props) {
     // A GET started before a successful PATCH must not restore the old layout.
     if (request !== profileRequest.current) return
     setProfileMe(row)
+    setProfileLoaded(true)
+    if (typeof row.is_admin === 'boolean') {
+      setIsAdmin(row.is_admin)
+      setIsAdminResolved(true)
+    }
     writePersistedValue(cacheScope, 'shell:profileMe', row)
     applyIncomeColorScheme(row.income_is_red ?? true)
     applyServerPrimaryColor(row.theme_primary_color)
@@ -197,8 +222,10 @@ export function AppShell({ token, onLogout }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token])
 
+  // 兼容旧版未返回 profileMe.is_admin 的后端：仅在 profile 加载完成且仍未下发 is_admin 时回退探测。
   useEffect(() => {
-    if (!token) return
+    if (!token || !profileLoaded) return
+    if (typeof profileMe?.is_admin === 'boolean') return
     let cancelled = false
     const run = async () => {
       try {
@@ -220,7 +247,7 @@ export function AppShell({ token, onLogout }: Props) {
     return () => {
       cancelled = true
     }
-  }, [token])
+  }, [token, profileLoaded, profileMe?.is_admin])
 
   useEffect(() => {
     if (!isAdminResolved) return
@@ -284,15 +311,17 @@ export function AppShell({ token, onLogout }: Props) {
               onNavigate={handleSectionNavigate}
             />
           </AppLayout>
-          <LogsDialog token={token} open={logsOpen} onOpenChange={setLogsOpen} />
-          <AboutDialog open={aboutOpen} onOpenChange={setAboutOpen} />
+          <Suspense fallback={null}>
+            {logsOpen ? <LogsDialog token={token} open={logsOpen} onOpenChange={setLogsOpen} /> : null}
+            {aboutOpen ? <AboutDialog open={aboutOpen} onOpenChange={setAboutOpen} /> : null}
+            <GlobalEntityDialogs />
+            <GlobalEditDialogs />
+            <GlobalAskDialog />
+            <GlobalParseTxDialog />
+            <GlobalSharedLedgerDialogs />
+          </Suspense>
           <PwaUpdateBanner />
           <PwaInstallBanner />
-          <GlobalEntityDialogs />
-          <GlobalEditDialogs />
-          <GlobalAskDialog />
-          <GlobalParseTxDialog />
-          <GlobalSharedLedgerDialogs />
         </SharedLedgerResourcesProvider>
         </AttachmentPreviewProvider>
         </AttachmentCacheProvider>
@@ -324,17 +353,32 @@ function CategoryIconPrefetcher({ token }: { token: string }) {
   useEffect(() => {
     if (!token) return
     let cancelled = false
-    fetchWorkspaceCategories(token, { limit: 500 })
-      .then((rows) => {
-        if (cancelled) return
-        const ids = rows
-          .map((row) => (row.icon_cloud_file_id || '').trim())
-          .filter((value) => value.length > 0)
-        if (ids.length > 0) ensureLoadedMany(ids)
-      })
-      .catch(() => undefined)
+    // 延后到首屏主数据渲染后的空闲期再预热自定义分类图标,避免抢占首屏 HTTP 并发连接。
+    const start = () => {
+      if (cancelled) return
+      fetchWorkspaceCategories(token, { limit: 500 })
+        .then((rows) => {
+          if (cancelled) return
+          const ids = rows
+            .map((row) => (row.icon_cloud_file_id || '').trim())
+            .filter((value) => value.length > 0)
+          if (ids.length > 0) ensureLoadedMany(ids)
+        })
+        .catch(() => undefined)
+    }
+    const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback
+    const cancelRic = (window as unknown as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback
+    if (typeof ric === 'function') {
+      const id = ric(start, { timeout: 1500 })
+      return () => {
+        cancelled = true
+        cancelRic?.(id)
+      }
+    }
+    const timer = window.setTimeout(start, 600)
     return () => {
       cancelled = true
+      window.clearTimeout(timer)
     }
   }, [token, ensureLoadedMany])
   return null

@@ -28,10 +28,17 @@ from .models import (
     Ledger,
     ReadBudgetProjection,
     ReadTxProjection,
+    ReadTxTag,
     UserAccountProjection,
     UserCategoryProjection,
     UserExchangeRateProjection,
     UserTagProjection,
+)
+from .search_index import (
+    build_tx_search_text,
+    clear_ledger_fts,
+    delete_tx_fts_row,
+    sync_tx_fts_row,
 )
 from .services.category_icon import ensure_material_category_icon
 from .services.debts import has_debt_payments, validate_debt
@@ -281,6 +288,14 @@ def upsert_tx(
         # 插入且旧 payload 无字段 → NULL(统计端 COALESCE 回退 amount)。
         "currency_code": _as_str(payload.get("currencyCode")),
         "native_amount": _as_float_or_none(payload.get("nativeAmount")),
+        "search_text": build_tx_search_text(
+            note=_as_str(payload.get("note")),
+            category_name=_as_str(payload.get("categoryName")),
+            account_name=_as_str(payload.get("accountName")),
+            from_account_name=_as_str(payload.get("fromAccountName")),
+            to_account_name=_as_str(payload.get("toAccountName")),
+            tags_csv=tags_csv,
+        ),
         "source_change_id": source_change_id,
     }
 
@@ -315,6 +330,22 @@ def upsert_tx(
             raise SettlementConflict("reverse reimbursement receipts before unmarking the original")
 
     _upsert(db, ReadTxProjection, ("ledger_id", "sync_id"), values)
+
+    # 同步维护 read_tx_tag 关系表与 SQLite FTS5 索引
+    db.execute(
+        delete(ReadTxTag).where(
+            ReadTxTag.ledger_id == ledger_id,
+            ReadTxTag.tx_sync_id == sync_id,
+        )
+    )
+    if isinstance(tag_sync_ids, list) and tag_sync_ids:
+        seen_tids: set[str] = set()
+        for raw_tid in tag_sync_ids:
+            tid = str(raw_tid).strip()
+            if tid and tid not in seen_tids:
+                seen_tids.add(tid)
+                db.add(ReadTxTag(ledger_id=ledger_id, tx_sync_id=sync_id, tag_sync_id=tid))
+    sync_tx_fts_row(db, ledger_id=ledger_id, sync_id=sync_id, search_text=values["search_text"])
 
     if removed and not incomplete:
         schedule_attachment_gc(db, user_id=user_id, file_ids=removed)
@@ -522,6 +553,13 @@ def delete_entity(
 def delete_tx(db: Session, *, ledger_id: str, sync_id: str) -> None:
     if has_receipts(db, ledger_id, sync_id) or has_debt_payments(db, ledger_id, sync_id):
         raise SettlementConflict("reverse linked receipts before removing the original")
+    db.execute(
+        delete(ReadTxTag).where(
+            ReadTxTag.ledger_id == ledger_id,
+            ReadTxTag.tx_sync_id == sync_id,
+        )
+    )
+    delete_tx_fts_row(db, ledger_id=ledger_id, sync_id=sync_id)
     delete_entity(db, ReadTxProjection, ledger_id=ledger_id, sync_id=sync_id)
 
 
@@ -733,7 +771,8 @@ def rename_cascade_tag(
 def _truncate_ledger(db: Session, ledger_id: str) -> None:
     """清掉该 ledger 的 ledger-scoped projection。user-global(account/
     category/tag)是 per-user 表,不按 ledger 清,**不在此处处理**。"""
-    for model in (ReadTxProjection, ReadBudgetProjection):
+    clear_ledger_fts(db, ledger_id)
+    for model in (ReadTxTag, ReadTxProjection, ReadBudgetProjection):
         db.execute(delete(model).where(model.ledger_id == ledger_id))
 
 

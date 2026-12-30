@@ -430,6 +430,12 @@ Index(
     SyncChange.entity_sync_id,
     SyncChange.change_id,
 )
+Index(
+    "idx_sync_changes_ledger_type_cursor",
+    SyncChange.ledger_id,
+    SyncChange.entity_type,
+    SyncChange.change_id,
+)
 # user-scope pull cursor:`GET /sync/pull?ledger_external_id=__user_global__` 用
 Index(
     "idx_sync_changes_user_scope_cursor",
@@ -650,6 +656,28 @@ class ReadTxProjection(Base):
     # 统计端 COALESCE 回退 amount)。账本维度统计读 native_amount,账户维度仍 amount。
     currency_code: Mapped[str | None] = mapped_column(String(16), nullable=True)
     native_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # 合并检索文本(note + category + account + from/to + tags_csv),供 PG pg_trgm GIN 索引使用。
+    search_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ReadTxTag(Base):
+    """交易-标签关系投影表,替代 tag_sync_ids_json LIKE '%"id"%' 全表扫描。"""
+
+    __tablename__ = "read_tx_tag"
+
+    ledger_id: Mapped[str] = mapped_column(
+        ForeignKey("ledgers.id", ondelete="CASCADE"), primary_key=True
+    )
+    tx_sync_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    tag_sync_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+
+
+Index(
+    "ix_read_tx_tag_ledger_tag",
+    ReadTxTag.ledger_id,
+    ReadTxTag.tag_sync_id,
+    ReadTxTag.tx_sync_id,
+)
 
 
 Index(
@@ -667,6 +695,22 @@ Index(
     "ix_read_tx_ledger_account",
     ReadTxProjection.ledger_id,
     ReadTxProjection.account_sync_id,
+)
+Index(
+    "ix_read_tx_ledger_from_account",
+    ReadTxProjection.ledger_id,
+    ReadTxProjection.from_account_sync_id,
+)
+Index(
+    "ix_read_tx_ledger_to_account",
+    ReadTxProjection.ledger_id,
+    ReadTxProjection.to_account_sync_id,
+)
+Index(
+    "ix_read_tx_ledger_type_time",
+    ReadTxProjection.ledger_id,
+    ReadTxProjection.tx_type,
+    ReadTxProjection.happened_at.desc(),
 )
 Index(
     "ix_read_tx_settlement_origin",
@@ -724,6 +768,11 @@ Index(
     "ix_user_cat_kind",
     UserCategoryProjection.user_id,
     UserCategoryProjection.kind,
+)
+Index(
+    "ix_user_cat_parent",
+    UserCategoryProjection.user_id,
+    UserCategoryProjection.parent_sync_id,
 )
 
 

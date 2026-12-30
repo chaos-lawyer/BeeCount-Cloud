@@ -13,6 +13,7 @@ from sqlalchemy import false as sa_false
 
 from ...money import round_currency_amount
 from ...schemas import ReadBudgetUsageOut
+from ...search_index import tx_text_search_clause
 from ...services.debts import debt_summary
 from ...services.settlements import (
     ReimbursementView,
@@ -53,19 +54,28 @@ def list_ledgers(
     else:
         memberships = list_accessible_memberships(db, user_id=current_user.id)
 
+    all_ledger_ids = [lg.id for lg, _ in memberships]
+    deleted_ids = _deleted_ledger_ids(db, all_ledger_ids)
+    visible_memberships = [(lg, role) for lg, role in memberships if lg.id not in deleted_ids]
+    visible_ids = [lg.id for lg, _ in visible_memberships]
+
+    member_count_by_ledger: dict[str, int] = {}
+    if visible_ids:
+        for lid, cnt in db.execute(
+            select(LedgerMember.ledger_id, func.count())
+            .where(LedgerMember.ledger_id.in_(visible_ids))
+            .group_by(LedgerMember.ledger_id)
+        ).all():
+            member_count_by_ledger[lid] = int(cnt or 0)
+
     out: list[ReadLedgerOut] = []
-    for ledger, role in memberships:
-        # Hide soft-deleted ledgers.
-        if _is_ledger_deleted(db, ledger_id=ledger.id):
-            continue
-        # currency 暂不做 projection 化 —— 顶层元数据非热点,snapshot_cache 命中
-        # 后 ~1ms,偶发 cold miss 50ms 可接受;list_ledgers 本身调用频率低。
+    now = datetime.now(timezone.utc)
+    for ledger, role in visible_memberships:
         currency = ledger.currency or "CNY"
         ledger_name = _resolve_ledger_name(db, ledger=ledger)
         tx_count, income_total, expense_total, balance_all, _ = _projection_totals(
             db, ledger.id, currency)
-        now = datetime.now(timezone.utc)
-        member_count = count_ledger_members(db, ledger_id=ledger.id)
+        member_count = member_count_by_ledger.get(ledger.id) or count_ledger_members(db, ledger_id=ledger.id)
         effective_role = role or ("owner" if ledger.user_id == current_user.id else "viewer")
         out.append(
             ReadLedgerOut(
@@ -350,15 +360,7 @@ def list_transactions(
     if end_at:
         query = query.where(ReadTxProjection.happened_at <= _to_utc(end_at))
     if q:
-        pattern = f"%{q}%"
-        query = query.where(or_(
-            ReadTxProjection.note.ilike(pattern),
-            ReadTxProjection.category_name.ilike(pattern),
-            ReadTxProjection.account_name.ilike(pattern),
-            ReadTxProjection.from_account_name.ilike(pattern),
-            ReadTxProjection.to_account_name.ilike(pattern),
-            ReadTxProjection.tags_csv.ilike(pattern),
-        ))
+        query = query.where(tx_text_search_clause(db, q))
     query = query.order_by(
         ReadTxProjection.happened_at.desc(),
         ReadTxProjection.tx_index.desc(),
@@ -684,6 +686,8 @@ def list_budgets_usage(
 
         cursor = reserve_cursor(db, ledger.id, end)
 
+    # 一次 SQL 按 category_sync_id 聚合当周期全部预算有效支出，再一次性拉出子分类映射，
+    # 把原先的 2N+1 查询压缩为固定 2 次 SQL。
     usage_by_category: dict[str | None, float] = {}
     total_used_raw = 0.0
     if dedup:
@@ -723,17 +727,31 @@ def list_budgets_usage(
                 key = part["category_id"]
                 usage_by_category[key] = usage_by_category.get(key, 0.0) + value
 
-    children_by_parent: dict[str, set[str]] = {}
-    for key, parent_id in db.execute(select(UserCategoryProjection.sync_id, UserCategoryProjection.parent_sync_id).where(
-        UserCategoryProjection.user_id == ledger.user_id, UserCategoryProjection.parent_sync_id.is_not(None)
-    )):
-        children_by_parent.setdefault(parent_id, set()).add(key)
+    children_by_parent: dict[str, list[str]] = {}
+    category_budget_parents = {
+        b.category_sync_id
+        for b in dedup.values()
+        if (b.budget_type or "total") == "category" and b.category_sync_id
+    }
+    if category_budget_parents:
+        for child_id, parent_id in db.execute(
+            select(UserCategoryProjection.sync_id, UserCategoryProjection.parent_sync_id).where(
+                UserCategoryProjection.user_id == ledger.user_id,
+                UserCategoryProjection.parent_sync_id.in_(category_budget_parents),
+            )
+        ).all():
+            if parent_id:
+                children_by_parent.setdefault(parent_id, []).append(child_id)
+
     items: list[ReadBudgetUsageItemOut] = []
     for b in dedup.values():
-        raw_used = total_used_raw
         if (b.budget_type or "total") == "category" and b.category_sync_id:
-            ids = {b.category_sync_id, *children_by_parent.get(b.category_sync_id, set())}
-            raw_used = sum(usage_by_category.get(key, 0.0) for key in ids)
+            ids = [b.category_sync_id, *children_by_parent.get(b.category_sync_id, [])]
+            raw_used = sum(usage_by_category.get(cid, 0.0) for cid in ids)
+        else:
+            raw_used = total_used_raw
+        # 尾差修整(issue #165):SQLite REAL SUM 直出会有分以下尾差,
+        # 预算用量按账本币种精度舍入后再返回。
         used = round_currency_amount(raw_used, ledger.currency)
         items.append(ReadBudgetUsageItemOut(budget_id=b.sync_id, used=abs(used)))
 

@@ -1,18 +1,43 @@
 """Page reimbursements as display groups without changing the underlying cash rows."""
 
+import base64
 from collections.abc import Sequence
-from datetime import timezone
+from datetime import datetime, timezone
 from itertools import islice
+import json
+from typing import Any
 
 from sqlalchemy import Select, and_, case, func, or_, select, tuple_
 from sqlalchemy.orm import Session
 
 from ...models import Ledger
 from ...models import ReadTxProjection as Tx
+from ...read_cache import read_result_cache
 from ...schemas import SettlementOriginalOut, SettlementTotalsOut
 from ...services.financial_details import posted_minor
 
 Key = tuple[str, str]
+
+
+def encode_tx_cursor(row: Tx) -> str:
+    dt = row.happened_at
+    iso = (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).isoformat()
+    payload = json.dumps([iso, int(row.tx_index or 0), row.ledger_id, row.sync_id], separators=(",", ":"))
+    return base64.urlsafe_b64encode(payload.encode("utf-8")).decode("ascii")
+
+
+def decode_tx_cursor(cursor: str) -> tuple[datetime, int, str, str] | None:
+    try:
+        raw = base64.urlsafe_b64decode(cursor.encode("ascii")).decode("utf-8")
+        parsed = json.loads(raw)
+        if not isinstance(parsed, list) or len(parsed) != 4:
+            return None
+        dt = datetime.fromisoformat(str(parsed[0]).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt, int(parsed[1]), str(parsed[2]), str(parsed[3])
+    except Exception:
+        return None
 
 
 def _chunks(values):
@@ -136,9 +161,33 @@ def _members(db: Session, query: Select):
     )
 
 
-def transaction_page(db: Session, query: Select, *, grouped: bool, offset: int, limit: int):
+def transaction_page(
+    db: Session,
+    query: Select,
+    *,
+    grouped: bool,
+    offset: int,
+    limit: int,
+    cursor: str | None = None,
+    total_cache_key: Any = None,
+):
     order = (Tx.happened_at.desc(), Tx.tx_index.desc(), Tx.ledger_id, Tx.sync_id.desc())
-    members = _members(db, query) if grouped else None
+    # 快路径:先走 ix_read_tx_settlement_origin 索引判定是否存在报销到账行。
+    # 绝大多数查询不包含报销到账,跳过 4 层 CTE + EXCEPT 可保持主查询直接走时间索引分页。
+    has_reimbursement_receipts = False
+    if grouped:
+        has_reimbursement_receipts = (
+            db.scalar(
+                query.where(
+                    Tx.settlement_origin_id.is_not(None),
+                    Tx.financial_details["settlement_kind"].as_string() == "reimbursement_receipt",
+                )
+                .with_only_columns(Tx.sync_id)
+                .limit(1)
+            )
+            is not None
+        )
+    members = _members(db, query) if has_reimbursement_receipts else None
     if members is not None:
         # Subtract membership as a set before pagination. A left anti-join
         # can make SQLite rescan every grouped receipt for each transaction.
@@ -156,9 +205,45 @@ def transaction_page(db: Session, query: Select, *, grouped: bool, offset: int, 
         )
     else:
         total_query = query.with_only_columns(func.count(), maintain_column_froms=True)
-    total = int(db.scalar(total_query) or 0)
-    rows = list(db.scalars(query.order_by(*order).offset(offset).limit(limit)))
+
+    if total_cache_key is not None:
+        total = read_result_cache.get_or_compute(
+            total_cache_key, lambda: int(db.scalar(total_query) or 0)
+        )
+    else:
+        total = int(db.scalar(total_query) or 0)
+
+    parsed_cursor = decode_tx_cursor(cursor) if cursor else None
+    if parsed_cursor is not None:
+        c_time, c_idx, c_lid, c_sid = parsed_cursor
+        paged_query = query.where(
+            or_(
+                Tx.happened_at < c_time,
+                and_(
+                    Tx.happened_at == c_time,
+                    or_(
+                        Tx.tx_index < c_idx,
+                        and_(
+                            Tx.tx_index == c_idx,
+                            or_(
+                                Tx.ledger_id > c_lid,
+                                and_(Tx.ledger_id == c_lid, Tx.sync_id < c_sid),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+        ).order_by(*order).limit(limit)
+    else:
+        paged_query = query.order_by(*order).offset(offset).limit(limit)
+
+    rows = list(db.scalars(paged_query))
     visible = len(rows)
+    next_cursor = (
+        encode_tx_cursor(rows[visible - 1])
+        if visible == limit and visible > 0
+        else None
+    )
     groups: dict[Key, list[int]] = {}
     if members is not None:
         m = members.c
@@ -177,4 +262,4 @@ def transaction_page(db: Session, query: Select, *, grouped: bool, offset: int, 
             for tx, leader in db.execute(children):
                 groups.setdefault((tx.ledger_id, leader), []).append(len(rows))
                 rows.append(tx)
-    return rows, total, visible, groups
+    return rows, total, visible, groups, next_cursor

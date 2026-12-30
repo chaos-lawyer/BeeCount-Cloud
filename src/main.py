@@ -12,6 +12,7 @@ ensure_jwt_secret()
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from starlette.routing import Route
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from sqlalchemy import text
@@ -175,6 +176,21 @@ app.add_middleware(
 )
 
 
+class _SafeGZipMiddleware(GZipMiddleware):
+    """Compress responses >= 500 bytes while bypassing SSE/MCP streaming paths."""
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            path = scope.get("path", "")
+            if path.startswith(f"{settings.api_prefix}/mcp"):
+                await self.app(scope, receive, send)
+                return
+        await super().__call__(scope, receive, send)
+
+
+app.add_middleware(_SafeGZipMiddleware, minimum_size=500)
+
+
 @app.get("/healthz")
 def healthz() -> dict:
     return {"status": "ok"}
@@ -287,11 +303,22 @@ _static_dir = Path(settings.web_static_dir).resolve()
 
 if _static_dir.exists():
     _index_file = _static_dir / "index.html"
+    _NO_CACHE_HEADERS = {"Cache-Control": "no-cache"}
+    _IMMUTABLE_ASSET_HEADERS = {"Cache-Control": "public, max-age=31536000, immutable"}
+    _STATIC_MEDIA_HEADERS = {"Cache-Control": "public, max-age=86400"}
+
+    def _static_headers(rel_path: str) -> dict[str, str]:
+        normalized = rel_path.lstrip("/")
+        if normalized.startswith("assets/"):
+            return _IMMUTABLE_ASSET_HEADERS
+        if normalized in ("index.html", "sw.js", "manifest.webmanifest"):
+            return _NO_CACHE_HEADERS
+        return _STATIC_MEDIA_HEADERS
 
     @app.get("/", include_in_schema=False)
     def serve_root() -> FileResponse:
         if _index_file.exists():
-            return FileResponse(_index_file)
+            return FileResponse(_index_file, headers=_NO_CACHE_HEADERS)
         raise HTTPException(status_code=404, detail="Web console not found")
 
     @app.get("/{full_path:path}", include_in_schema=False)
@@ -312,9 +339,10 @@ if _static_dir.exists():
         if target is None or not target.is_relative_to(_static_dir):
             raise HTTPException(status_code=404, detail="Not found")
         if target.is_file():
-            return FileResponse(target)
+            rel = target.relative_to(_static_dir).as_posix()
+            return FileResponse(target, headers=_static_headers(rel))
         if _index_file.exists():
-            return FileResponse(_index_file)
+            return FileResponse(_index_file, headers=_NO_CACHE_HEADERS)
         raise HTTPException(status_code=404, detail="Web console not found")
 
 
