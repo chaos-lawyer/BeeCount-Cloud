@@ -71,6 +71,7 @@ def _create_token(
     expires_delta: timedelta,
     scopes: list[str] | None = None,
     client_type: str = "app",
+    device_id: str | None = None,
 ) -> str:
     now = datetime.now(timezone.utc)
     payload = {
@@ -82,6 +83,8 @@ def _create_token(
         "iat": int(now.timestamp()),
         "exp": int((now + expires_delta).timestamp()),
     }
+    if device_id:
+        payload["device_id"] = device_id
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 
@@ -90,6 +93,7 @@ def create_access_token(
     *,
     scopes: list[str] | None = None,
     client_type: str = "app",
+    device_id: str | None = None,
 ) -> tuple[str, int]:
     minutes = settings.access_token_expire_minutes
     token = _create_token(
@@ -98,6 +102,7 @@ def create_access_token(
         timedelta(minutes=minutes),
         scopes=scopes,
         client_type=client_type,
+        device_id=device_id,
     )
     return token, minutes * 60
 
@@ -155,6 +160,8 @@ def create_2fa_challenge_token(
     *,
     expires_in_seconds: int = 300,
     client_type: str = "app",
+    device_id: str | None = None,
+    interactive_login: bool = False,
 ) -> str:
     """5 分钟短期 JWT,type=totp_challenge。用户输完 6 位码后回 /2fa/verify 兑换真 token。"""
     now = datetime.now(timezone.utc)
@@ -162,6 +169,8 @@ def create_2fa_challenge_token(
         "sub": user_id,
         "type": "totp_challenge",
         "client_type": client_type,
+        "device_id": device_id,
+        "interactive_login": interactive_login,
         "jti": uuid4().hex,
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(seconds=expires_in_seconds)).timestamp()),

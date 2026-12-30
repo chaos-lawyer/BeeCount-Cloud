@@ -41,7 +41,10 @@ from ...ledger_access import (
     ROLE_EDITOR,
     ROLE_OWNER,
     get_accessible_ledger_by_external_id,
+    list_ledger_members,
+    list_owned_shared_ledgers,
 )
+from ...ledger_lifecycle import deleted_change_id
 from ...models import (
     AuditLog,
     Ledger,
@@ -448,20 +451,15 @@ def _load_ledger_for_write(
         roles=roles,
     )
     if row is not None:
-        # issue #31(B2):软删账本不可写。否则一次写入就"复活"它的 projection,
-        # 产生 web 账本列表看不见、tag / 跨账本视图里却查得到、又没 UI 入口去删
-        # 的幽灵交易。软删后无法用同 external_id 重建(create_ledger 命中既有行
-        # 直接 409),所以这里跟 read 端 _is_ledger_deleted 同口径直接 404,不会
-        # 误伤任何合法重建流程。late import 防循环。
-        from ..read._shared import _is_ledger_deleted
-
-        ledger = row[0]
-        if _is_ledger_deleted(db, ledger_id=ledger.id):
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Ledger not found"
-            )
         return row
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ledger not found")
+
+
+def _lock_visible_ledger(db: Session, ledger_id: str) -> None:
+    lock_ledger_for_materialize(db, ledger_id)
+    # A delete can commit between the initial permission check and the lock.
+    if deleted_change_id(db, ledger_id) is not None:
+        raise HTTPException(status_code=404, detail="Ledger not found")
 
 
 def _latest_snapshot_change(db: Session, ledger_id: str) -> SyncChange | None:
@@ -644,7 +642,7 @@ def _commit_single_transaction(
     request_hash: str,
 ) -> tuple[WriteCommitMeta, bool]:
     """Commit the posting, audit record, sync event and receipt atomically."""
-    lock_ledger_for_materialize(db, ledger.id)
+    _lock_visible_ledger(db, ledger.id)
     receipt_device = _tx_receipt_device(device_id, key)
     queued = bool(_WEB_TX_KEY.fullmatch(key or ""))
 
@@ -967,7 +965,7 @@ async def _commit_write(
     def _core() -> tuple[WriteCommitMeta, bool, list]:
         # Serialize concurrent writers on the same ledger。方案 B 后不再写 snapshot,
         # 但依然锁 —— 防止 rename cascade 的 SQL UPDATE 和 tx upsert 交叉跑。
-        lock_ledger_for_materialize(db, ledger.id)
+        _lock_visible_ledger(db, ledger.id)
 
         # strict_base_change_id 语义转换:原先比 latest ledger_snapshot.change_id,
         # 方案 B 后 snapshot 不再写,改比 ledger 上任意 entity 的最新 change_id
@@ -1175,18 +1173,8 @@ async def _broadcast_shared_resource_events(
 ) -> None:
     """对 owner 作为 owner 的所有共享账本(member_count > 1),给非 owner member
     推送 shared_resource_change 事件。复刻 sync/push.py:356-381 的逻辑。"""
-    from ...models import Ledger as _L, LedgerMember as _LM
-    from sqlalchemy import func as _func
-    from ...ledger_access import list_ledger_members
-
     ws_manager = request.app.state.ws_manager
-    rows = db.execute(
-        select(_L.id, _L.external_id)
-        .join(_LM, _LM.ledger_id == _L.id)
-        .where(_L.user_id == owner_user_id)
-        .group_by(_L.id, _L.external_id)
-        .having(_func.count(_LM.user_id) > 1)
-    ).all()
+    rows = list_owned_shared_ledgers(db, user_id=owner_user_id)
     for ledger_id, ledger_external_id in rows:
         for member_user_id, role in list_ledger_members(db, ledger_id=ledger_id):
             if role == "owner":

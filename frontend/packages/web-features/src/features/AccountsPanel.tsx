@@ -100,7 +100,6 @@ function MobileStyleAssets({
   onRestore,
   creditStatements
 }: MobileStyleAssetsProps) {
-  const t = useT()
   // 多币种页面的分组小计显示币种代码，避免 CNY 和 JPY 等符号相同的币种混淆。
   const multiCurrency = byCurrency.length > 1
   const single = byCurrency[0]
@@ -153,11 +152,6 @@ function MobileStyleAssets({
                     <span className="rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
                       {group.rows.length}
                     </span>
-                    {group.rows.some((row) => !isCountedInTotal(row)) ? (
-                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
-                        {t('accounts.excludeFromTotal.groupHasExcluded')}
-                      </span>
-                    ) : null}
                   </span>
                 </span>
                 <span className="ml-auto flex min-w-0 max-w-full items-center gap-2 [overflow-wrap:anywhere]">
@@ -276,9 +270,6 @@ function HiddenAccountsSection({
       >
         <span className="text-[13px] font-medium text-muted-foreground">
           {t('accounts.hidden.sectionTitle', { count: rows.length })}
-          {rows.some((row) => !isCountedInTotal(row)) && (
-            <span className="ml-2 text-xs">{t('accounts.excludeFromTotal.groupHasExcluded')}</span>
-          )}
         </span>
         <div className="ml-auto flex max-w-full items-center gap-3 [overflow-wrap:anywhere]">
           <div className="flex flex-col items-end gap-0.5">

@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
 import {
   fetchAdminDevices,
   fetchAdminUsers,
   fetchCloudVersion,
+  revokeDevice,
   type AdminDevice,
   type UserAdmin,
 } from '@beecount/api-client'
 import {
+  Button,
   Input,
   Select,
   SelectContent,
@@ -45,8 +47,11 @@ export function SettingsDevicesPage() {
 function DevicesList() {
   const t = useT()
   const toast = useToast()
-  const { token, isAdmin, isAdminResolved } = useAuth()
+  const { token, sessionUserId, isAdmin, isAdminResolved } = useAuth()
 
+  const listRequest = useRef(0)
+  const [hasMore, setHasMore] = useState(false)
+  const [loading, setLoading] = useState(false)
   const [rows, setRows] = useState<AdminDevice[]>([])
   const [listQuery, setListQuery] = useState('')
   const [listUserFilter, setListUserFilter] = useState('__all__')
@@ -59,19 +64,47 @@ function DevicesList() {
     [toast, t]
   )
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (offset = 0) => {
+    const request = ++listRequest.current
+    setLoading(true)
     try {
       const devices = await fetchAdminDevices(token, {
         user_id: isAdmin && listUserFilter !== '__all__' ? listUserFilter : undefined,
         q: listQuery || undefined,
         active_within_days: windowDays === 'all' ? 0 : 30,
         limit: 200,
+        offset,
       })
-      setRows(devices.items)
+      if (request !== listRequest.current) return
+      setRows(previous => {
+        if (!offset) return devices.items
+        const merged = new Map(previous.map(row => [row.id, row]))
+        for (const row of devices.items) merged.set(row.id, row)
+        return Array.from(merged.values())
+      })
+      setHasMore(devices.items.length > 0 && offset + devices.items.length < devices.total)
     } catch (err) {
-      notifyError(err)
+      if (request === listRequest.current) notifyError(err)
+    } finally {
+      if (request === listRequest.current) setLoading(false)
     }
   }, [token, isAdmin, listUserFilter, listQuery, windowDays, notifyError])
+
+  async function removeDevice(device: AdminDevice) {
+    if (!sessionUserId || device.user_id !== sessionUserId || device.is_current !== false) return false
+    try {
+      await revokeDevice(token, device.id)
+      // 忽略删除前发起的列表请求，防止旧响应把设备加回来。
+      listRequest.current++
+      setLoading(false)
+      setRows(previous => previous.filter(row => row.id !== device.id))
+      toast.success(t('ops.devices.removed'))
+      return true
+    } catch (err) {
+      notifyError(err)
+      return false
+    }
+  }
 
   // admin 用户列表:仅 admin 才拉,非 admin 不渲染筛选下拉。
   useEffect(() => {
@@ -110,6 +143,7 @@ function DevicesList() {
   useEffect(() => {
     if (!isAdminResolved) return
     void refresh()
+    return () => { listRequest.current++ }
   }, [isAdminResolved, refresh])
 
   return (
@@ -147,10 +181,20 @@ function DevicesList() {
         </Select>
       </div>
       <OpsDevicesPanel
+        key={sessionUserId}
         rows={rows}
+        sessionUserId={sessionUserId}
+        onRemove={removeDevice}
         onReload={() => void refresh()}
         recommendedAppVersion={recommendedAppVersion}
       />
+      {hasMore && (
+        <div className="flex justify-center">
+          <Button variant="outline" disabled={loading} onClick={() => void refresh(rows.length)}>
+            {t(loading ? 'common.loading' : 'ops.devices.loadMore')}
+          </Button>
+        </div>
+      )}
     </div>
   )
 }

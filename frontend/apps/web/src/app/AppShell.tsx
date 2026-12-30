@@ -54,6 +54,8 @@ import {
   readPersistedValue,
   writePersistedValue,
 } from '../lib/persistentCache'
+import { removeLocalLedger } from '../local/store'
+import { resolveActiveLedger, startupDefaultLedger } from '../lib/navigationSync'
 import { jwtUserId } from '../state/jwt'
 import { parseRoute, routePath } from '../state/router'
 import { AppHeader } from './AppHeader'
@@ -112,60 +114,65 @@ export function AppShell({ token, onLogout }: Props) {
     () => `beecount.active-ledger.${sessionUserId || 'anon'}`,
     [sessionUserId]
   )
-  const [activeLedgerId, setActiveLedgerIdRaw] = useState<string>(() => {
-    if (typeof window === 'undefined') return ''
-    try {
-      return window.localStorage.getItem(activeLedgerStorageKey) || ''
-    } catch {
-      return ''
-    }
+  const [previousLedger, setPreviousLedger] = useState(() => {
+    try { return window.localStorage.getItem(activeLedgerStorageKey) || '' }
+    catch { return '' }
   })
-
-  const setActiveLedgerId = useCallback(
-    (next: string) => {
-      setActiveLedgerIdRaw(next)
-      try {
-        if (next) {
-          window.localStorage.setItem(activeLedgerStorageKey, next)
-        } else {
-          window.localStorage.removeItem(activeLedgerStorageKey)
-        }
-      } catch {
-        // localStorage 在 private mode / 超配额时可能抛异常,忽略即可。
-      }
-    },
-    [activeLedgerStorageKey]
-  )
-
-  const reconcileActiveLedger = useCallback(
-    (rows: ReadLedger[]) => {
-      if (rows.length === 0) {
-        if (activeLedgerId) setActiveLedgerId('')
-        return
-      }
-      if (activeLedgerId && rows.some((r) => r.ledger_id === activeLedgerId)) {
-        return
-      }
-      setActiveLedgerId(rows[0].ledger_id)
-    },
-    [activeLedgerId, setActiveLedgerId]
-  )
-
-  const acceptLedgers = useCallback((rows: ReadLedger[]) => {
-    setLedgers(rows)
-    writePersistedValue(cacheScope, 'shell:ledgers', rows.filter(l => l.is_member !== false))
-    reconcileActiveLedger(rows)
-  }, [cacheScope, reconcileActiveLedger])
-
-  const refreshLedgers = useCallback(async () => {
-    acceptLedgers(await fetchReadLedgers(token))
-  }, [token, acceptLedgers])
+  // Default applies at launch. Keep explicit links and subsequent manual
+  // selections independent of profile refreshes, even when requests race.
+  const [requestedLedger, setActiveLedgerId] = useState(() => {
+    const parsed = parseRoute(location.pathname)
+    return new URLSearchParams(location.search).get('ledger') || (parsed.kind === 'app' ? parsed.ledgerId : '')
+  })
+  const [startupLedger, setStartupLedger] = useState(() => startupDefaultLedger(sessionUserId, profileMe?.appearance))
+  const awaitingInitialProfile = useRef(true)
+  const activeLedgerId = resolveActiveLedger(ledgers, requestedLedger, startupLedger, previousLedger)
 
   useEffect(() => {
-    const clear = () => {
-      setLedgers([])
+    if (!activeLedgerId || previousLedger === activeLedgerId) return
+    setPreviousLedger(activeLedgerId)
+    try { window.localStorage.setItem(activeLedgerStorageKey, activeLedgerId) }
+    catch { /* Private browsing or quota exceeded. */ }
+  }, [activeLedgerId, previousLedger, activeLedgerStorageKey])
+
+  const latestLedgers = useRef(ledgers)
+  const ledgerRequest = useRef(0)
+  const acceptLedgers = useCallback((rows: ReadLedger[]) => {
+    ledgerRequest.current++
+    latestLedgers.current = rows
+    setLedgers(rows)
+    writePersistedValue(cacheScope, 'shell:ledgers', rows.filter(l => l.is_member !== false))
+  }, [cacheScope])
+
+  const refreshLedgers = useCallback(async (removedId?: string) => {
+    if (removedId) {
+      // The mutation has already committed. A failed or delayed list request
+      // must not bring the deleted ledger back or turn success into an error.
+      const remaining = latestLedgers.current.filter(row => row.ledger_id !== removedId)
+      acceptLedgers(remaining)
+      window.dispatchEvent(new CustomEvent('beecount:ledger-removed', {
+        detail: { userId: sessionUserId, ledgerId: removedId },
+      }))
+      if (activeLedgerId === removedId) setStartupLedger(startupDefaultLedger(sessionUserId))
+      setActiveLedgerId(id => id === removedId ? '' : id)
+      if (!remaining.length) {
+        setPreviousLedger('')
+        try { window.localStorage.removeItem(activeLedgerStorageKey) } catch { /* Private mode. */ }
+      }
+      await removeLocalLedger(sessionUserId, removedId)
+      return
+    }
+    const request = ++ledgerRequest.current
+    const rows = await fetchReadLedgers(token)
+    if (request === ledgerRequest.current) acceptLedgers(rows)
+  }, [token, sessionUserId, activeLedgerId, activeLedgerStorageKey, acceptLedgers])
+
+  useEffect(() => {
+    const clear = (event: Event) => {
+      const rows = (event as CustomEvent<ReadLedger[]>).detail
+      acceptLedgers(rows || [])
       setCacheGeneration(prev => prev + 1)
-      void refreshLedgers().catch(() => {})
+      if (!rows) void refreshLedgers().catch(() => {})
     }
     const accept = (event: Event) => acceptLedgers((event as CustomEvent<ReadLedger[]>).detail)
     window.addEventListener('beecount:local-ledgers', accept)
@@ -183,6 +190,10 @@ export function AppShell({ token, onLogout }: Props) {
     const row = updated ?? await fetchProfileMe(token)
     // A GET started before a successful PATCH must not restore the old layout.
     if (request !== profileRequest.current) return
+    if (awaitingInitialProfile.current && row.user_id === sessionUserId) {
+      awaitingInitialProfile.current = false
+      setStartupLedger(startupDefaultLedger(sessionUserId, row.appearance))
+    }
     setProfileMe(row)
     setProfileLoaded(true)
     if (typeof row.is_admin === 'boolean') {
@@ -192,7 +203,7 @@ export function AppShell({ token, onLogout }: Props) {
     writePersistedValue(cacheScope, 'shell:profileMe', row)
     applyIncomeColorScheme(row.income_is_red ?? true)
     applyServerPrimaryColor(row.theme_primary_color)
-  }, [token, cacheScope, applyServerPrimaryColor])
+  }, [token, cacheScope, sessionUserId, applyServerPrimaryColor])
 
   useEffect(() => {
     const resume = () => { void refreshProfile().catch(() => {}) }

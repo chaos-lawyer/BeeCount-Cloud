@@ -6,9 +6,32 @@
 from __future__ import annotations
 
 from ... import snapshot_builder
-from ._shared import *  # noqa: F401,F403 — 拉取所有 imports / helpers / router / constants
+from ...ledger_lifecycle import deleted_change_id
+from ._shared import (
+    SCOPE_APP_WRITE,
+    SCOPE_WEB_READ,
+    Depends,
+    Request,
+    Session,
+    SyncChangeOut,
+    SyncFullResponse,
+    User,
+    _max_cursor_for_ledgers,
+    datetime,
+    get_accessible_ledger_by_external_id,
+    get_current_user,
+    get_db,
+    json,
+    list_accessible_ledgers,
+    require_any_scopes,
+    router,
+    snapshot_cache,
+    sync_client_version_check,
+    timezone,
+)
 
-@router.get("/full", response_model=SyncFullResponse)
+
+@router.get("/full", response_model=SyncFullResponse, response_model_exclude_unset=True)
 def full_snapshot(
     request: Request,
     ledger_id: str,
@@ -33,24 +56,18 @@ def full_snapshot(
         db,
         user_id=current_user.id,
         ledger_external_id=ledger_id,
+        include_deleted=True,
     )
     if row is None:
         return SyncFullResponse(ledger_id=ledger_id, snapshot=None, latest_cursor=latest_cursor)
     ledger, role = row
 
-    # Tombstone 检查:若最后一次 ledger_snapshot 是 delete(account 被软删),返回 None
-    last_tombstone = db.scalar(
-        select(SyncChange.action)
-        .where(
-            SyncChange.ledger_id == ledger.id,
-            SyncChange.entity_type == "ledger_snapshot",
-            SyncChange.action == "delete",
+    # Check before accessing the cache. Do not disclose tombstones to non-members.
+    tombstone = deleted_change_id(db, ledger.id)
+    if tombstone is not None:
+        return SyncFullResponse(
+            ledger_id=ledger_id, snapshot=None, latest_cursor=latest_cursor, deleted_change_id=tombstone,
         )
-        .order_by(SyncChange.change_id.desc())
-        .limit(1)
-    )
-    if last_tombstone == "delete":
-        return SyncFullResponse(ledger_id=ledger_id, snapshot=None, latest_cursor=latest_cursor)
 
     # Ledger 没任何 change → 空账本,返回 None
     ledger_change_id = snapshot_builder.latest_change_id(db, ledger.id)
@@ -92,9 +109,10 @@ def full_snapshot(
             ledger_id=ledger_id,
             entity_type="ledger_snapshot",
             entity_sync_id=ledger.external_id,
-            action=cast("Any", "upsert"),
+            action="upsert",
             payload=payload_json,
             updated_at=datetime.now(timezone.utc),
             updated_by_device_id=None,
+            scope="ledger",
         ),
     )

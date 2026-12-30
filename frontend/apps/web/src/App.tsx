@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useState } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 
-import { API_BASE, clearStoredSession, configureHttp, getStoredUserId, refreshAuth } from '@beecount/api-client'
+import { API_BASE, clearStoredSession, configureHttp, getStoredDeviceId, getStoredUserId, refreshAuth } from '@beecount/api-client'
 import { useT } from '@beecount/ui'
 
 import { RecurringLayout } from './context/RecurringContext'
@@ -128,30 +128,32 @@ export function App() {
 
 function AppRoutes() {
   const location = useLocation()
+  const [deviceRevoked, setDeviceRevoked] = useState(false)
   const [token, setToken] = useState<string>(() => {
     const scoped = localStorage.getItem(TOKEN_KEY)
     if (scoped) return scoped
     return localStorage.getItem(LEGACY_TOKEN_KEY) || ''
   })
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (token) {
       localStorage.setItem(TOKEN_KEY, token)
-      localStorage.removeItem(LEGACY_TOKEN_KEY)
-    } else {
-      localStorage.removeItem(TOKEN_KEY)
       localStorage.removeItem(LEGACY_TOKEN_KEY)
     }
   }, [token])
 
-  const handleLogout = useCallback((discard = false) => {
+  const handleLogout = useCallback((discard = false, revoked = false) => {
     const prev = getStoredUserId()
     if (prev) {
       clearWorkspace(prev, discard)
       clearCursor(prev)
       clearUserScopedStorage(prev)
     }
+    // 其他标签页收到用户/设备变动后会立即重载，先同步清除访问令牌。
+    localStorage.removeItem(TOKEN_KEY)
+    localStorage.removeItem(LEGACY_TOKEN_KEY)
     clearStoredSession()
+    setDeviceRevoked(revoked)
     // RequireAuth 在 token 清空时统一跳转到登录页。
     setToken('')
   }, [])
@@ -160,19 +162,22 @@ function AppRoutes() {
   useLayoutEffect(() => {
     if (!loggedIn) return
     const userId = jwtUserId(token) || getStoredUserId()
+    let deviceId = getStoredDeviceId()
     const local = startWorkspace(userId || '', token)
     configureHttp({
       local,
       accessToken: token,
       refreshToken: () => refreshAuth(userId),
       onTokenRefreshed: fresh => {
+        deviceId ??= getStoredDeviceId()
         if (local) local.token = fresh
         setToken(fresh)
       },
-      onLogout: handleLogout,
+      onLogout: reason => handleLogout(false, reason === 'device_revoked'),
     })
     const onStorage = (event: StorageEvent) => {
-      if (event.key === 'beecount.user_id.' + API_BASE && event.newValue !== userId) {
+      if ((event.key === 'beecount.user_id.' + API_BASE && event.newValue !== userId)
+        || (event.key === 'beecount.web.device_id.' + API_BASE && event.newValue !== deviceId)) {
         // 新登录由另一个标签页完成，不能用本标签的退出逻辑清掉新凭据。
         stopWorkspace()
         window.location.reload()
@@ -210,7 +215,7 @@ function AppRoutes() {
           token ? (
             <Navigate to={loginDestination(location.state)} replace />
           ) : (
-            <LoginPage onLoggedIn={nextToken => setToken(nextToken)} />
+            <LoginPage deviceRevoked={deviceRevoked} onLoggedIn={nextToken => setToken(nextToken)} />
           )
         }
       />

@@ -17,9 +17,8 @@ from ..concurrency import lock_ledger_for_materialize
 from ..config import get_settings
 from ..database import get_db
 from ..deps import get_current_user, require_admin_user, require_any_scopes, require_scopes
-from ..ledger_access import (
-    get_accessible_ledger_by_external_id,
-)
+from ..ledger_access import get_accessible_ledger_by_external_id, get_member_role
+from ..ledger_lifecycle import RESTORE_ID, restore_snapshot
 from ..logging_ring import get_ring_buffer
 from ..models import (
     AttachmentFile,
@@ -63,6 +62,7 @@ from ..schemas import (
 )
 from ..services import data_cleanup as data_cleanup_svc
 from ..services.ai.docs_refresh import get_docs_refresh_service
+from ..time_utils import as_utc
 from ..security import SCOPE_APP_WRITE, SCOPE_OPS_WRITE, hash_password, verify_password
 from .. import projection, snapshot_cache
 
@@ -168,13 +168,11 @@ def _load_user_profile_map(db: Session, user_ids: list[str]) -> dict[str, UserPr
     return {row.user_id: row for row in rows}
 
 
-def _to_admin_device_out(device: Device, user_email: str, *, threshold: datetime) -> AdminDeviceOut:
-    last_seen = device.last_seen_at
-    compare_threshold = threshold
-    if last_seen.tzinfo is None and threshold.tzinfo is not None:
-        compare_threshold = threshold.replace(tzinfo=None)
-    elif last_seen.tzinfo is not None and threshold.tzinfo is None:
-        compare_threshold = threshold.replace(tzinfo=timezone.utc)
+def _to_admin_device_out(
+    device: Device, user_email: str, *, threshold: datetime, current_device_id: str,
+) -> AdminDeviceOut:
+    # SQLite drops the timezone on read. All stored timestamps are UTC.
+    last_seen = as_utc(device.last_seen_at)
     return AdminDeviceOut(
         id=device.id,
         name=device.name,
@@ -183,9 +181,10 @@ def _to_admin_device_out(device: Device, user_email: str, *, threshold: datetime
         os_version=device.os_version,
         device_model=device.device_model,
         last_ip=device.last_ip,
-        created_at=device.created_at,
+        created_at=as_utc(device.created_at),
         last_seen_at=last_seen,
-        is_online=last_seen >= compare_threshold and device.revoked_at is None,
+        is_online=last_seen >= as_utc(threshold) and device.revoked_at is None,
+        is_current=device.id == current_device_id,
         user_id=device.user_id,
         user_email=user_email,
     )
@@ -646,6 +645,7 @@ def online_devices(
 
 @router.get("/devices", response_model=AdminDeviceListOut)
 def list_devices(
+    request: Request,
     q: str | None = Query(default=None),
     user_id: str | None = Query(default=None),
     online_only: bool = Query(default=False),
@@ -702,7 +702,13 @@ def list_devices(
     rows = db.execute(data_query).all()
     return AdminDeviceListOut(
         total=total,
-        items=[_to_admin_device_out(device, email, threshold=online_threshold) for device, email in rows],
+        items=[
+            _to_admin_device_out(
+                device, email, threshold=online_threshold,
+                current_device_id=request.state.bc_jwt_payload["device_id"],
+            )
+            for device, email in rows
+        ],
     )
 
 
@@ -910,6 +916,7 @@ def list_backup_artifacts(
             db,
             user_id=current_user.id,
             ledger_external_id=ledger_id,
+            include_deleted=True,  # Owners can still find their backups for an explicit restore.
         )
         if row is None:
             raise HTTPException(status_code=404, detail="Ledger not found")
@@ -989,21 +996,28 @@ async def restore_backup(
     backup = db.scalar(select(BackupSnapshot).where(BackupSnapshot.id == req.snapshot_id))
     if not backup:
         raise HTTPException(status_code=404, detail="Snapshot not found")
-    ledger = db.scalar(select(Ledger).where(Ledger.id == backup.ledger_id))
-    if not ledger:
+    await run_in_threadpool(lock_ledger_for_materialize, db, backup.ledger_id)
+    ledger = db.scalar(select(Ledger).where(Ledger.id == backup.ledger_id).with_for_update())
+    if not ledger or (
+        not current_user.is_admin and (
+            ledger.user_id != current_user.id
+            or get_member_role(db, user_id=current_user.id, ledger_id=ledger.id) != "owner"
+        )
+    ):
         raise HTTPException(status_code=404, detail="Ledger not found")
 
-    # Single-user-per-ledger: only the owner (or an admin) may restore.
-    if ledger.user_id != current_user.id and not current_user.is_admin:
-        raise HTTPException(status_code=404, detail="Ledger not found")
-
-    await run_in_threadpool(lock_ledger_for_materialize, db, ledger.id)
-    payload = json.loads(backup.snapshot_json)
+    try:
+        payload = json.loads(backup.snapshot_json)
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=422, detail="Invalid ledger snapshot") from None
+    restored_snapshot = restore_snapshot(payload, legacy_backup=True)
+    if restored_snapshot is None:
+        raise HTTPException(status_code=422, detail="Invalid ledger snapshot")
     sync_row = SyncChange(
-        user_id=current_user.id,
+        user_id=ledger.user_id,
         ledger_id=backup.ledger_id,
         entity_type="ledger_snapshot",
-        entity_sync_id="ledger_snapshot_restore",
+        entity_sync_id=RESTORE_ID,
         action="upsert",
         payload_json=payload,
         updated_at=datetime.now(timezone.utc),
@@ -1014,23 +1028,13 @@ async def restore_backup(
     db.flush()
     snapshot_cache.invalidate(backup.ledger_id)
     # Projection 整表重建 —— backup 回滚到老版本,不能跑增量 diff,最稳是清零再回填
-    restored_snapshot: dict[str, Any] | None = None
-    content = payload.get("content") if isinstance(payload, dict) else None
-    if isinstance(content, str) and content.strip():
-        try:
-            maybe_snap = json.loads(content)
-            if isinstance(maybe_snap, dict):
-                restored_snapshot = maybe_snap
-        except json.JSONDecodeError:
-            restored_snapshot = None
-    if restored_snapshot is not None:
-        projection.rebuild_from_snapshot(
-            db,
-            ledger_id=backup.ledger_id,
-            user_id=ledger.user_id,
-            snapshot=restored_snapshot,
-            source_change_id=sync_row.change_id,
-        )
+    projection.rebuild_from_snapshot(
+        db,
+        ledger_id=backup.ledger_id,
+        user_id=ledger.user_id,
+        snapshot=restored_snapshot,
+        source_change_id=sync_row.change_id,
+    )
     db.add(
         AuditLog(
             user_id=current_user.id,

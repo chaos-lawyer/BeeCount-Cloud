@@ -47,7 +47,7 @@ async def _request(
     # Only static subpaths and canonical UUIDs. The caller never supplies a URL,
     # headers or identity. The short-lived JWT stays inside the ASGI transport.
     scopes = [SCOPE_WEB_READ, SCOPE_WEB_WRITE] if write else [SCOPE_WEB_READ]
-    token = _create_token(user.id, "access", timedelta(seconds=60), scopes, client_type="web")
+    token = _create_token(user.id, "access", timedelta(seconds=60), scopes, client_type="mcp_internal")
     headers = {"Authorization": f"Bearer {token}", "X-Device-ID": "mcp-internal"}
     if key is not None:
         headers["Idempotency-Key"] = key

@@ -32,6 +32,7 @@ from ..ledger_access import (
     get_member_role,
     require_accessible_ledger_by_external_id,
 )
+from ..ledger_lifecycle import visible_ledger
 from ..metrics import metrics
 from ..models import Ledger, LedgerInvite, LedgerMember, User, UserProfile
 from ..security import (
@@ -474,7 +475,7 @@ def preview_invite(
             detail="Invalid or expired invite",
         )
 
-    ledger = db.scalar(select(Ledger).where(Ledger.id == invite.ledger_id))
+    ledger = db.scalar(select(Ledger).where(Ledger.id == invite.ledger_id, visible_ledger()))
     if ledger is None:
         # 边界:邀请创建后账本被删 → 邀请失效
         _record_invite_failure(request, user_id=current_user.id, action="preview")
@@ -534,7 +535,7 @@ async def accept_invite(
             detail="Invalid or expired invite",
         )
 
-    ledger = db.scalar(select(Ledger).where(Ledger.id == invite.ledger_id).with_for_update())
+    ledger = db.scalar(select(Ledger).where(Ledger.id == invite.ledger_id, visible_ledger()).with_for_update())
     if ledger is None:
         _record_invite_failure(request, user_id=current_user.id, action="accept")
         raise HTTPException(

@@ -8,7 +8,7 @@ router endpoint,而不是直接动 DB。原因:
 
 为了让 self-call 通过 auth,我们为当前 PAT user 临时签发一个**仅本进程内**
 的短期 JWT(60 秒过期),作为 self-call 的 access token。这个 JWT 不出
-进程,scope 严格限制为 SCOPE_APP_WRITE,client_type='app'。
+进程,scope 严格限制为 SCOPE_APP_WRITE,client_type='mcp_internal'。
 
 危险操作(delete)需要二次确认 — LLM 调用时如果 confirm=False 返回
 "待确认"状态,LLM 跟用户确认后带 confirm=True 调一次。
@@ -54,7 +54,7 @@ class MCPRequestError(RuntimeError):
 
 # self-call 内部 JWT — 仅当前进程当下用,60 秒有效。比给 PAT 永久 SCOPE_APP_
 # WRITE 安全 — PAT 只有 mcp:* scope,不能走 web/app 路径;但 self-call 的
-# 短期 JWT 模拟 'app' client,让 write router 收的就是普通 mobile 提交。
+# 短期内部 JWT 只用于已授权 MCP 工具的进程内请求。
 _SELF_TOKEN_TTL_SEC = 60
 
 # MCP 记账自动打的标签 —— 跟 mobile AI 记账(zh `AI记账` / en `AI`)区分开,
@@ -73,7 +73,7 @@ def _internal_token(user: User) -> str:
         token_type="access",
         expires_delta=timedelta(seconds=_SELF_TOKEN_TTL_SEC),
         scopes=[SCOPE_APP_WRITE],
-        client_type="app",
+        client_type="mcp_internal",
     )
 
 

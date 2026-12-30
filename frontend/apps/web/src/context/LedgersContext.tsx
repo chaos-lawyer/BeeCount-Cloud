@@ -20,8 +20,8 @@ export interface LedgersContextValue {
   /** 当前账本的币种,无账本时回落 CNY 方便 UI 直接渲染 */
   currency: string
   setActiveLedgerId: (id: string) => void
-  /** 重新拉取 ledgers 列表。mutation 成功后调。 */
-  refreshLedgers: () => Promise<void>
+  /** 删除或退出成功后传入对应 ID，立即移除本地缓存，再后台核对。 */
+  refreshLedgers: (removedId?: string) => Promise<void>
 }
 
 const LedgersContext = createContext<LedgersContextValue | null>(null)
@@ -30,7 +30,7 @@ interface Props {
   ledgers: ReadLedger[]
   activeLedgerId: string | null
   setActiveLedgerId: (id: string) => void
-  refreshLedgers: () => Promise<void>
+  refreshLedgers: (removedId?: string) => Promise<void>
   children: ReactNode
 }
 

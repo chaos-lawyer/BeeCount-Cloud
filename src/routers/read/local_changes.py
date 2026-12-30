@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from ...database import get_db
 from ...deps import get_current_user
+from ...ledger_lifecycle import visible_ledger
 from ...models import Ledger, LedgerMember, User
 from ...models import ReadTxProjection as Tx
 from ...models import SyncChange as Change
@@ -65,16 +66,6 @@ def local_version(
 ) -> LocalVersionOut:
     """Compare the complete result, including lost memberships and decreasing cursors."""
     response.headers["Cache-Control"] = "private, no-store"
-    # Restrict the aggregate to snapshots via the (ledger, entity_type, ...)
-    # index. ORDER BY change_id LIMIT 1 can scan a whole snapshot-free ledger.
-    snapshot_id = (
-        select(func.max(Change.change_id))
-        .where(Change.ledger_id == Ledger.id, Change.entity_type == "ledger_snapshot")
-        .group_by(Change.ledger_id)
-        .correlate(Ledger)
-        .scalar_subquery()
-    )
-    latest_snapshot = select(Change.action).where(Change.change_id == snapshot_id).scalar_subquery()
     # Single statement with index lookups, no event bodies or transaction counts.
     # Start from User so even a user with no ledgers has a dictionary cursor.
     rows = db.execute(
@@ -84,7 +75,7 @@ def local_version(
             LedgerMember.role,
             _ledger_head(Ledger.id).label("source"),
             _dictionary_head(Ledger.user_id).label("owner"),
-            latest_snapshot.label("snapshot_action"),
+            visible_ledger().label("visible"),
         )
         .select_from(User)
         .outerjoin(LedgerMember, LedgerMember.user_id == User.id)
@@ -98,7 +89,7 @@ def local_version(
             cursor=max(row.source or 0, row.owner or 0),
         )
         for row in rows
-        if row.external_id is not None and row.snapshot_action != "delete"
+        if row.external_id is not None and row.visible
     ]
     return LocalVersionOut(
         ledgers=sorted(ledgers, key=lambda item: item.ledger_id),

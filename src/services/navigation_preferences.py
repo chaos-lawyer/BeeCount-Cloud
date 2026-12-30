@@ -1,4 +1,4 @@
-"""Private, independently patched Web navigation and per-ledger artwork."""
+"""Private navigation, startup ledger and per-ledger artwork."""
 
 from typing import Annotated, Literal
 
@@ -7,7 +7,11 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 from .account_icons import AccountIcon
 
-_PROTECTED = ("web_navigation", "web_navigation_version", "ledger_icons", "ledger_icons_version")
+_PROTECTED = (
+    "web_navigation", "web_navigation_version",
+    "ledger_icons", "ledger_icons_version",
+    "default_ledger_id", "default_ledger_id_version",
+)
 LedgerKey = Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[^\x00-\x1f\x7f]+$")]
 
 
@@ -25,7 +29,17 @@ class NavigationPatch(BaseModel):
     # Use the same external ID as /read/ledgers. A new device may set an icon
     # before the first ledger upload, just like it can configure account groups.
     ledger_icons: dict[LedgerKey, AccountIcon | None] | None = Field(default=None, max_length=256)
+    # This personal preference may arrive before a newly created ledger.
+    # Readers resolve it only against their own accessible ledger list.
+    default_ledger_id: LedgerKey | None = None
     initialize_preferences: StrictBool = False
+
+    @field_validator("default_ledger_id")
+    @classmethod
+    def valid_default(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("Empty ledger ID")
+        return value
 
     @field_validator("web_navigation")
     @classmethod
@@ -43,8 +57,8 @@ class NavigationPatch(BaseModel):
             else:
                 appearance.pop(key, None)
 
-        def replace(key: str, value: list | dict) -> None:
-            if saved.get(key) == value:
+        def replace(key: str, value: list | dict | str | None) -> None:
+            if key in saved and saved[key] == value:
                 return
             appearance[key] = value
             version = saved.get(key + "_version")
@@ -52,6 +66,13 @@ class NavigationPatch(BaseModel):
 
         if self.web_navigation and (not self.initialize_preferences or "web_navigation" not in saved):
             replace("web_navigation", [item.model_dump() for item in self.web_navigation])
+
+        # Missing is a partial update. An explicit null must be acknowledged
+        # even on a new profile so offline clients can retire a queued reset.
+        if "default_ledger_id" in self.model_fields_set and (
+            not self.initialize_preferences or "default_ledger_id" not in saved
+        ):
+            replace("default_ledger_id", self.default_ledger_id)
 
         if self.ledger_icons:
             current = saved.get("ledger_icons")

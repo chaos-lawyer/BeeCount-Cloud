@@ -55,11 +55,14 @@ export type NavigationPatch = {
   web_navigation?: { key: string; visible: boolean }[]
   /** Keyed by ledger external ID. Null explicitly resets an icon. */
   ledger_icons?: Record<string, string | null>
+  /** External ledger ID. An explicit null clears the startup preference. */
+  default_ledger_id?: string | null
 }
 
 export type ProfileAppearance = NavigationPatch & {
   web_navigation_version?: number
   ledger_icons_version?: number
+  default_ledger_id_version?: number
   /** 读自 appearance，更新走独立的顶层 account_groups 并携带 version。 */
   account_groups?: AccountGroups
   /** 顶部皮肤 id:'none' | 'aurora' | 'mountains' | … 详见 mobile kHeaderSkins */
@@ -777,6 +780,7 @@ export type TagPayload = {
 }
 
 export type AdminDevice = {
+  is_current?: boolean
   id: string
   name: string
   platform: string

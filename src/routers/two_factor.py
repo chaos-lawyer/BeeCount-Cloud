@@ -237,13 +237,14 @@ def verify(
     device = _upsert_device(
         db,
         user.id,
-        req.device_id,
+        payload.get("device_id") or req.device_id,
         req.device_name,
         req.platform,
         app_version=req.app_version,
         os_version=req.os_version,
         device_model=req.device_model,
         last_ip=request.client.host if request.client else None,
+        allow_reenroll=payload["client_type"] == "web" or payload.get("interactive_login") is True,
     )
     # Keep the client identity that started this login through the challenge.
     token_response = _issue_tokens(db, user, device, client_type=payload["client_type"])

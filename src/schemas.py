@@ -38,6 +38,8 @@ class AuthRegisterRequest(BaseModel):
 class AuthLoginRequest(BaseModel):
     email: str
     password: str
+    # Older phones retry saved credentials without user interaction.
+    interactive_login: bool = False
     device_id: str | None = None
     device_name: str | None = None
     platform: str | None = None
@@ -338,6 +340,7 @@ class SyncFullResponse(BaseModel):
     ledger_id: str
     snapshot: SyncChangeOut | None
     latest_cursor: int
+    deleted_change_id: int | None = None
 
 
 class SyncLedgerOut(BaseModel):
@@ -1093,6 +1096,7 @@ class AdminDeviceOut(BaseModel):
     created_at: datetime
     last_seen_at: datetime
     is_online: bool
+    is_current: bool
     user_id: str
     user_email: str
 

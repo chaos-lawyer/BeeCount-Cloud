@@ -6,14 +6,18 @@
 """
 from __future__ import annotations
 
+import json
 from contextlib import nullcontext
 
 from starlette.concurrency import run_in_threadpool
 
+from ... import projection, snapshot_cache
 from ...concurrency import lock_sync_writer
-from ...models import SyncOperationReceipt, TransactionMoveRetirement
+from ...ledger_access import WRITABLE_ROLES, list_ledger_members, list_owned_shared_ledgers
+from ...ledger_lifecycle import RESTORE_ID, LedgerHead, lifecycle_heads, restore_snapshot
+from ...models import ReadBudgetProjection, SyncOperationReceipt, TransactionMoveRetirement
 from ...recurring_handoff import check_mobile_push
-from ...schemas import SyncChangeOut, SyncPushItemResult
+from ...schemas import SyncChangeIn, SyncChangeOut, SyncPushItemResult
 from ...services.category_icon import ensure_material_category_icon
 from ...services.financial_details import financial_details_for, validate_split_categories
 from ...services.settlements import SettlementConflict
@@ -64,9 +68,41 @@ from ._shared import (
 )
 
 
+def _acknowledge(
+    db: Session, device_id: str, change: SyncChangeIn, row: SyncChange, receipt: SyncPushItemResult,
+) -> None:
+    if change.operation_id:
+        db.add(SyncOperationReceipt(
+            device_id=device_id, operation_id=change.operation_id,
+            change_id=row.change_id, ledger_id=row.ledger_id,
+            entity_type=change.entity_type, entity_sync_id=change.entity_sync_id,
+            action=change.action,
+        ))
+        db.flush()
+    receipt.status = "accepted"
+    receipt.change_id = row.change_id
+
+
+def _restore_version(db: Session, ledger: Ledger, change: SyncChangeIn, head: LedgerHead) -> SyncChange:
+    """Compare a pre-restore edit with its own current entity, never the backup body.
+
+    No event is appended. The returned version lets the existing LWW path send a
+    same-entity winner, including a deletion if the restored book omitted the row.
+    """
+    model = {"transaction": ReadTxProjection, "budget": ReadBudgetProjection}.get(change.entity_type)
+    absent = model is not None and db.get(model, (ledger.id, change.entity_sync_id)) is None
+    return SyncChange(
+        change_id=head.change_id, ledger_id=ledger.id, user_id=ledger.user_id, scope="ledger",
+        entity_type=change.entity_type, entity_sync_id=change.entity_sync_id,
+        action="delete" if absent else "upsert", updated_at=head.updated_at, payload_json={},
+    )
+
+
 def _winner(db: Session, row: SyncChange, ledger: Ledger | None) -> SyncChangeOut:
     """Include the materialized row even when its last event was a partial edit."""
     payload = dict(row.payload_json or {})
+    if row.action == "delete" and row.entity_type == "ledger_snapshot":
+        payload = {}
     if row.action != "delete":
         if row.scope == "user":
             payload.update(merge_with_existing_user(db, row.entity_type, row.user_id, row.entity_sync_id, {}))
@@ -139,6 +175,7 @@ async def _push_for_device(
     locked_ids: set[str] = set()
     preloaded_ids: set[str] = set()
     retired_transactions: set[tuple[str, str]] = set()
+    heads: dict[str, LedgerHead] = {}
     if req.changes:
         await run_in_threadpool(lock_sync_writer, db)
     if requested_ledgers:
@@ -151,7 +188,9 @@ async def _push_for_device(
             locked_ids.add(ledger_id)
         preloaded_ids.update(ledger_ids)
 
-        check_mobile_push(db, ledger_ids, req.changes, request.headers.get("X-BeeCount-Recurring"))
+        heads = lifecycle_heads(db, ledger_ids)
+        protected = [key for key in ledger_ids if key not in heads or heads[key].action != "delete"]
+        check_mobile_push(db, protected, req.changes, request.headers.get("X-BeeCount-Recurring"))
 
         tx_ids = list({
             change.entity_sync_id for change in req.changes if change.entity_type == "transaction"
@@ -209,11 +248,25 @@ async def _push_for_device(
                 db,
                 user_id=current_user.id,
                 ledger_external_id=change.ledger_id,
+                include_deleted=True,  # resolve the tombstone before considering auto-creation
             )
+            if (
+                change.entity_type == "ledger_snapshot" and change.action == "upsert"
+                and change.entity_sync_id == RESTORE_ID and change.restore_after_change_id is None
+                and (row is None or row[0].id not in heads or heads[row[0].id].action != "delete")
+            ):
+                # A client-supplied sync ID cannot mark a new lifetime or hide older events.
+                receipt.reason = "reserved_snapshot_id"
+                rejected += 1
+                continue
             if row is None:
                 # A replay cannot recreate a ledger that was subsequently removed
                 # or made inaccessible to this device.
-                if previous is not None:
+                if previous is not None or change.restore_after_change_id is not None or db.scalar(
+                    select(Ledger.id).where(
+                        Ledger.user_id == current_user.id, Ledger.external_id == change.ledger_id,
+                    )
+                ) is not None:
                     receipt.reason = "ledger_unavailable"
                     rejected += 1
                     continue
@@ -235,8 +288,10 @@ async def _push_for_device(
                 ledger, caller_role = row
                 # 共享账本 Phase 1:Editor 只能推 transaction / budget;不能推
                 # ledger / ledger_snapshot(账本 meta 改 / 删账本属 owner 操作)。
-                # 老协议没有 entity_type='ledger_snapshot' 路径(0011 后),所以
-                # 实际只挡 'ledger'。
+                if caller_role not in WRITABLE_ROLES:
+                    receipt.reason = "ledger_unavailable"
+                    rejected += 1
+                    continue
                 if caller_role != "owner" and change.entity_type in ("ledger", "ledger_snapshot"):
                     logger.warning(
                         "sync.push.reject ledger-meta change from non-owner "
@@ -250,6 +305,7 @@ async def _push_for_device(
         if ledger is not None and ledger.id not in locked_ids:
             await run_in_threadpool(lock_ledger_for_materialize, db, ledger.id)
             locked_ids.add(ledger.id)
+            heads.update(lifecycle_heads(db, [ledger.id]))
 
         # Clamp incoming updated_at to the server clock to neutralize client
         # clock skew. Without this, a mobile device whose local clock is ahead
@@ -264,7 +320,15 @@ async def _push_for_device(
         # ============================================================
         # LWW lookup —— scope-aware
         # ============================================================
-        if is_user_global:
+        head = heads.get(ledger.id) if ledger else None
+        deleted = head is not None and head.action == "delete"
+        restoring = None
+        if deleted:
+            # The ledger's lifecycle outranks entity timestamps, sync IDs and
+            # stale historical mobile snapshots. Never return a hidden tx as winner.
+            latest_entity_change = db.get(SyncChange, head.change_id)
+            assert latest_entity_change is not None
+        elif is_user_global:
             latest_entity_change = db.scalar(
                 select(SyncChange)
                 .where(
@@ -278,16 +342,20 @@ async def _push_for_device(
             )
         else:
             assert ledger is not None
-            latest_entity_change = db.scalar(
-                select(SyncChange)
-                .where(
-                    SyncChange.ledger_id == ledger.id,
-                    SyncChange.entity_type == change.entity_type,
-                    SyncChange.entity_sync_id == change.entity_sync_id,
-                )
-                .order_by(SyncChange.change_id.desc())
-                .limit(1)
+            entity_events = select(SyncChange).where(
+                SyncChange.ledger_id == ledger.id,
+                SyncChange.entity_type == change.entity_type,
+                SyncChange.entity_sync_id == change.entity_sync_id,
             )
+            if head:
+                # A full restore supersedes earlier individual entity versions.
+                entity_events = entity_events.where(SyncChange.change_id > head.change_id)
+            latest_entity_change = db.scalar(entity_events.order_by(SyncChange.change_id.desc()).limit(1))
+            if (head and latest_entity_change is None and change.restore_after_change_id is None
+                    and incoming_updated_at < _to_utc(head.updated_at)):
+                # A delayed cascade delete can reach us for the first time after
+                # a recovery. Apply the restore time as a floor to every entity.
+                latest_entity_change = _restore_version(db, ledger, change, head)
 
         if previous is not None:
             if (previous.entity_type != change.entity_type or previous.entity_sync_id != change.entity_sync_id
@@ -302,6 +370,46 @@ async def _push_for_device(
                     and (previous.change_id != latest_entity_change.change_id or change.changed_fields is not None)):
                 receipt.winner = _winner(db, latest_entity_change, ledger)
             continue
+
+        if deleted:
+            assert ledger is not None and latest_entity_change is not None
+            max_cursor = max(max_cursor, latest_entity_change.change_id)
+            if change.action == "delete" and change.restore_after_change_id is None:
+                # A storage delete and its cascade may arrive out of order.
+                # Persist even this no-op receipt so a retry after restore is harmless.
+                _acknowledge(db, req.device_id, change, latest_entity_change, receipt)
+                accepted += 1
+                continue
+            if change.entity_type == "ledger_snapshot" and change.restore_after_change_id is not None:
+                if change.action != "upsert" or change.restore_after_change_id != latest_entity_change.change_id:
+                    receipt.reason = "restore_version_mismatch"
+                else:
+                    restoring = restore_snapshot(change.payload)
+                    if restoring is None:
+                        receipt.reason = "invalid_ledger_snapshot"
+                    else:
+                        # The mobile restore is ledger-scoped. Do not overwrite or
+                        # replay stale owner dictionaries from the snapshot.
+                        restoring = {key: restoring.get(key, []) for key in ("items", "budgets")}
+                        change.payload = {"content": json.dumps(restoring, ensure_ascii=False)}
+                        incoming_updated_at = now
+                        check_mobile_push(db, [ledger.id], [change], request.headers.get("X-BeeCount-Recurring"))
+            else:
+                receipt.status = "conflict"
+                receipt.reason = "ledger_deleted"
+                conflict_count += 1
+                if len(conflict_samples) < 20:
+                    conflict_samples.append({
+                        "reason": receipt.reason, "ledgerId": change.ledger_id,
+                        "entityType": change.entity_type, "entitySyncId": change.entity_sync_id,
+                        "existingChangeId": latest_entity_change.change_id,
+                    })
+            if restoring is None:
+                rejected += 1
+                receipt.change_id = latest_entity_change.change_id
+                if req.return_results:
+                    receipt.winner = _winner(db, latest_entity_change, ledger)
+                continue
 
         if (
             ledger is not None
@@ -360,7 +468,7 @@ async def _push_for_device(
                 conflict_reason = "restore_deleted_transaction"
             elif change.restore_after_change_id is None:
                 conflict_reason = "entity_deleted"
-        if existing_tuple is not None and existing_tuple > incoming_tuple and conflict_reason is None:
+        if restoring is None and existing_tuple is not None and existing_tuple > incoming_tuple and conflict_reason is None:
             conflict_reason = "lww_rejected_older_change"
         if conflict_reason is not None:
             assert latest_entity_change is not None and existing_tuple is not None
@@ -408,7 +516,8 @@ async def _push_for_device(
             )
             continue
 
-        if not change.operation_id and existing_tuple is not None and existing_tuple == incoming_tuple:
+        if (restoring is None and not change.operation_id and existing_tuple == incoming_tuple
+                and latest_entity_change is not None and latest_entity_change.action == change.action):
             # Legacy clients identify retries by device and modification time.
             receipt.status = "accepted"
             receipt.change_id = latest_entity_change.change_id
@@ -576,6 +685,8 @@ async def _push_for_device(
             # 行就保留(避免 B 编辑 A 创建的 tx 时把 created 改成 B),否则用
             # 当前 actor。
             # updatedByUserId:始终用当前 actor(谁 push 就是谁编辑)。
+            if change.entity_type == "ledger_snapshot" and change.action == "delete":
+                change.payload = {}
             if change.entity_type == "transaction" and isinstance(change.payload, dict):
                 if not change.payload.get("updatedByUserId"):
                     change.payload["updatedByUserId"] = current_user.id
@@ -594,7 +705,7 @@ async def _push_for_device(
                 ledger_id=ledger.id,
                 scope="ledger",
                 entity_type=change.entity_type,
-                entity_sync_id=change.entity_sync_id,
+                entity_sync_id=RESTORE_ID if restoring is not None else change.entity_sync_id,
                 action=change.action,
                 payload_json=change.payload,
                 updated_at=incoming_updated_at,
@@ -602,11 +713,17 @@ async def _push_for_device(
                 updated_by_user_id=current_user.id,
             )
             try:
-                transaction_savepoint = db.begin_nested() if change.entity_type == "transaction" else nullcontext()
+                needs_savepoint = change.entity_type == "transaction" or restoring is not None
+                transaction_savepoint = db.begin_nested() if needs_savepoint else nullcontext()
                 with transaction_savepoint:
                     db.add(row_change)
                     db.flush()
-                    if change.entity_type in INDIVIDUAL_ENTITY_TYPES:
+                    if restoring is not None:
+                        projection.rebuild_from_snapshot(
+                            db, ledger_id=ledger.id, user_id=ledger.user_id,
+                            snapshot=restoring, source_change_id=row_change.change_id,
+                        )
+                    elif change.entity_type in INDIVIDUAL_ENTITY_TYPES:
                         apply_change_to_projection(
                             db,
                             ledger_id=ledger.id,
@@ -622,25 +739,25 @@ async def _push_for_device(
                     receipt.change_id = latest_entity_change.change_id
                     receipt.winner = _winner(db, latest_entity_change, ledger)
                 continue
+            except ValueError:
+                if restoring is None:
+                    raise
+                receipt.reason = "invalid_ledger_snapshot"
+                rejected += 1
+                continue
             except Exception:
                 logger.exception(
                     "sync.push.apply_failed entity=%s action=%s ledger=%s sync_id=%s",
                     change.entity_type, change.action, change.ledger_id, change.entity_sync_id,
                 )
                 raise
+            if change.entity_type == "ledger_snapshot" and (change.action == "delete" or restoring is not None):
+                heads[ledger.id] = LedgerHead(row_change.change_id, change.action, row_change.updated_at)
+                snapshot_cache.invalidate(ledger.id)
             touched_ledgers[ledger.external_id] = ledger.id
 
-        if change.operation_id:
-            db.add(SyncOperationReceipt(
-                device_id=req.device_id, operation_id=change.operation_id,
-                change_id=row_change.change_id, ledger_id=ledger.id if ledger else None,
-                entity_type=change.entity_type, entity_sync_id=change.entity_sync_id,
-                action=change.action,
-            ))
-            db.flush()
+        _acknowledge(db, req.device_id, change, row_change, receipt)
         accepted += 1
-        receipt.status = "accepted"
-        receipt.change_id = row_change.change_id
         if req.return_results and change.changed_fields is not None:
             receipt.winner = _winner(db, row_change, ledger)
         max_cursor = max(max_cursor, row_change.change_id)
@@ -701,18 +818,7 @@ async def _push_for_device(
         # 共享账本 fan-out:对 caller 作为 owner 的所有共享账本,推该事件给
         # 非 owner member。Editor 收到后更新本地 SharedLedger* 镜像。
         ws_manager = request.app.state.ws_manager
-        from sqlalchemy import func as _func
-
-        from ...models import Ledger as _L
-        from ...models import LedgerMember as _LM
-        rows = db.execute(
-            select(_L.id, _L.external_id)
-            .join(_LM, _LM.ledger_id == _L.id)
-            .where(_L.user_id == current_user.id)
-            .group_by(_L.id, _L.external_id)
-            .having(_func.count(_LM.user_id) > 1)
-        ).all()
-        from ...ledger_access import list_ledger_members
+        rows = list_owned_shared_ledgers(db, user_id=current_user.id)
         for ledger_id, ledger_external_id in rows:
             for member_user_id, role in list_ledger_members(db, ledger_id=ledger_id):
                 if role == "owner":

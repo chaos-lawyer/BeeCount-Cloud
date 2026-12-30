@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...database import get_db
-from ...deps import get_current_token_payload, oauth2_scheme
+from ...deps import get_current_token_payload, oauth2_scheme, require_active_device
 from ...models import BankStatement, Device, RefreshToken, User, utcnow
 from ...security import SCOPE_APP_WRITE, decode_statement_inbox_token
 
@@ -26,7 +26,7 @@ def _owner(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)) -
             or SCOPE_APP_WRITE not in scopes
         ):
             raise HTTPException(403, "Insufficient scope") from None
-        query = select(User.id).where(User.id == claims.get("sub"))
+        return require_active_device(db, claims).id
     else:
         query = (
             select(User.id)

@@ -46,6 +46,13 @@ export async function fetchAdminDevices(
   return authedGet<AdminDeviceList>(`/admin/devices${suffix}`, token)
 }
 
+export async function revokeDevice(token: string, deviceId: string): Promise<void> {
+  const result = await authedPost<{ ok: boolean; device_id: string }>(
+    `/devices/${encodeURIComponent(deviceId)}/revoke`, token, {}
+  )
+  if (result.ok !== true || result.device_id !== deviceId) throw new Error('device_revoke_failed')
+}
+
 export async function fetchAdminUsers(
   token: string,
   options?: { q?: string; status?: 'enabled' | 'disabled' | 'all'; limit?: number; offset?: number }

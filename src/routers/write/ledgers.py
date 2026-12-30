@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from starlette.concurrency import run_in_threadpool
 
 from ...concurrency import lock_sync_writer
+from ...ledger_lifecycle import deleted_change_id
 from ._shared import *  # noqa: F401,F403 — 集中从 _shared 取所有 symbol
 from ...models import AttachmentFile, SyncPushIdempotency
 from sqlalchemy.exc import IntegrityError
@@ -306,6 +307,7 @@ async def update_ledger_meta(
 async def delete_ledger(
     ledger_id: str,
     request: Request,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     device_id: str = Header(default="web-console", alias="X-Device-ID"),
     _scopes: set[str] = Depends(_WRITE_SCOPE_DEP),
     current_user: User = Depends(get_current_user),
@@ -326,11 +328,13 @@ async def delete_ledger(
     共享账本 Phase 1:owner only。Editor 想离开走 DELETE /members/{user_id}(MVP)
     或 transfer + leave(Phase 2)路径。
     """
+    await run_in_threadpool(lock_sync_writer, db)
     row = get_accessible_ledger_by_external_id(
         db,
         user_id=current_user.id,
         ledger_external_id=ledger_id,
         roles=_OWNER_ONLY_ROLES,
+        include_deleted=True,
     )
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ledger not found")
@@ -338,6 +342,36 @@ async def delete_ledger(
 
     await run_in_threadpool(lock_ledger_for_materialize, db, ledger.id)
     now = _utcnow()
+    request_hash = _hash_request(request.method, request.url.path, {})
+    if idempotency_key:
+        replay = _load_idempotent_response(
+            db, user_id=current_user.id, device_id=device_id,
+            idempotency_key=idempotency_key, request_hash=request_hash,
+        )
+        if replay:
+            return replay
+
+    def deletion_receipt(tombstone: SyncChange, *, replayed: bool) -> WriteCommitMeta:
+        result = WriteCommitMeta(
+            ledger_id=ledger.external_id, base_change_id=0, new_change_id=tombstone.change_id,
+            server_timestamp=tombstone.updated_at, idempotency_replayed=replayed, entity_id=ledger.external_id,
+        )
+        if idempotency_key:
+            db.add(SyncPushIdempotency(
+                user_id=current_user.id, device_id=device_id, idempotency_key=idempotency_key,
+                request_hash=request_hash, response_json=result.model_dump(mode="json"),
+                created_at=now, expires_at=now + timedelta(days=1),
+            ))
+        return result
+
+    # A mobile delete may have already committed. A retry must not prune its history.
+    deleted = deleted_change_id(db, ledger.id)
+    if deleted is not None:
+        existing = db.get(SyncChange, deleted)
+        assert existing is not None
+        response = deletion_receipt(existing, replayed=True)
+        db.commit()
+        return response
     # 共享账本 Phase 1:删账本前,先把所有非 owner member 的 user_id 记下来,
     # commit 后给他们发 member_change.removed,client 端走 _purgeLocalLedger
     # 自动清本地数据(复用被踢路径),避免"Owner 删了 Editor 那边还在"。
@@ -421,6 +455,7 @@ async def delete_ledger(
             },
         )
     )
+    response = deletion_receipt(tombstone, replayed=False)
     db.commit()
 
     # 3) DB commit + 锁释放后再做文件 IO。失败只 warn,不回滚 DB(行已删是
@@ -476,13 +511,6 @@ async def delete_ledger(
                 "reason": "ledger_deleted",
             },
         )
-    return WriteCommitMeta(
-        ledger_id=ledger.external_id,
-        base_change_id=0,
-        new_change_id=tombstone.change_id,
-        server_timestamp=tombstone.updated_at,
-        idempotency_replayed=False,
-        entity_id=ledger.external_id,
-    )
+    return response
 
 

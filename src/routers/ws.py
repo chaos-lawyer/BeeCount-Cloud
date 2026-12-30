@@ -1,11 +1,10 @@
 import logging
 
-from fastapi import APIRouter, Query, WebSocket
-from sqlalchemy import select
+from fastapi import APIRouter, HTTPException, Query, WebSocket
 from starlette.concurrency import run_in_threadpool
 
 from ..database import SessionLocal
-from ..models import User
+from ..deps import DEVICE_REVOKED, require_active_device
 from ..security import SCOPE_APP_WRITE, SCOPE_WEB_WRITE, decode_token
 
 logger = logging.getLogger(__name__)
@@ -13,9 +12,9 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-def _user_exists(user_id: str) -> bool:
+def _check_session(payload: dict) -> None:
     with SessionLocal() as db:
-        return db.scalar(select(User.id).where(User.id == user_id)) is not None
+        require_active_device(db, payload)
 
 
 @router.websocket("/ws")
@@ -45,16 +44,31 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(default=""
         await websocket.close(code=1008)
         return
 
-    if not await run_in_threadpool(_user_exists, user_id):
-        await websocket.close(code=1008)
+    try:
+        await run_in_threadpool(_check_session, payload)
+    except HTTPException as exc:
+        if exc.detail == DEVICE_REVOKED:
+            # A denial before accept is an opaque HTTP 403 in ASGI. Send a real
+            # close frame so a revoked phone can stop retrying this credential.
+            await websocket.accept()
+            await websocket.close(code=4401, reason=DEVICE_REVOKED)
+        else:
+            await websocket.close(code=1008)
         return
 
     manager = websocket.app.state.ws_manager
-    await manager.connect(user_id, websocket)
+    device_id = payload["device_id"]
+    await manager.connect(user_id, websocket, device_id=device_id)
     logger.info("ws.connect user=%s", user_id)
     try:
         while True:
             msg = await websocket.receive_text()
+            # Another worker may have revoked this connection since handshake.
+            try:
+                await run_in_threadpool(_check_session, payload)
+            except HTTPException:
+                await manager.disconnect_device(user_id, device_id)
+                break
             # Support client-initiated heartbeat: the client sends {"type":"ping"}
             # every ~25s and waits for a pong. If the socket is silently broken,
             # the pong won't arrive and the client's no-frames timer forces a

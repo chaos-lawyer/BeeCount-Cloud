@@ -25,6 +25,7 @@ const HINT_DISMISSED_KEY = 'login_initial_password_hint_dismissed'
 
 type LoginPageProps = {
   onLoggedIn: (token: string) => void
+  deviceRevoked?: boolean
 }
 
 type ChallengeState = {
@@ -32,7 +33,7 @@ type ChallengeState = {
   available_methods: Array<'totp' | 'recovery_code'>
 }
 
-export function LoginPage({ onLoggedIn }: LoginPageProps) {
+export function LoginPage({ onLoggedIn, deviceRevoked }: LoginPageProps) {
   const t = useT()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -179,6 +180,11 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
                 />
               ) : (
                 <form className="space-y-4" onSubmit={onSubmit}>
+                  {deviceRevoked && !notice && (
+                    <Alert variant="destructive">
+                      <AlertDescription>{t('ops.devices.revoked')}</AlertDescription>
+                    </Alert>
+                  )}
                   <div className="space-y-1.5">
                     <Label htmlFor="login-email">{t('login.email')}</Label>
                     <Input

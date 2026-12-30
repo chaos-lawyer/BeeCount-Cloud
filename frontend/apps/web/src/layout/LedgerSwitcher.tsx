@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { BookOpen, BookOpenCheck, ChevronDown, Image, Plus, Users } from 'lucide-react'
+import { BookOpen, BookOpenCheck, ChevronDown, Image, Plus, Star, Users } from 'lucide-react'
 import {
   Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem,
@@ -16,7 +16,7 @@ function LedgerIcon({ value, size = 17 }: { value?: string; size?: number }) {
 }
 
 export function LedgerSwitcher({ onCreate, onManage }: { onCreate: () => void; onManage: () => void }) {
-  const { icons, saveIcon } = useNavigationPreferences()
+  const { icons, saveIcon, defaultLedgerId } = useNavigationPreferences()
   const { ledgers, currentLedger, setActiveLedgerId } = useLedgers()
   const t = useT()
   const trigger = useRef<HTMLButtonElement>(null)
@@ -57,6 +57,9 @@ export function LedgerSwitcher({ onCreate, onManage }: { onCreate: () => void; o
                 className="gap-2 rounded-lg py-2 focus:bg-muted focus:text-foreground data-[state=checked]:bg-secondary data-[state=checked]:text-secondary-foreground">
                 <LedgerIcon value={icons.get(ledger.ledger_id)} />
                 <span className="min-w-0 flex-1 truncate">{ledger.ledger_name}</span>
+                {ledger.is_member !== false && defaultLedgerId === ledger.ledger_id && (
+                  <Star size={13} role="img" aria-label={t('ledgers.default')} className="shrink-0 fill-current text-primary" />
+                )}
                 {ledger.is_shared && <span className="inline-flex shrink-0 items-center gap-1 text-xs">
                   <Users size={14} aria-hidden />{ledger.member_count || 1}
                 </span>}

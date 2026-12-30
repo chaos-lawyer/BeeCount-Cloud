@@ -115,12 +115,13 @@ describe('资产金额隐私', () => {
     const hidden = html.split('已隐藏(2)')[1].split('</button>')[0]
     expect(group).toContain('>118,888.89<')
     expect(hidden).toContain('>41,000.01<')
-    for (const section of [group, hidden]) expect(section).toContain('含不计入')
+    for (const section of [group, hidden]) expect(section).not.toContain('含不计入')
     // 可见的排除项仍保留自身余额，但不参与组内占比的分子或分母。
     const tiles = html.match(/<article\b.*?<\/article>/gs) ?? []
     const tile = (name: string) => tiles.find(part => part.includes(name))
     expect(tile('日常现金')).toContain('100%')
     expect(tile('代管现金')).toContain('987,654.32')
+    expect(tile('代管现金')).toContain('不计入')
     expect(tile('代管现金')).not.toContain('%')
     expect(html.split('正余额资产')[1].split('<ul')[0]).toContain('>234,457.14<')
     expect(html).toContain('>164,456.79<') // 现金构成含隐藏账户

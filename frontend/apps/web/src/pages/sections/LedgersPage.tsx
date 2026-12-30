@@ -137,10 +137,8 @@ export function LedgersPage() {
     try {
       await deleteLedger(token, pendingDelete.ledger_id)
       notifySuccess(t('ledgers.notice.deleted'))
-      // refreshLedgers 后 AppShell.reconcileActiveLedger 会自动把 active
-      // 切到剩下的第一个;activeLedger 状态不需要在这里手动维护。
-      await refreshLedgers()
       setPendingDelete(null)
+      void refreshLedgers(pendingDelete.ledger_id).catch(notifyError)
     } catch (err) {
       notifyError(err)
     } finally {

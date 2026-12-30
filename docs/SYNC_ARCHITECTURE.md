@@ -342,6 +342,15 @@ web 的 `SyncSocketProvider` 里的 poller)每 30s 主动拉一次补漏。
    tiebreaker(不是账本整体 change_id),应该没问题 —— 但新 API 加 dedup
    时要注意这个陷阱。
 
+### 账本删除与显式恢复
+
+账本的可见状态取决于最后一条删除或明确恢复事件。普通 `ledger_snapshot` 上传和账本改名都不会撤销删除，历史日志中已有的空快照也不例外。按账本内部 ID 判断，其他用户的同名账本互不影响。
+
+- `GET /sync/full` 对仍有成员权限的已删除账本返回 `snapshot: null` 和正整数 `deleted_change_id`。未创建、无权限或没有事件的账本不返回该删除标记。客户端不得根据账本列表缺失就直接上传空账本。
+- `GET /sync/pull` 在分页前排除已删账本的历史和误上传，只保留有效删除事件。预览不返回已删账本的交易。恢复后从恢复事件开始同步。个人分类、账户和标签仍按用户同步。
+- `POST /sync/push` 中，向已删账本普通写入会收到 `ledger_deleted` 冲突。开启 `return_results` 时，`winner` 是删除事件。已确认的 `operation_id` 复用原回执，重复删除不追加事件。Web 删除也支持 `Idempotency-Key`。
+- 新账本使用新 ID。恢复原账本须由所有者提交 `ledger_snapshot` 的 `upsert`，携带用户确认的 `restore_after_change_id` 和完整的 `payload.content` JSON 字符串。版本不符返回 `restore_version_mismatch`。移动端只恢复交易与预算，个人字典不受影响。管理端仍可显式恢复备份。两种恢复均使用服务端保留的 `ledger_snapshot_restore` 标记。共享成员在增量拉取时只收到标记和空的 `payload`，客户端应通过 `/sync/full` 读取按权限过滤的当前数据。备份恢复前产生的旧编辑和级联删除即使首次送达，也不能覆盖已恢复的数据。
+
 ### "/sync/push 批量 500"
 
 交易、分类、账户、标签和预算收到删除回执后，后续普通 upsert 遇到同一同步 ID 的删除记录会返回 `entity_deleted` 冲突及当前胜出版本。离线操作到达顺序和设备时钟均不改变删除结果。用户重新新建对象时分配新的同步 ID。需要恢复原身份的客户端应在 upsert 中传 `restore_after_change_id`，值为用户确认恢复的删除事件 ID。版本不符返回 `restore_version_mismatch`。重复发送已确认的 `operation_id` 继续复用原回执。

@@ -10,6 +10,8 @@ import { defaultNavigation, moveNavItem, type TopNavItem } from '../lib/topNavig
 type NavigationState = {
   items: TopNavItem[]
   icons: Map<string, string>
+  defaultLedgerId: string | null
+  saveDefaultLedger: (ledgerId: string | null) => void
   saveIcon: (ledgerId: string, icon: string) => void
   edit: (trigger: HTMLElement) => void
 }
@@ -23,7 +25,7 @@ export function useNavigationPreferences() {
 }
 
 export function NavigationPreferences({ userId, children }: { userId: string | null; children: ReactNode }) {
-  const { items, icons, edit: update } = useNavigationSync(userId)
+  const { items, icons, defaultLedgerId, edit: update } = useNavigationSync(userId)
   const [editing, setEditing] = useState(false)
   const trigger = useRef<HTMLElement | null>(null)
 
@@ -41,8 +43,12 @@ export function NavigationPreferences({ userId, children }: { userId: string | n
     update({ ledger_icons: { [ledgerId]: icon || null } })
   }
 
+  function saveDefaultLedger(ledgerId: string | null) {
+    update({ default_ledger_id: ledgerId })
+  }
+
   return (
-    <NavigationContext.Provider value={{ items, edit, icons, saveIcon }}>
+    <NavigationContext.Provider value={{ items, edit, icons, saveIcon, defaultLedgerId, saveDefaultLedger }}>
       {children}
       {editing && (
         <NavigationEditor items={items} onSave={save} onCancel={() => setEditing(false)}

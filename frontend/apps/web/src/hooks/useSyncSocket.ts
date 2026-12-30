@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { handleSocketRevocation } from '@beecount/api-client'
 
 export type SyncSocketStatus = 'idle' | 'connecting' | 'connected' | 'disconnected'
 
@@ -105,15 +106,7 @@ export function useSyncSocket({
       if (heartbeatTimeoutRef.current) clearTimeout(heartbeatTimeoutRef.current)
       heartbeatTimeoutRef.current = setTimeout(() => {
         // No frames received in time — assume dead socket, force reconnect.
-        const socket = socketRef.current
-        socketRef.current = null
-        if (socket) {
-          try {
-            socket.close()
-          } catch (_) {
-            // ignore
-          }
-        }
+        teardown()
         scheduleReconnect()
       }, HEARTBEAT_TIMEOUT_MS)
     }
@@ -131,7 +124,7 @@ export function useSyncSocket({
       socketRef.current = socket
 
       socket.onopen = () => {
-        if (destroyedRef.current) return
+        if (destroyedRef.current || socketRef.current !== socket) return
         attemptRef.current = 0
         setStatus('connected')
         handlersRef.current.onOpen?.()
@@ -147,6 +140,7 @@ export function useSyncSocket({
       }
 
       socket.onmessage = (event) => {
+        if (destroyedRef.current || socketRef.current !== socket) return
         armHeartbeatTimeout()
         let payload: unknown = null
         try {
@@ -164,24 +158,23 @@ export function useSyncSocket({
         // onclose will follow; let that drive the backoff.
       }
 
-      socket.onclose = () => {
-        if (destroyedRef.current) return
-        if (heartbeatIntervalRef.current) {
-          clearInterval(heartbeatIntervalRef.current)
-          heartbeatIntervalRef.current = null
-        }
-        if (heartbeatTimeoutRef.current) {
-          clearTimeout(heartbeatTimeoutRef.current)
-          heartbeatTimeoutRef.current = null
-        }
+      socket.onclose = (event) => {
+        if (destroyedRef.current || socketRef.current !== socket) return
         socketRef.current = null
+        teardown()
+        if (event.code === 4401 && event.reason === 'device_revoked') {
+          destroyedRef.current = true
+          setStatus('disconnected')
+          handleSocketRevocation(token!)
+          return
+        }
         scheduleReconnect()
       }
     }
 
     function handleOnline() {
       if (destroyedRef.current) return
-      if (socketRef.current?.readyState !== WebSocket.OPEN) {
+      if (!socketRef.current || socketRef.current.readyState >= WebSocket.CLOSING) {
         if (reconnectTimeoutRef.current) clearTimeout(reconnectTimeoutRef.current)
         attemptRef.current = 0
         connect()

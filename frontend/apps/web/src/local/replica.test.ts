@@ -148,6 +148,30 @@ describe('IndexedDB 流水副本', () => {
     expect(await db.rows('other')).toEqual([second])
   })
 
+  it('删除账本时立即移除对应账本、汇总和流水，保留其他账本的离线记录和草稿', async () => {
+    await db.put('ledgers', [ledger, other])
+    await db.apply('book', checkpoint, true, [original], [])
+    await db.apply('other', checkpoint, true, [{ ...original, ledger_id: 'other' }], [])
+    await enqueue(db, ledger, null, 'POST', body)
+    const kept = await enqueue(db, other, null, 'POST', body)
+    const aggregate = '/read/workspace/accounts?limit=5000'
+    const personal = '/read/workspace/accounts?ledger_id=other'
+    const removed = '/ledgers/book/shared-resources'
+    await Promise.all([aggregate, personal, removed].map(path => db.put(path, { value: path })))
+    expect(await db.removeLedger('book')).toBe(true)
+    expect(await db.removeLedger('book')).toBe(false)
+    const reopened = open()
+    expect(await reopened.ledgers()).toEqual([other])
+    expect(await reopened.rows('book')).toEqual([])
+    expect(await reopened.checkpoint('book')).toBeUndefined()
+    expect(await reopened.checkpoint('other')).toEqual(checkpoint)
+    expect(await reopened.rows('other')).toHaveLength(1)
+    expect(await reopened.operations()).toEqual([kept])
+    expect(await reopened.get(removed)).toBeUndefined()
+    expect(await reopened.get(aggregate)).toBeUndefined()
+    expect(await reopened.get(personal)).toEqual({ value: personal })
+  })
+
   it('撤权清除所有汇总和流水并只移走被撤权队列，明确退出后清空全部', async () => {
     await db.put('ledgers', [ledger, other])
     await db.apply('book', checkpoint, true, [original], [])

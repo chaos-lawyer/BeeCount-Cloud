@@ -8,7 +8,7 @@ from sqlalchemy.engine import URL
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import QueuePool
 
-from .models import Ledger, LedgerMember, WebSocketFrame
+from .models import Device, Ledger, LedgerMember, User, WebSocketFrame
 from .sync_applier import merge_with_existing_user
 
 PAGE_SIZE = 128
@@ -23,6 +23,17 @@ class WebSocketRelay:
         self.engine = create_engine(
             url, poolclass=QueuePool, pool_size=2, max_overflow=0, pool_pre_ping=True
         )
+
+    def active_devices(self, user_id: str, device_ids: set[str]) -> set[str]:
+        with self.engine.connect() as connection:
+            return set(connection.scalars(
+                select(Device.id)
+                .join(User, User.id == Device.user_id)
+                .where(
+                    Device.user_id == user_id, Device.id.in_(device_ids),
+                    Device.revoked_at.is_(None), User.is_enabled.is_(True),
+                )
+            ))
 
     def latest(self) -> int:
         with self.engine.connect() as connection:
