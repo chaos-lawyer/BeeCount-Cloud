@@ -45,8 +45,10 @@ export function MonthlyTrendBars({ data, children, scope = 'year', period, start
             {t('home.trendBars.empty')}
           </div>
         ) : (
-          <div className="h-56 overflow-x-auto">
-            <ResponsiveContainer width="100%" height="100%" minWidth={points.length * 10 + 68}>
+          <div className="h-56 overflow-x-auto overflow-y-hidden">
+            {/* 只允许柱距所需的最小宽度触发横向滚动。将图表取整产生的溢出限制在测量框内，
+                避免滚动条反复改变 ResizeObserver 读到的宽高。 */}
+            <ResponsiveContainer className="overflow-hidden" width="100%" height="100%" minWidth={points.length * 10 + 68}>
               <ComposedChart data={points} barGap={points.length > 12 ? 1 : 4} margin={{ left: 0, right: 8, top: 8, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
                 <XAxis

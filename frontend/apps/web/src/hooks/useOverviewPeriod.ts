@@ -46,7 +46,8 @@ function useAnalyticsQuery(
   { ledgerId, token, revision, tzOffsetMinutes }: RequestContext,
   scope: AnalyticsScope, metric: 'income' | 'expense', period: string | undefined, enabled: boolean,
 ) {
-  const key = JSON.stringify([ledgerId, scope, metric, period, revision, tzOffsetMinutes])
+  // 同一账期的刷新只触发重新查询。请求期间保留图表和已展开的环比明细。
+  const key = JSON.stringify([ledgerId, scope, metric, period, tzOffsetMinutes])
   const [result, setResult] = useState<Result>()
   useEffect(() => {
     if (!enabled) return
@@ -55,7 +56,7 @@ function useAnalyticsQuery(
       .then(data => { if (active) setResult({key, data}) })
       .catch(() => { if (active) setResult({key, failed: true}) })
     return () => { active = false }
-  }, [enabled, key, ledgerId, metric, period, scope, token, tzOffsetMinutes])
+  }, [enabled, key, ledgerId, metric, period, revision, scope, token, tzOffsetMinutes])
   return enabled && result?.key === key ? result : undefined
 }
 

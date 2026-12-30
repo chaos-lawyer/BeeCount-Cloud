@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { LocaleProvider } from '@beecount/ui'
@@ -18,8 +18,8 @@ vi.mock('recharts', async importOriginal => {
   const charts = await importOriginal<typeof import('recharts')>()
   return {
     ...charts,
-    ResponsiveContainer: ({children}: {children: ReactNode}) =>
-      <charts.ResponsiveContainer width={480} height={240}>{children}</charts.ResponsiveContainer>,
+    ResponsiveContainer: (props: ComponentProps<typeof charts.ResponsiveContainer>) =>
+      <charts.ResponsiveContainer initialDimension={{ width: 480, height: 240 }} {...props} />,
   }
 })
 
@@ -51,6 +51,13 @@ describe('所选账期的趋势和分类', () => {
     expect(trend.map(row => row.bucket)).toEqual(bars.map(row => row.bucket))
     expect(trend[0]).toEqual({ bucket: '2024-12-25', total: 10, before: 3 })
     expect(trend[30]).toEqual({ bucket: '2025-01-24', total: 18, before: undefined })
+  })
+
+  it('日收支图把取整溢出限制在测量框内，窄屏保留 31 天的横向滚动空间', () => {
+    const html = render(<MonthlyTrendBars scope="month" period="2024-12" data={[entry('2024-12-31', 1)]} />)
+    expect(html).toContain('overflow-x-auto overflow-y-hidden')
+    expect(html).toContain('recharts-responsive-container overflow-hidden')
+    expect(html).toContain('min-width:378px')
   })
 
   it('按账期年而非自然日补齐月份，并剔除其他年份', () => {
