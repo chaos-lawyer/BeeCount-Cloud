@@ -33,7 +33,7 @@ import { AmountVisibilityButton, useAmountVisibility } from '../../components/Am
 import { useTransactionAccounts } from '../../hooks/useTransactionAccounts'
 import { useCategoryAccount } from '../../hooks/useCategoryAccount'
 import { useTransactionView } from '../../hooks/useTransactionView'
-import { outstandingMinor } from '../../lib/reimbursementBatch'
+import { claimCurrency, claimMinor, claimView } from '../../lib/reimbursementSheet'
 
 import {
   useToast,
@@ -1486,10 +1486,11 @@ export function TransactionsPage() {
   const orderedRows = useMemo(() => view.table
     ? orderTransactionPage(transactions, selectionCurrency, view.order)
     : transactions, [transactions, selectionCurrency, view.table, view.order])
-  const canReimburseSelection = selection.valid && selection.items.length > 1 &&
-    selection.items.every(row => row.tx_type === 'expense' && row.financial_details?.reimbursable &&
-      !row.financial_details.reimbursement_closed && outstandingMinor(row) > 0 &&
-      (row.currency_code || selectionCurrency) === (selection.items[0].currency_code || selectionCurrency))
+  const reimbursementView = selection.items.length ? claimView(selection.items[0]) : null
+  const canReimburseSelection = selection.valid && reimbursementView &&
+    selection.items.every(row => row.ledger_id === activeLedgerId && claimView(row) === reimbursementView &&
+      claimMinor(row, reimbursementView) > 0 &&
+      claimCurrency(row, selectionCurrency) === claimCurrency(selection.items[0], selectionCurrency))
   const exitSelection = useCallback(() => {
     setBatchEditOpen(false)
     setBatchDeleteOpen(false)
@@ -1498,7 +1499,10 @@ export function TransactionsPage() {
     lastClickIndexRef.current = null
   }, [])
 
-  useEffect(exitSelection, [exitSelection, route.section, activeLedgerId, sessionUserId, txUserId])
+  useEffect(() => {
+    exitSelection()
+    setReimburseOpen(false)
+  }, [exitSelection, route.section, activeLedgerId, sessionUserId, txUserId])
   useEffect(() => {
     lastClickIndexRef.current = null
   }, [txReadScope, view.order])
@@ -1650,11 +1654,19 @@ export function TransactionsPage() {
                   <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{t('txViews.title')}</h1>
                   <AmountVisibilityButton hidden={hideAmounts} onToggle={toggleAmounts} />
                 </div>
-                <Button type="button" variant="outline" size="sm" className="gap-2 bg-card" onClick={onOpenTxFilter}>
-                  <CalendarDays size={16} aria-hidden />
-                  {[txFilterApplied.dateFrom, txFilterApplied.dateTo].filter(Boolean).join(' – ') || t('txViews.allDates')}
-                  <ChevronDown size={15} aria-hidden />
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {ledgers.length > 0 && !selectionMode && (
+                    <Button type="button" variant="outline" size="sm" className="gap-2 bg-card"
+                      onClick={() => setReimburseOpen(true)}>
+                      <ReceiptText size={16} aria-hidden />{t('claimSheet.entry')}
+                    </Button>
+                  )}
+                  <Button type="button" variant="outline" size="sm" className="gap-2 bg-card" onClick={onOpenTxFilter}>
+                    <CalendarDays size={16} aria-hidden />
+                    {[txFilterApplied.dateFrom, txFilterApplied.dateTo].filter(Boolean).join(' – ') || t('txViews.allDates')}
+                    <ChevronDown size={15} aria-hidden />
+                  </Button>
+                </div>
               </div>
               <div className="min-w-0 overflow-hidden rounded-[15px] border bg-card">
               <div className="flex flex-wrap items-center gap-2 p-3 sm:px-5 sm:py-4">
@@ -1711,9 +1723,6 @@ export function TransactionsPage() {
                       </DropdownMenuItem>}
                       {canSelect && !selectionMode && <DropdownMenuItem className="hidden md:flex" onSelect={enterSelection}>
                         <CheckSquare size={16} />{t('txBatch.entryTooltip')}
-                      </DropdownMenuItem>}
-                      {canWriteTx && !selectionMode && <DropdownMenuItem onSelect={() => setReimburseOpen(true)}>
-                        <ReceiptText size={16} />{t('batchReimbursement.title')}
                       </DropdownMenuItem>}
                       {activeLedgerId && <DropdownMenuItem disabled={exportingCsv || !scopeReady}
                       onSelect={async () => {
@@ -1924,7 +1933,7 @@ export function TransactionsPage() {
                 }}
               />
               {reimburseOpen && (
-                <ReimbursementDialog hideAmounts={hideAmounts} ledgers={txWritableLedgers} activeId={activeLedgerId || ''}
+                <ReimbursementDialog hideAmounts={hideAmounts} ledgers={ledgers} activeId={activeLedgerId || ''}
                   initialSelection={selectionMode ? selection.items : undefined}
                   onClose={() => setReimburseOpen(false)}
                   onSaved={(count, book) => {
