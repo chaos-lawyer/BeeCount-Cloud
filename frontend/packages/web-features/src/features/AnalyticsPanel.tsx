@@ -34,6 +34,8 @@ export function AnalyticsPanel({ data }: AnalyticsPanelProps) {
   }
   const series = data?.series || []
   const categoryRanks = data?.category_ranks || []
+  const rankColor = data?.range?.metric === 'income' ? 'text-income'
+    : data?.range?.metric === 'expense' ? 'text-expense' : undefined
   const hasSeries = series.length > 0
   const chartWidth = 960
   const chartHeight = 300
@@ -99,7 +101,7 @@ export function AnalyticsPanel({ data }: AnalyticsPanelProps) {
               <CardTitle className="text-sm text-muted-foreground">{item.label}</CardTitle>
             </CardHeader>
             <CardContent>
-              <p className="text-2xl font-semibold tracking-tight">{item.value}</p>
+              <p className={`text-2xl font-semibold tracking-tight ${item.key === 'income' ? 'text-income' : item.key === 'expense' ? 'text-expense' : ''}`}>{item.value}</p>
             </CardContent>
           </Card>
         ))}
@@ -152,19 +154,19 @@ export function AnalyticsPanel({ data }: AnalyticsPanelProps) {
                       </g>
                     )
                   })}
-                  <path d={linePath('income')} fill="none" stroke="hsl(142 71% 45%)" strokeWidth="2.5" />
-                  <path d={linePath('expense')} fill="none" stroke="hsl(0 84% 60%)" strokeWidth="2.5" />
+                  <path d={linePath('income')} fill="none" stroke="rgb(var(--income-rgb))" strokeWidth="2.5" />
+                  <path d={linePath('expense')} fill="none" stroke="rgb(var(--expense-rgb))" strokeWidth="2.5" />
                   <path d={linePath('balance')} fill="none" stroke="hsl(var(--primary))" strokeWidth="2.5" />
                 </svg>
               </div>
               <div className="grid gap-2 sm:grid-cols-3">
                 <div className="rounded-md border border-border/70 bg-background px-3 py-2 text-sm">
                   <p className="text-xs text-muted-foreground">{t('analytics.summary.income')}</p>
-                  <p className="font-medium text-[hsl(142_71%_45%)]">{formatAmountCny(summary.income_total)}</p>
+                  <p className="font-medium text-income">{formatAmountCny(summary.income_total)}</p>
                 </div>
                 <div className="rounded-md border border-border/70 bg-background px-3 py-2 text-sm">
                   <p className="text-xs text-muted-foreground">{t('analytics.summary.expense')}</p>
-                  <p className="font-medium text-[hsl(0_84%_60%)]">{formatAmountCny(summary.expense_total)}</p>
+                  <p className="font-medium text-expense">{formatAmountCny(summary.expense_total)}</p>
                 </div>
                 <div className="rounded-md border border-border/70 bg-background px-3 py-2 text-sm">
                   <p className="text-xs text-muted-foreground">{t('analytics.summary.balance')}</p>
@@ -246,7 +248,7 @@ export function AnalyticsPanel({ data }: AnalyticsPanelProps) {
                             <span>{item.category_name}</span>
                           </span>
                         </TableCell>
-                        <TableCell>{formatAmountCny(item.total)}</TableCell>
+                        <TableCell className={rankColor}>{formatAmountCny(item.total)}</TableCell>
                         <TableCell>{item.tx_count}</TableCell>
                       </TableRow>
                       {hasBreakdown && isExpanded
@@ -258,7 +260,7 @@ export function AnalyticsPanel({ data }: AnalyticsPanelProps) {
                                   className="bg-muted/10 text-xs text-muted-foreground"
                                 >
                                   <TableCell className="pl-8">{sub.category_name}</TableCell>
-                                  <TableCell>{formatAmountCny(sub.total)}</TableCell>
+                                  <TableCell className={rankColor}>{formatAmountCny(sub.total)}</TableCell>
                                   <TableCell>{sub.tx_count}</TableCell>
                                 </TableRow>
                               ))}
@@ -270,7 +272,7 @@ export function AnalyticsPanel({ data }: AnalyticsPanelProps) {
                                   <TableCell className="pl-8 italic">
                                     {t('analytics.category.unspecified')}
                                   </TableCell>
-                                  <TableCell>{formatAmountCny(directTotal)}</TableCell>
+                                  <TableCell className={rankColor}>{formatAmountCny(directTotal)}</TableCell>
                                   <TableCell>{directCount}</TableCell>
                                 </TableRow>
                               ) : null}

@@ -29,11 +29,11 @@ export function PageOverview({ data }: { data: AnnualReportData }) {
           <Stat label={t(TKEY.page2DaysLabel)} value={<BigNumber value={data.recordingDays} suffix={`/${data.totalDays}`} size={64} className="text-white" />} />
           <Stat
             label={t(TKEY.page2IncomeLabel)}
-            value={<BigNumber value={data.totalIncome} format="currency" prefix={sym} size={56} className="text-emerald-300" />}
+            value={<BigNumber value={data.totalIncome} format="currency" prefix={sym} size={56} className="text-[color:color-mix(in_srgb,rgb(var(--income-rgb))_50%,white)]" />}
           />
           <Stat
             label={t(TKEY.page2ExpenseLabel)}
-            value={<BigNumber value={data.totalExpense} format="currency" prefix={sym} size={56} className="text-rose-300" />}
+            value={<BigNumber value={data.totalExpense} format="currency" prefix={sym} size={56} className="text-[color:color-mix(in_srgb,rgb(var(--expense-rgb))_50%,white)]" />}
           />
         </div>
         <div className="mt-14 max-w-2xl text-xl leading-relaxed text-white/80 sm:text-2xl">

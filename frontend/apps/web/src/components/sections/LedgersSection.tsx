@@ -309,7 +309,7 @@ function LedgerCard({ ledger, isActive, roleLabel, onEdit, onDelete, onImport, o
             currency={ledger.currency}
             size="xs"
             bold
-            className="mt-0.5 text-income"
+            tone="positive" className="mt-0.5"
           />
         </div>
         <div>
@@ -322,7 +322,7 @@ function LedgerCard({ ledger, isActive, roleLabel, onEdit, onDelete, onImport, o
             currency={ledger.currency}
             size="xs"
             bold
-            className="mt-0.5 text-expense"
+            tone="negative" className="mt-0.5"
           />
         </div>
       </div>

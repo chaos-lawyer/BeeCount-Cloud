@@ -1,6 +1,6 @@
 import type { SettlementSummary, WorkspaceTransaction } from '@beecount/api-client'
 import { useT } from '@beecount/ui'
-import { Amount, formatTransactionTime, fullRefund, reimbursementAmount, settlementOriginal } from '@beecount/web-features'
+import { Amount, formatTransactionTime, fullRefund, reimbursementAmount, settlementOriginal, TRANSACTION_AMOUNT_CLASS } from '@beecount/web-features'
 import { ChevronRight, CornerDownRight } from 'lucide-react'
 
 import type { SettlementTarget } from '../../lib/settlementNavigation'
@@ -53,7 +53,7 @@ export function ReimbursementList({ members, onOpen, hideAmounts }: {
           <span className="mt-1 block text-xs text-muted-foreground">{first.ledger_name}</span>
         </span>
         {hideAmounts ? '••••••' : <Amount currency={first.currency_code} showCurrency={!!first.currency_code}
-          value={reimbursementAmount(members)} compact={false} size="2xl" bold />}
+          tone="reimbursement_receipt" value={reimbursementAmount(members)} compact={false} size="2xl" bold />}
       </div>
       <ol className="min-h-0 divide-y overflow-auto overscroll-contain px-4">
         {members.map(receipt => {
@@ -74,7 +74,7 @@ export function ReimbursementList({ members, onOpen, hideAmounts }: {
                   </span>
                 </span>
                 {hideAmounts ? '••••••' : <Amount value={receipt.amount} currency={receipt.currency_code} showCurrency={!!receipt.currency_code}
-                  compact={false} sign="always" bold />}
+                  compact={false} tone="reimbursement_receipt" sign="always" bold />}
                 <ChevronRight aria-hidden size={15} className="shrink-0 text-muted-foreground" />
               </button>
               <OriginalTransactionLink hideAmounts={hideAmounts} receipt={receipt} onOpen={onOpen} />
@@ -100,7 +100,11 @@ export function SettlementRecords({ original, summary, onOpen, hideAmounts }: {
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
         {refund > 0 && <span>{t(fullRefund(original, refund) ? 'settlementView.fullRefund' : 'settlementView.refunded')} {money(refund)}</span>}
         {(summary.reimbursable || summary.received_minor > refund) && (
-          <span>{t('settlementView.reimbursed')} {money(summary.received_minor - refund)}</span>
+          <span>{t('settlementView.reimbursed')}{' '}
+            <span className={hideAmounts ? undefined : TRANSACTION_AMOUNT_CLASS.reimbursement_receipt}>
+              {money(summary.received_minor - refund)}
+            </span>
+          </span>
         )}
         <span>{t('recording.remaining')} {money(summary.remaining_minor)}</span>
         {summary.excess_minor > 0 && <span>{t('recording.excess')} {money(summary.excess_minor)}</span>}
@@ -116,7 +120,7 @@ export function SettlementRecords({ original, summary, onOpen, hideAmounts }: {
             </span>
           </span>
           {hideAmounts ? '••••••' : <Amount value={receipt.received_minor / 100} currency={original.currency_code}
-            compact={false} sign="always" showCurrency={!!original.currency_code} />}
+            compact={false} tone={receipt.kind} sign="always" showCurrency={!!original.currency_code} />}
           <ChevronRight aria-hidden size={15} className="shrink-0 text-muted-foreground" />
         </button>
       ))}

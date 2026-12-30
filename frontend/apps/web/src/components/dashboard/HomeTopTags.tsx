@@ -14,7 +14,7 @@ interface Props {
 }
 
 /**
- * 使用最多的标签 Top 5。按 `tx_count` 降序，右侧显示笔数 + 当年支出金额。
+ * 使用最多的标签 Top 5。按 `tx_count` 降序，右侧显示笔数和累计支出金额。
  * bar 宽度相对第一名归一，一眼看出头部和尾部的差距。
  */
 export function HomeTopTags({ tags, currency = 'CNY', onSelectTag, onClickTag }: Props) {
@@ -97,7 +97,7 @@ export function HomeTopTags({ tags, currency = 'CNY', onSelectTag, onClickTag }:
                           value={tag.expense}
                           currency={currency}
                           size="xs"
-                          tone="muted"
+                          tone="negative"
                           className="shrink-0"
                         />
                       ) : null}

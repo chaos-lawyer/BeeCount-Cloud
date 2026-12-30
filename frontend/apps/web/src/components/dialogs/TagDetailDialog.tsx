@@ -146,7 +146,7 @@ function StatCell({
   bold?: boolean
   masked?: boolean
 }) {
-  const colorClass =
+  const colorClass = masked ? '' :
     tone === 'income' ? 'text-income' : tone === 'expense' ? 'text-expense' : ''
   return (
     <div>

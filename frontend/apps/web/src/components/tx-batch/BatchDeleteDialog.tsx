@@ -1,3 +1,4 @@
+import { transactionAmountClass, TRANSACTION_AMOUNT_CLASS } from '@beecount/web-features'
 import { useDialogAmounts } from './useDialogAmounts'
 import type { ReadTransaction } from '@beecount/api-client'
 import { selectionKind, selectionTotals } from '../../lib/transactionSelection'
@@ -61,7 +62,14 @@ export function BatchDeleteDialog({
           )}
           <div className="mt-2 flex flex-wrap gap-2 font-medium tabular-nums">
             {selectionTotals(items, currency).map(total => (
-              <span key={total.kind + total.currency}>
+              <span key={total.kind + total.currency} className={masked ? undefined : {
+                'enum.txType.income': TRANSACTION_AMOUNT_CLASS.income,
+                'enum.txType.expense': TRANSACTION_AMOUNT_CLASS.expense,
+                'enum.txType.transfer': TRANSACTION_AMOUNT_CLASS.transfer,
+                'settlementView.receipt': TRANSACTION_AMOUNT_CLASS.reimbursement_receipt,
+                'settlementView.refund': TRANSACTION_AMOUNT_CLASS.refund,
+                'recording.fee': TRANSACTION_AMOUNT_CLASS.expense,
+              }[total.kind]}>
                 {t(total.kind)} {total.currency} {masked ? '••••••' : (total.minor / 100).toFixed(2)}
               </span>
             ))}
@@ -75,9 +83,9 @@ export function BatchDeleteDialog({
                     {new Date(row.happened_at).toLocaleString()} · {row.account_name || [row.from_account_name, row.to_account_name].filter(Boolean).join(' → ')}
                   </span>
                 </span>
-                <span className="shrink-0 text-right tabular-nums">
+                <span className={`shrink-0 text-right tabular-nums ${transactionAmountClass(row, masked)}`}>
                   {t(selectionKind(row))} {row.currency_code || currency} {masked ? '••••••' : row.amount.toFixed(2)}
-                  {!!row.financial_details?.fee_minor && <span className="block">
+                  {!!row.financial_details?.fee_minor && <span className={masked ? 'block' : 'block text-expense'}>
                     {t('recording.fee')} {masked ? '••••••' : (row.financial_details.fee_minor / 100).toFixed(2)}
                   </span>}
                 </span>

@@ -90,19 +90,46 @@ describe('账单颜色和账户位置', () => {
     } }
   }
 
+  const advance = { ...row, financial_details: {
+    reimbursable: true, discount_minor: 0, fee_minor: 0, fee_mode: 'added' as const,
+  } }
+  const partial = { ...advance, settlement_totals: { reimbursement_minor: 1000, refund_minor: 10 } }
+  const paid = { ...advance, settlement_totals: { reimbursement_minor: 120000, refund_minor: 3450 } }
+  const closed = { ...advance, financial_details: { ...advance.financial_details, reimbursement_closed: true } }
+
   it.each([
+    ['待报销垫付', advance, 'text-[#205da1] dark:text-[#91caff]'],
+    ['部分报销', partial, 'text-[#205da1] dark:text-[#91caff]'],
+    ['报销退款合计结清', paid, 'text-muted-foreground'],
+    ['主动关闭报销', closed, 'text-muted-foreground'],
     ['支出', row, 'text-expense'],
     ['收入', receipt, 'text-income'],
     ['转账', transfer, 'text-foreground'],
     ['退款', settlement('refund'), 'text-muted-foreground'],
-    ['报销到账', settlement('reimbursement_receipt'), 'text-sky-600 dark:text-sky-400'],
-    ['合并报销', group, 'text-sky-600 dark:text-sky-400'],
+    ['报销到账', settlement('reimbursement_receipt'), 'text-[#6443a0] dark:text-[#d6bdff]'],
+    ['合并报销', group, 'text-[#6443a0] dark:text-[#d6bdff]'],
   ] as const)('%s 的图标与金额在表格、列表和弹窗中同色', (_, tx, color) => {
     for (const html of presentations(tx)) {
       const icon = html.match(/<(?:span|svg)[^>]*aria-hidden="true"[^>]*>/)?.[0]
       const amount = html.match(/<span class="[^"]*">(?:<span class="[^"]*text-inherit[^"]*">)?[+−⇄¥0-9-][^<]*[.][0-9]{2}</)?.[0]
       expect(icon).toContain(color)
       expect(amount).toContain(color)
+    }
+  })
+
+  it('每日小计使用和明细一致的收支色，金额隐藏时不显示小计和交易色', () => {
+    const summary = (hideAmounts: boolean) => renderToStaticMarkup(<LocaleProvider dictionaries={dictionaries}>
+      <TransactionList items={[row, receipt]} dayCards={{ currency: 'CNY' }} hideAmounts={hideAmounts} />
+    </LocaleProvider>)
+    const heading = summary(false).split('</header>')[0]
+    expect(heading).toMatch(/text-expense[^>]*>[^<]*<span[^>]*text-inherit[^>]*>1,234\.50/)
+    expect(heading).toMatch(/text-income[^>]*>[^<]*<span[^>]*text-inherit[^>]*>500\.05/)
+    expect(summary(true)).not.toMatch(/text-income|text-expense|1,234\.50|500\.05/)
+    for (const tx of [row, receipt, group, advance, partial, closed, settlement('refund'), settlement('reimbursement_receipt')]) {
+      for (const html of presentations(tx, true)) {
+        expect(html).toContain('••••••')
+        expect(html).not.toMatch(/text-income|text-expense|#6443a0|#205da1/)
+      }
     }
   })
 

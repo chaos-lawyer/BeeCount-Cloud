@@ -124,6 +124,7 @@ export function HomeMonthCategoryDonut({ ranks, currency = 'CNY', title }: Props
                       value={s.total}
                       currency={currency}
                       size="xs"
+                      tone="negative"
                       className="w-20 text-right"
                     />
                   </li>

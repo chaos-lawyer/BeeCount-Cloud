@@ -1,3 +1,4 @@
+import { transactionAmountClass } from '@beecount/web-features'
 import { useState, type FormEvent } from 'react'
 import { ApiError, changeRecurringRule } from '@beecount/api-client'
 import {
@@ -81,7 +82,7 @@ export function RecurringNotices({ ledger, currency, hidden = false }: {
         <div className="min-w-0 flex-1 basis-44">
           <div className="flex flex-wrap items-baseline gap-x-2 text-sm font-medium">
             <span className="max-w-full break-words">{rule.name}</span>
-            <span className="tabular-nums">{hidden ? '••••••' : amountFor(notice)}</span>
+            <span className={`tabular-nums ${transactionAmountClass(rule.transaction, hidden)}`}>{hidden ? '••••••' : amountFor(notice)}</span>
           </div>
           <div className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
             <span className={kind === 'confirm' ? 'font-medium text-amber-700 dark:text-amber-300' : ''}>
@@ -112,7 +113,7 @@ export function RecurringNotices({ ledger, currency, hidden = false }: {
         <form onSubmit={submit} className="space-y-4">
           {review.post && <label className="grid gap-1.5 text-sm font-medium">
             {t('recurring.amount')} {currencyFor(review.notice)}
-            <Input type="number" name="amount" required step="any" min="0.00000001"
+            <Input type="number" className={transactionAmountClass(review.notice.row.data.rule.transaction)} name="amount" required step="any" min="0.00000001"
               defaultValue={review.notice.row.data.rule.transaction.amount} readOnly={busy}/>
           </label>}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}

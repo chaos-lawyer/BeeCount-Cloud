@@ -46,6 +46,7 @@ import {
   isAfterDatetimeLocal,
   isoToDatetimeLocal,
 } from '../lib/transactionTime'
+import { transactionAmountClass } from '../components/TransactionPresentation'
 import { defaultFinancialDetails, financialAmounts, type TxForm } from '../forms'
 
 type TransactionsPanelProps = {
@@ -586,7 +587,7 @@ export function TransactionsPanel({
                 <div className="space-y-1">
                   <Label htmlFor={amountId}>{t('transactions.table.amount')}</Label>
                   <div className="flex items-center gap-2">
-                    <Input id={amountId} inputMode="decimal" className="h-14 min-w-0 flex-1 rounded-xl border-transparent bg-muted/70 text-2xl font-semibold tracking-tight tabular-nums focus-visible:bg-card sm:text-[28px]"
+                    <Input id={amountId} inputMode="decimal" className={`h-14 min-w-0 flex-1 rounded-xl border-transparent bg-muted/70 text-2xl font-semibold tracking-tight tabular-nums focus-visible:bg-card sm:text-[28px] ${transactionAmountClass(form)}`}
                       placeholder={t('transactions.placeholder.amount')} value={form.amount}
                       onChange={(e) => onFormChange({ ...form, amount: e.target.value })} />
                     <CurrencySelectorTrigger className="h-14 w-[38%] shrink-0 rounded-xl" value={form.currency || baseCurrency}
@@ -657,7 +658,7 @@ export function TransactionsPanel({
                     <Button type="button" size="sm" className="gap-1.5" variant={financial.fee_minor ? 'secondary' : 'outline'}
                       title={t('recording.fee')} aria-label={t('recording.fee')} aria-pressed={financial.fee_minor > 0}
                       onClick={() => openAdjustment('fee_minor')}><Coins size={16} aria-hidden />{t('recording.fee')}
-                      {financial.fee_minor > 0 && (financial.fee_minor / 100).toFixed(2)}</Button>
+                      {financial.fee_minor > 0 && <span className="text-expense">{(financial.fee_minor / 100).toFixed(2)}</span>}</Button>
                   )}
                   {form.tx_type !== 'income' && (
                     <Button type="button" size="sm" className="gap-1.5" variant={financial.discount_minor ? 'secondary' : 'outline'}
@@ -745,6 +746,7 @@ export function TransactionsPanel({
         <DialogContent className="max-w-xs">
           <DialogHeader><DialogTitle>{adjustmentLabel}</DialogTitle></DialogHeader>
           <Input aria-label={adjustmentLabel} inputMode="decimal" value={adjustmentValue}
+            className={adjustment === 'fee_minor' ? 'text-expense' : undefined}
             onChange={(event) => setAdjustmentValue(event.target.value.trim())} />
           {adjustment === 'fee_minor' && (
             <label className="flex items-center gap-2 text-sm">

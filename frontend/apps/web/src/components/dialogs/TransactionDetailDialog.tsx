@@ -10,7 +10,7 @@ import {
   useT,
   useToast,
 } from '@beecount/ui'
-import { buildTagColorMap, formatTransactionTime, settlementTitle, TagChip } from '@beecount/web-features'
+import { buildTagColorMap, formatTransactionTime, settlementTitle, TagChip, transactionAmountClass } from '@beecount/web-features'
 import { Calendar, ChevronLeft, ChevronRight, Edit3, Hash, ImageOff, Tag, Trash2, User, Wallet, X } from 'lucide-react'
 
 import { useAmountVisibility } from '../AmountVisibility'
@@ -222,9 +222,7 @@ function TransactionContent({
 
   const sign = tx.tx_type === 'expense' ? '−' : tx.tx_type === 'income' ? '+' : ''
   const receiptKind = tx.financial_details?.settlement_kind
-  const tone = receiptKind === 'refund' ? 'text-muted-foreground'
-    : receiptKind === 'reimbursement_receipt' ? 'text-sky-600 dark:text-sky-400'
-    : tx.tx_type === 'expense' ? 'text-expense' : tx.tx_type === 'income' ? 'text-income' : 'text-foreground'
+  const tone = transactionAmountClass(tx, hideAmounts)
   const typeLabel = settlementTitle(tx, t) || (debtKind ? t(`recording.debt.${debtKind}`) : t(`enum.txType.${tx.tx_type}`))
   const accountText = tx.tx_type === 'transfer'
     ? `${tx.from_account_name || '-'} → ${tx.to_account_name || '-'}`
@@ -290,7 +288,7 @@ function TransactionContent({
           )}
           {(tx.financial_details?.fee_minor ?? 0) > 0 && (
             <DetailRow icon={<Hash className="h-4 w-4" />} label={t('recording.fee')}
-              value={hideAmounts ? '••••••' : ((tx.financial_details?.fee_minor ?? 0) / 100).toFixed(2)} />
+              value={hideAmounts ? '••••••' : <span className="text-expense">{((tx.financial_details?.fee_minor ?? 0) / 100).toFixed(2)}</span>} />
           )}
           {!tx.financial_details?.splits?.length && <DetailRow
             icon={<Hash className="h-4 w-4" />}
@@ -480,7 +478,7 @@ export function AllocationRows({ tx, settlement, hideAmounts }: {
     return <ul className="space-y-2">
       {parts.map((part, index) => <li key={part.category_id}>
         <span className="break-words">{part.category_name}</span>{' '}
-        <span className="whitespace-nowrap font-medium tabular-nums">{money(part.amount_minor / 100)}</span>
+        <span className={`whitespace-nowrap font-medium tabular-nums ${transactionAmountClass(tx, hideAmounts)}`}>{money(part.amount_minor / 100)}</span>
         {net < tx.amount && <p className="text-xs tabular-nums text-muted-foreground">
           {t('allocationAfterReceipts')} {money(remaining[index].amount)}
         </p>}

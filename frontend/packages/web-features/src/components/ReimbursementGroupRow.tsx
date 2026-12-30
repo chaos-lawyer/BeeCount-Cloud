@@ -21,7 +21,7 @@ export function ReimbursementGroupRow({ row, hideAmounts, compact, showLedger, t
   const t = useT()
   const members = row.reimbursement_group
   if (!members?.length) return null
-  const color = transactionAmountClass(row)
+  const color = transactionAmountClass(row, hideAmounts)
   const first = members[0]
   const converted = ledgerCurrency && first.currency_code && first.currency_code !== ledgerCurrency
   const nativeTotal = converted && members.every(r => r.native_amount != null)

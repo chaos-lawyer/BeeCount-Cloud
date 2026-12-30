@@ -84,14 +84,14 @@ export function HomeHero({
         : 'grid-cols-2 lg:grid-cols-4'}`}>
         <Metric title={<><ArrowUpRight size={16} className="text-expense" />{t('home.hero.expense', {scope: scopeLabel})}</>}
           value={amount(summary && expense, 'negative')}
-          note={elapsed ? <>{t('home.ux.daily')} {amount(summary && expense / elapsed)}</>
+          note={elapsed ? <>{t('home.ux.daily')} {amount(summary && expense / elapsed, 'negative')}</>
             : null} />
         <Metric title={<><ArrowDownLeft size={16} className="text-income" />{t('home.hero.income', {scope: scopeLabel})}</>}
           value={amount(summary && income, 'positive')}
           note={<>{t('home.ux.records', {scope: scopeLabel})} <span>{count?.toLocaleString() ?? '—'}<span>{t('home.hero.countUnit')}</span></span></>} />
         <Metric title={current ? t('home.scope.' + scope + '.hint') : t('home.period.balance', {scope: scopeLabel})}
           value={<span className="text-[min(1.18em,15cqw)]">{amount(summary && balance)}</span>}
-          note={income > 0 ? <>{t('home.saving')} {hidden ? '•••' : (100 * balance / income).toFixed(1) + '%'}</>
+          note={summary && (hidden || income > 0) ? <>{t('home.saving')} {hidden ? '•••' : (100 * balance / income).toFixed(1) + '%'}</>
             : summary ? t('home.period.noIncome') : '—'} />
         {budget
           ? <Metric title={t('home.ux.remaining')} value={amount(left, left != null && left < 0 ? 'negative' : 'default')}

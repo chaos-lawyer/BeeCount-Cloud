@@ -47,7 +47,7 @@ import {
   dispatchOpenSharedJoin,
   dispatchOpenSharedManage,
 } from '../lib/sharedLedgerEvents'
-import { currentMonthRange, reimbursementAmount, settlementTitle, yearRange } from '@beecount/web-features'
+import { currentMonthRange, reimbursementAmount, settlementTitle, transactionAmountClass, yearRange } from '@beecount/web-features'
 import { useLocale, useT, useTheme, useToast } from '@beecount/ui'
 import { useAmountVisibility } from './AmountVisibility'
 import { VoiceInputButton } from './cmdk-ai/VoiceInputButton'
@@ -482,7 +482,10 @@ export function CommandPalette({ open, onClose, onOpenAnnualReport }: CommandPal
                   icon={<Receipt className="h-4 w-4" />}
                   label={settlementTitle(tx, t) || tx.note || tx.category_name || t('cmdk.transaction.untitled')}
                   hint={hideAmounts ? `•••••• · ${formatDate(tx.happened_at)}`
-                    : `${tx.tx_type === 'expense' ? '−' : tx.tx_type === 'income' ? '+' : ''}${formatAmount(tx.reimbursement_group?.length ? reimbursementAmount(tx.reimbursement_group) : tx.amount)} · ${formatDate(tx.happened_at)}`}
+                    : <><span className={`${transactionAmountClass(tx)} group-aria-selected:text-accent-foreground`}>
+                        {tx.tx_type === 'expense' ? '−' : tx.tx_type === 'income' ? '+' : ''}
+                        {formatAmount(tx.reimbursement_group?.length ? reimbursementAmount(tx.reimbursement_group) : tx.amount)}
+                      </span> · {formatDate(tx.happened_at)}</>}
                   onSelect={() => handleSelectTransaction(tx)}
                 />
               ))}
@@ -700,7 +703,7 @@ function Item({
 }: {
   icon: React.ReactNode
   label: string
-  hint?: string
+  hint?: React.ReactNode
   shortcut?: string
   active?: boolean
   /** cmdk value:外层 `<Command value=...>` 受控时,用这个钉默认高亮项;

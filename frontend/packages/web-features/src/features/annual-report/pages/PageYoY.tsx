@@ -20,14 +20,14 @@ export function PageYoY({ data }: { data: AnnualReportData }) {
       this: data.totalIncome,
       prev: data.prevYear.totalIncome,
       yoy: data.yoyIncomeChange,
-      color: '#10B981',
+      color: 'color-mix(in srgb, rgb(var(--income-rgb)) 70%, white)',
     },
     {
       label: t(TKEY.page3ExpenseLabel),
       this: data.totalExpense,
       prev: data.prevYear.totalExpense,
       yoy: data.yoyExpenseChange,
-      color: '#F43F5E',
+      color: 'color-mix(in srgb, rgb(var(--expense-rgb)) 70%, white)',
     },
     {
       label: t(TKEY.page3SavingsLabel),
@@ -99,7 +99,8 @@ function YoYRow({
             initial={{ opacity: 0, x: 10 }}
             animate={inView ? { opacity: 1, x: 0 } : {}}
             transition={{ delay: index * 0.15 + 0.5 }}
-            className={`text-base font-semibold tabular-nums ${up ? 'text-emerald-300' : 'text-rose-300'}`}
+            className="text-base font-semibold tabular-nums"
+            style={{ color: item.color }}
           >
             {up ? '↑' : '↓'} {Math.abs(item.yoy).toFixed(0)}%
           </motion.span>

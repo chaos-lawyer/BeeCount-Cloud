@@ -147,7 +147,7 @@ export function PosterDialog({ data, open, onClose, url }: PosterDialogProps) {
                   <PosterStat
                     label={t(TKEY.page2ExpenseLabel)}
                     value={`${sym}${Math.round(data.totalExpense).toLocaleString()}`}
-                    color="#F87171"
+                    color="color-mix(in srgb, rgb(var(--expense-rgb)) 50%, white)"
                   />
                   <PosterStat
                     label={t(TKEY.page9StreakLabel)}

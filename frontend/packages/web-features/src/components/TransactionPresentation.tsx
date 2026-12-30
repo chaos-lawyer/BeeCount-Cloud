@@ -3,13 +3,37 @@ import { useT } from '@beecount/ui'
 
 /** Use the same semantic color for the amount and the icon. The income and
  * expense tokens follow the user's color preference in both themes. */
-export function transactionAmountClass(row: ReadTransaction) {
-  const kind = row.financial_details?.settlement_kind
-  if (row.reimbursement_group?.length || kind === 'reimbursement_receipt') return 'text-sky-600 dark:text-sky-400'
-  if (kind === 'refund') return 'text-muted-foreground'
-  if (row.tx_type === 'expense') return 'text-expense'
-  if (row.tx_type === 'income') return 'text-income'
-  return 'text-foreground'
+export const TRANSACTION_AMOUNT_CLASS = {
+  expense: 'text-expense',
+  income: 'text-income',
+  transfer: 'text-foreground',
+  refund: 'text-muted-foreground',
+  reimbursement_receipt: 'text-[#6443a0] dark:text-[#d6bdff]',
+  advance: 'text-[#205da1] dark:text-[#91caff]',
+  closed: 'text-muted-foreground',
+} as const
+
+type TransactionAppearance = Partial<Pick<ReadTransaction,
+  'tx_type' | 'financial_details' | 'reimbursement_group' | 'settlement_totals'>> & { amount?: number | string }
+
+export function pendingReimbursement(row: TransactionAppearance) {
+  const details = row.financial_details
+  if (row.tx_type !== 'expense' || !details?.reimbursable || details.reimbursement_closed) return false
+  const totals = row.settlement_totals
+  // A new draft has no receipts, even while its amount field is empty.
+  if (!totals) return true
+  return totals.reimbursement_minor + totals.refund_minor < Math.round(Number(row.amount) * 100)
+}
+
+export function transactionAmountClass(row: TransactionAppearance, masked = false) {
+  if (masked) return 'text-foreground'
+  if (row.reimbursement_group?.length) return TRANSACTION_AMOUNT_CLASS.reimbursement_receipt
+  const details = row.financial_details
+  if (details?.settlement_kind) return TRANSACTION_AMOUNT_CLASS[details.settlement_kind]
+  if (row.tx_type === 'expense' && details?.reimbursable) {
+    return pendingReimbursement(row) ? TRANSACTION_AMOUNT_CLASS.advance : TRANSACTION_AMOUNT_CLASS.closed
+  }
+  return row.tx_type ? TRANSACTION_AMOUNT_CLASS[row.tx_type] : 'text-foreground'
 }
 
 export function TransactionAccount({ row, compact }: { row: ReadTransaction; compact?: boolean }) {

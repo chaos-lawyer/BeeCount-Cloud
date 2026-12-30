@@ -23,27 +23,26 @@ export function OverviewSummaryCards({ ledgers, currency }: Props) {
   const fmt = (v: number) =>
     `${currency} ${v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 
-  const cards: { label: string; value: string; hint: string; tint: string }[] = [
+  const cards: { label: string; value: string; hint: string; tint: string; valueColor?: string }[] = [
     {
       label: t('overview.summary.netValue'),
       value: fmt(totals.balance),
       hint: t('overview.summary.allLedgers'),
-      tint:
-        totals.balance >= 0
-          ? 'from-emerald-400/25 to-emerald-400/5 text-emerald-700 dark:text-emerald-300'
-          : 'from-rose-400/25 to-rose-400/5 text-rose-700 dark:text-rose-300'
+      tint: 'from-muted/50 to-muted/10'
     },
     {
       label: t('overview.summary.totalExpense'),
       value: fmt(totals.expense),
       hint: t('overview.summary.txCount').replace('{count}', String(totals.txCount)),
-      tint: 'from-rose-400/25 to-rose-400/5 text-rose-700 dark:text-rose-300'
+      tint: 'from-expense/10 to-expense/5',
+      valueColor: 'text-expense'
     },
     {
       label: t('overview.summary.totalIncome'),
       value: fmt(totals.income),
       hint: t('overview.summary.ledgerCount').replace('{count}', String(ledgers.length)),
-      tint: 'from-emerald-400/25 to-emerald-400/5 text-emerald-700 dark:text-emerald-300'
+      tint: 'from-income/10 to-income/5',
+      valueColor: 'text-income'
     },
     {
       label: t('overview.summary.ledgers'),
@@ -71,7 +70,7 @@ export function OverviewSummaryCards({ ledgers, currency }: Props) {
             <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
               {card.label}
             </div>
-            <div className="mt-1.5 text-2xl font-semibold tracking-tight">{card.value}</div>
+            <div className={`mt-1.5 text-2xl font-semibold tracking-tight ${card.valueColor || ''}`}>{card.value}</div>
             <div className="mt-1 text-xs text-muted-foreground">{card.hint}</div>
           </CardContent>
         </Card>

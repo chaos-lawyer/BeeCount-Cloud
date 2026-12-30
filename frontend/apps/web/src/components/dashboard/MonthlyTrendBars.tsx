@@ -97,8 +97,7 @@ export function MonthlyTrendBars({ data, children, scope = 'year', period, start
                           : v
                   }
                 />
-                {/* income / expense 柱子用 token 跟随用户配色偏好。balance 折线
-                    用 primary 色 — 跟主题色绑定,亮暗模式都看得清。 */}
+                {/* 收支柱与用户配色同步，净额折线使用中性前景色。 */}
                 <Bar
                   isAnimationActive={false}
                   dataKey="income"
@@ -115,9 +114,9 @@ export function MonthlyTrendBars({ data, children, scope = 'year', period, start
                   isAnimationActive={false}
                   type="monotone"
                   dataKey="balance"
-                  stroke="hsl(var(--primary))"
+                  stroke="hsl(var(--foreground))"
                   strokeWidth={2}
-                  dot={points.length > 12 ? false : { fill: 'hsl(var(--primary))', r: 3 }}
+                  dot={points.length > 12 ? false : { fill: 'hsl(var(--foreground))', r: 3 }}
                   activeDot={{ r: 5 }}
                 />
               </ComposedChart>

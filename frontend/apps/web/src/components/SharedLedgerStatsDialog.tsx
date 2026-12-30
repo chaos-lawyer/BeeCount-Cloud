@@ -276,8 +276,8 @@ export function SharedLedgerStatsDialog({
                           : t('sharedLedger.statsExpense')
                       }
                     />
-                    <Bar dataKey="income" fill="#10b981" radius={[0, 3, 3, 0]} />
-                    <Bar dataKey="expense" fill="#ef4444" radius={[0, 3, 3, 0]} />
+                    <Bar dataKey="income" fill="rgb(var(--income-rgb))" radius={[0, 3, 3, 0]} />
+                    <Bar dataKey="expense" fill="rgb(var(--expense-rgb))" radius={[0, 3, 3, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </ChartCard>

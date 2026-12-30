@@ -33,8 +33,7 @@ export function CategoryChanges({ currency, day, period, rows, previous, onSelec
         onClick={() => onSelect(item.name, item.id)}
         className="flex min-h-10 w-full items-center justify-between gap-2 rounded-md px-2 hover:bg-muted">
         <span className="truncate">{item.name}</span>
-        <span>{item.change > 0 ? '+' : '−'}<Amount value={Math.abs(item.change) / 100}
-          currency={currency} tone={item.change > 0 ? 'negative' : 'positive'} /> ›</span>
+        <span><Amount value={item.change / 100} sign="always" currency={currency} tone="negative" /> ›</span>
       </button>) : <p>{t('home.ux.noChange')}</p>}
   </details>
 }

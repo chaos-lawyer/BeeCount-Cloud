@@ -57,10 +57,11 @@ export function HomeYearHeatmap({ year, latest, yearSeries, currency = 'CNY' }: 
         <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
           {data.rows.map((row) => {
             const pct = data.maxExpense > 0 ? row.expense / data.maxExpense : 0
-            const bg =
-              pct === 0
-                ? 'rgba(148,163,184,0.12)'
-                : `hsl(0 72% 60% / ${Math.max(0.18, pct).toFixed(2)})`
+            // Limit the tint so text stays legible even on the strongest
+            // green/red cell in dark mode. Empty months remain neutral.
+            const bg = pct > 0
+              ? `rgb(var(--expense-rgb) / ${(0.08 + 0.34 * pct).toFixed(3)})`
+              : 'hsl(var(--muted))'
             const isCurrent = row.key === latest
             return (
               <div
@@ -74,19 +75,11 @@ export function HomeYearHeatmap({ year, latest, yearSeries, currency = 'CNY' }: 
                     tooltip 同时出现会重叠两个气泡,视觉很乱(用户上报)。CSS 已经
                     显示完整 4 行(月名 + 收入 + 支出 + 结余),native title 是冗余,
                     去掉。 */}
-                <span
-                  className={`text-[11px] font-semibold leading-tight ${
-                    pct > 0.5 ? 'text-white' : 'text-foreground'
-                  }`}
-                >
+                <span className="text-[11px] font-semibold leading-tight text-foreground">
                   {row.monthLabel}
                 </span>
                 {row.expense > 0 ? (
-                  <span
-                    className={`truncate font-mono text-[11px] leading-tight tabular-nums ${
-                      pct > 0.5 ? 'text-white/90' : 'text-muted-foreground'
-                    }`}
-                  >
+                  <span className="truncate font-mono text-[11px] leading-tight tabular-nums text-foreground">
                     {row.expense.toLocaleString(undefined, {
                       maximumFractionDigits: 0
                     })}
@@ -106,12 +99,8 @@ export function HomeYearHeatmap({ year, latest, yearSeries, currency = 'CNY' }: 
                   <div className="text-expense">
                     {t('home.heatmap.tooltipExpense').replace('{value}', row.expense.toFixed(2))}
                   </div>
-                  <div>
-                    <span
-                      className={row.balance >= 0 ? 'text-income' : 'text-expense'}
-                    >
-                      {t('home.heatmap.tooltipBalance').replace('{value}', row.balance.toFixed(2))}
-                    </span>
+                  <div className="text-foreground">
+                    {t('home.heatmap.tooltipBalance').replace('{value}', row.balance.toFixed(2))}
                   </div>
                 </div>
               </div>

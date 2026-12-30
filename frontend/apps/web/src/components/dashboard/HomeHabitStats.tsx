@@ -22,7 +22,7 @@ export function HomeHabitStats({ summary, ledgerCounts, elapsed, ongoing, curren
       <div>
         <dt>{t('home.ux.daily')}</dt>
         <dd className="mt-1 text-lg font-semibold text-foreground">
-          {summary && elapsed ? <Amount value={expense / elapsed} currency={currency} showCurrency bold size="lg" /> : '—'}
+          {summary && elapsed ? <Amount value={expense / elapsed} currency={currency} showCurrency bold size="lg" tone="negative" /> : '—'}
         </dd>
         {!!elapsed && <dd>{t(ongoing ? 'home.ux.elapsed' : 'home.period.days', { n: elapsed })}</dd>}
       </div>

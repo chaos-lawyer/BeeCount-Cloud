@@ -94,6 +94,7 @@ export function HomeTrend({ series, previous, scope, period, startDay, hidden, p
   const data = useMemo(() => cumulativeTrend(series, metric, scope, startDay, previous, undefined, period),
     [series, metric, scope, startDay, previous, period])
   const chartLabel = t(metric === 'expense' ? 'home.cumulative' : 'home.hero.balanceAccum')
+  const seriesColor = metric === 'expense' ? 'rgb(var(--expense-rgb))' : 'hsl(var(--foreground))'
   const comparison = data.some(row => row.before != null)
   const ticks = useMemo(() => new Intl.NumberFormat(locale, {notation: 'compact', maximumFractionDigits: 1}), [locale])
   return (
@@ -114,17 +115,17 @@ export function HomeTrend({ series, previous, scope, period, startDay, hidden, p
           </div>
         : <>
           <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground">
-            <span className="flex items-center gap-2"><span className="h-[3px] w-4 rounded bg-[#09675d] dark:bg-[#8cdbce]" />{chartLabel}</span>
+            <span className="flex items-center gap-2"><span className="h-[3px] w-4 rounded" style={{backgroundColor: seriesColor}} />{chartLabel}</span>
             {comparison && <span className="flex items-center gap-2"><span className="w-4 border-t-2 border-dashed border-muted-foreground" />{t('home.priorPeriod')}</span>}
           </div>
-          <div className="relative min-h-[176px] flex-1 text-xs text-[#09675d] dark:text-[#8cdbce]">
+          <div className="relative min-h-[176px] flex-1 text-xs">
             <div className="absolute inset-0">
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart data={data} margin={{ top: 9, right: 8, bottom: 0, left: 0 }}>
                   <defs>
                     <linearGradient id="beeOverviewTrend" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="currentColor" stopOpacity={0.17} />
-                      <stop offset="100%" stopColor="currentColor" stopOpacity={0.01} />
+                      <stop offset="0%" stopColor={seriesColor} stopOpacity={0.17} />
+                      <stop offset="100%" stopColor={seriesColor} stopOpacity={0.01} />
                     </linearGradient>
                   </defs>
                   <CartesianGrid vertical={false} stroke="hsl(var(--border))" strokeDasharray="4 4" />
@@ -138,7 +139,7 @@ export function HomeTrend({ series, previous, scope, period, startDay, hidden, p
                     formatter={value => Number(value).toLocaleString(locale, {minimumFractionDigits: 2, maximumFractionDigits: 2})} />
                   {comparison && <Line type="linear" dataKey="before" name={t('home.priorPeriod')} stroke="hsl(var(--muted-foreground))"
                     strokeDasharray="5 5" strokeWidth={1.6} dot={false} isAnimationActive={false} />}
-                  <Area type="linear" dataKey="total" name={chartLabel} stroke="currentColor" strokeWidth={2.5}
+                  <Area type="linear" dataKey="total" name={chartLabel} stroke={seriesColor} strokeWidth={2.5}
                     dot={data.length === 1} isAnimationActive={false} fill="url(#beeOverviewTrend)" fillOpacity={1} />
                 </ComposedChart>
               </ResponsiveContainer>

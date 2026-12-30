@@ -882,7 +882,8 @@ function StatCell({
         )}
         {label}
       </span>
-      <Amount masked={hideAmounts} value={value} currency={currency} bold size="sm" />
+      <Amount masked={hideAmounts} value={value} currency={currency} bold size="sm"
+        tone={tone === 'income' ? 'positive' : tone === 'expense' ? 'negative' : 'default'} />
     </div>
   )
 }

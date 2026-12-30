@@ -27,6 +27,7 @@ import {
 import {
   CategoryPickerDialog,
   recordingCategories,
+  transactionAmountClass,
   CurrencySelectorTrigger,
   TRANSACTION_TIME_MIN_LOCAL,
   isAfterDatetimeLocal,
@@ -399,7 +400,7 @@ function TxCard({
           inputMode="decimal"
           value={draft.amountText}
           onChange={(e) => onChange({ amountText: e.target.value })}
-          className="h-8 flex-1 text-sm font-medium"
+          className={`h-8 flex-1 text-sm font-medium ${transactionAmountClass({ tx_type: draft.type })}`}
           placeholder="0.00"
         />
         <button

@@ -31,6 +31,7 @@ export function TopCategoriesList({ ranks, variant = 'expense', title, onClickCa
   }
 
   const isExpense = variant === 'expense'
+  const amountClass = isExpense ? 'text-expense' : 'text-income'
   const barClass = isExpense
     ? 'bg-gradient-to-r from-expense/70 to-expense group-hover:from-expense group-hover:to-expense/90'
     : 'bg-gradient-to-r from-income/70 to-income group-hover:from-income group-hover:to-income/90'
@@ -97,7 +98,7 @@ export function TopCategoriesList({ ranks, variant = 'expense', title, onClickCa
                         ) : null}
                       </span>
                       <span className="inline-flex shrink-0 items-baseline gap-1.5 font-mono tabular-nums">
-                        <span className="text-sm">{fmt(r.total)}</span>
+                        <span className={amountClass}>{fmt(r.total)}</span>
                         <span className="text-[11px] text-muted-foreground">
                           {fmtPct(sharePct)}
                         </span>
@@ -131,7 +132,7 @@ export function TopCategoriesList({ ranks, variant = 'expense', title, onClickCa
                               </span>
                             </span>
                             <span className="inline-flex shrink-0 items-baseline gap-1.5 font-mono tabular-nums">
-                              <span>{fmt(sub.total)}</span>
+                              <span className={amountClass}>{fmt(sub.total)}</span>
                               <span className="text-[10px] opacity-75">{fmtPct(subPct)}</span>
                             </span>
                           </li>
@@ -156,7 +157,7 @@ export function TopCategoriesList({ ranks, variant = 'expense', title, onClickCa
                             </span>
                           </span>
                           <span className="inline-flex shrink-0 items-baseline gap-1.5 font-mono tabular-nums">
-                            <span>{fmt(directTotal)}</span>
+                            <span className={amountClass}>{fmt(directTotal)}</span>
                             <span className="text-[10px] opacity-75">
                               {fmtPct(r.total > 0 ? (directTotal / r.total) * 100 : 0)}
                             </span>

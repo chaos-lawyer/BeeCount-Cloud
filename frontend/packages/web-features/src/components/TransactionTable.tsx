@@ -6,7 +6,7 @@ import type { ReadCategory, ReadTransaction } from '@beecount/api-client'
 import { formatTransactionTime } from '../lib/transactionTime'
 import { fullRefund, reimbursementAmount, settlementOriginal, settlementTitle } from '../lib/transactionSettlements'
 import { CategoryIcon } from './CategoryIcon'
-import { TransactionAccount, transactionAmountClass } from './TransactionPresentation'
+import { pendingReimbursement, TransactionAccount, transactionAmountClass } from './TransactionPresentation'
 import { canCopyTransaction } from '../lib/transactionEditor'
 import { useDayHeading } from './TransactionDayCards'
 import { transactionDays } from '../lib/transactionDays'
@@ -72,7 +72,7 @@ function TransactionState({ row }: { row: ReadTransaction }) {
   const details = row.financial_details
   const refunded = row.settlement_totals?.refund_minor || 0
   const received = row.settlement_totals?.reimbursement_minor || 0
-  const pending = details?.reimbursable && !details.reimbursement_closed && received + refunded < Math.round(row.amount * 100)
+  const pending = pendingReimbursement(row)
   const label = details?.settlement_kind === 'refund' ? t('settlementView.refund')
     : details?.settlement_kind === 'reimbursement_receipt' ? t('settlementView.receipt')
     : pending ? t('recording.pendingReimbursement')
@@ -170,7 +170,7 @@ export function TransactionTable({
                 ? 'expense:' + original.category_name : row.category_kind + ':' + row.category_name)
               const note = members?.length ? '' : [row.note, ...(row.tags_list || []).map(tag => '#' + tag)].filter(Boolean).join(' ')
               const date = formatTransactionTime(row.happened_at, showTransactionTime ? 'datetime' : 'date')
-              const color = transactionAmountClass(row)
+              const color = transactionAmountClass(row, hideAmounts)
               const manageable = actions && !selectionMode && !members?.length && actions.canManage(row)
               const activate = (event: React.MouseEvent) => selectionMode && !members?.length
                 ? onToggleSelect?.(row, event) : onSelect?.(row)
@@ -211,7 +211,7 @@ export function TransactionTable({
                   </span>
                   <TransactionAccount row={row} compact={dense} />
                   {!hideAmounts && <>
-                    {!!details?.fee_minor && !members?.length && <div className="text-xs text-muted-foreground">
+                    {!!details?.fee_minor && !members?.length && <div className="text-xs text-expense">
                       {t('recording.fee')} −{code} {format(details.fee_minor / 100)}
                     </div>}
                     {code !== currency && <div className="text-xs text-muted-foreground">{converted == null

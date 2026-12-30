@@ -4,6 +4,7 @@ import { useLocale } from '@beecount/ui'
 
 import { transactionDayTotals, transactionDays, type TransactionDayOptions } from '../lib/transactionDays'
 import { currencySymbol } from '../lib/currencies'
+import { TRANSACTION_AMOUNT_CLASS } from './TransactionPresentation'
 import { Amount } from './Amount'
 
 interface Props {
@@ -46,7 +47,7 @@ export function useDayHeading() {
         <div className="ml-auto flex min-w-0 flex-wrap justify-end gap-x-2 gap-y-1 text-xs text-muted-foreground">
           {[...totals].map(([code, values]) => (['expense', 'income'] as const).map((kind) => (
             values[kind] !== 0 && (
-              <span key={code + kind} className="min-w-0 break-words">
+              <span key={code + kind} className={`min-w-0 break-words ${TRANSACTION_AMOUNT_CLASS[kind]}`}>
                 {t('calendar.' + kind)} {code && currencySymbol(code, locale)}
                 <Amount value={values[kind] / 100} size="sm" compact={false} tone="inherit" />
               </span>
