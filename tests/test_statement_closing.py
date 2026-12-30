@@ -133,3 +133,49 @@ def test_payment_allocation_checks_card_amount_cycle_version_and_scope(api):
     reset = _ok(c.put(path, json={**body, "version": result["version"], "amount_minor": None}))
     assert _ok(c.get(path, params=params)) == [reset]
     assert _pull(c) == []
+
+
+def test_card_allocation_and_matching_exclude_explicit_transfers_and_loans(api):
+    from datetime import datetime, timezone
+
+    from test_statement_reconciliation import ROOT, _draft
+
+    from src.models import ReadTxProjection
+
+    c, sessions, _ = api
+    with sessions.begin() as db:
+        card = db.scalar(select(UserAccountProjection).filter_by(user_id="owner", sync_id="card"))
+        card.billing_day = 31
+        for uid, details in {
+            "ordinary": {"is_repayment": False},
+            "debt": {"debt_kind": "repay"},
+            "legacy": None,
+            "payment": {"is_repayment": True},
+        }.items():
+            db.add(ReadTxProjection(
+                user_id="owner", ledger_id="L", sync_id=uid, source_change_id=55,
+                happened_at=datetime(2031, 1, 5, 3, tzinfo=timezone.utc), amount=35,
+                tx_type="transfer", from_account_sync_id="bank", to_account_sync_id="card",
+                financial_details=details,
+            ))
+    path, statement = _bound(c, _mail([(5, "还款", -3500)]))
+    (line,) = statement["lines"]
+    assert {tx["id"] for tx in line["candidates"]} == {"legacy", "payment"}
+    assert {tx["id"] for tx in statement["ledger_only"]} == {"ordinary", "debt"}
+    assert statement["closing"]["ledger_minor"] == -14000
+    found = _ok(c.post(path + "/transactions/search", json={"q": "35"}))
+    assert {tx["id"] for tx in found} == {"legacy", "payment"}
+    for key in ("ordinary", "debt", "legacy", "payment"):
+        response = c.put(ROOT + "/credit-allocations", json={
+            "account_id": "card", "statement_date": "2030-12-31", "rule": "next_cycle",
+            "ledger_id": "mine", "tx_id": key, "revision": 55,
+            "amount_minor": 3500, "offset_minutes": 480, "version": 0,
+        })
+        if key in ("ordinary", "debt"):
+            _error(response, 422, "INVALID_ACTION")
+        else:
+            assert _ok(response)["tx_id"] == key
+    linked = {"action": "link", "tx_id": "ordinary", "revision": 55}
+    body = _draft(c, path, statement["version"], {line["id"]: linked})
+    _error(c.post(path + "/preview", json=body), 422, "INVALID_ACTION")
+    assert _pull(c) == []

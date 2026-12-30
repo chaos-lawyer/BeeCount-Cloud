@@ -1124,6 +1124,8 @@ def _build_tx_payload(
         "from_account_name": tx.from_account_name,
         "to_account_name": tx.to_account_name,
     }
+    if tx.is_repayment is not None:
+        payload["financial_details"] = {"is_repayment": tx.is_repayment}
     if category_id:
         payload["category_id"] = category_id
     if merged:

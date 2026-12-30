@@ -1,5 +1,7 @@
 import type { CreditAllocation, CreditBillingDayRule, ReadTransaction } from '@beecount/api-client'
 
+import { isRepayment } from './transactionRepayment'
+
 export type { CreditBillingDayRule }
 
 /**
@@ -47,7 +49,7 @@ export type CreditCardStatement = {
   cycleExpense: number
   /** 本期退款（`tx_type === 'income'`）。 */
   refund: number
-  /** 周期内还款（`tx_type === 'transfer'` 且转入方为本卡、转出方非本卡）。 */
+  /** 本期转入本卡的还款，不含普通转账和借贷本金。 */
   repayment: number
   /** 本期应还 = max(0, 上期结转 + 本期消费 − 本期退款 − 周期内还款)。 */
   statementDue: number
@@ -103,9 +105,8 @@ function paymentBreakdown(due: number, payments: StatementPayment[]) {
 function payment(tx: CreditCardTxInput, entry?: CreditAllocation): StatementPayment {
   const stale = entry?.amount_minor != null && entry.revision !== tx.revision
   const manual = entry?.amount_minor != null && !stale
-  // A transfer into the card is an estimated repayment. A refund or
-  // other income needs explicit assignment to this particular statement.
-  const automatic = tx.tx_type === 'transfer' ? Math.round(tx.amount * 100) : 0
+  // Only eligible repayments and manually assignable income reach this list.
+  const automatic = isRepayment(tx, 'credit_card') ? Math.round(tx.amount * 100) : 0
   return {
     tx, assignedMinor: manual ? entry.amount_minor! : automatic,
     version: entry?.version ?? 0, manual, stale,
@@ -363,13 +364,13 @@ export function computeCreditCardStatementFromRows(params: {
         if (tx.tx_type === 'expense') normalExpense += tx.amount
         else if (tx.tx_type === 'transfer') cashOutExpense += debit(tx)
         else if (tx.tx_type === 'income') refund += tx.amount
-      } else if (isTo && tx.tx_type === 'transfer') {
+      } else if (isTo && isRepayment(tx, 'credit_card')) {
         repayment += tx.amount
       }
     } else if (atMs < todayEndMs) {
       if (isFrom && (tx.tx_type === 'expense' || tx.tx_type === 'transfer')) {
         unbilledExpense += debit(tx)
-      } else if (atMs <= now.getTime() && (isTo || tx.tx_type === 'income')) {
+      } else if (atMs <= now.getTime() && (tx.tx_type === 'income' || (isTo && isRepayment(tx, 'credit_card')))) {
         payments.push(payment(tx))
       }
     }
@@ -466,13 +467,13 @@ export function computeCreditCardStatementFromBalanceAndRecentRows(params: {
         if (tx.tx_type === 'expense') normalExpense += tx.amount
         else if (tx.tx_type === 'transfer') cashOutExpense += debit(tx)
         else if (tx.tx_type === 'income') refund += tx.amount
-      } else if (isTo && tx.tx_type === 'transfer') {
+      } else if (isTo && isRepayment(tx, 'credit_card')) {
         repayment += tx.amount
       }
     } else if (atMs < todayEndMs) {
       if (isFrom && (tx.tx_type === 'expense' || tx.tx_type === 'transfer')) {
         unbilledExpense += debit(tx)
-      } else if (atMs <= now.getTime() && (isTo || tx.tx_type === 'income')) {
+      } else if (atMs <= now.getTime() && (tx.tx_type === 'income' || (isTo && isRepayment(tx, 'credit_card')))) {
         payments.push(payment(tx))
       }
     }

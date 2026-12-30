@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { LocaleProvider } from '@beecount/ui'
 import {
-  applyCreditAllocations, computeCreditCardStatementFromBalanceAndRecentRows, computeCreditCardStatementFromRows,
+  applyCreditAllocations, defaultFinancialDetails, computeCreditCardStatementFromBalanceAndRecentRows, computeCreditCardStatementFromRows,
   type CreditCardTxInput,
 } from '@beecount/web-features'
 import { fetchCreditAllocations, saveCreditAllocation, type CreditAllocation } from '@beecount/api-client'
@@ -60,6 +60,34 @@ describe('信用卡出账后还款', () => {
     expect(html).toContain('400.00 CNY')
     expect(html).toContain('Due date passed 2d ago')
     expect(html).toContain('/app/reconciliation?account=card')
+  })
+
+  it.each([
+    { is_repayment: false }, { debt_kind: 'borrow' as const },
+  ])('普通转入/借贷只影响余额，不抵扣账单或沿用历史分配 %o', (flags) => {
+    const transfer = { ...payment, financial_details: { ...defaultFinancialDetails, ...flags } }
+    const transactions = [
+      { ...transfer, id: 'before', amount: 50, happened_at: new Date(2031, 0, 1).toISOString() },
+      billed,
+      { ...transfer, id: 'cycle', amount: 300, happened_at: billed.happened_at },
+      transfer,
+    ]
+    const recent = computeCreditCardStatementFromBalanceAndRecentRows({
+      ...params, currentBalance: -50, transactionsSinceCycleStart: transactions.slice(1),
+    })!
+    for (const result of [statement(transactions), recent]) {
+      expect(result).toMatchObject({ openingBalance: 50, repayment: 0, statementDue: 850, appliedPayment: 0,
+        remainingDue: 850, excessPayment: 0, isPaidOff: false, payments: [] })
+      expect(applyCreditAllocations(result, [manual]).remainingDue).toBe(850)
+    }
+  })
+
+  it.each([true, null, undefined])('保留信用卡还款的本期、出账后及手工分配规则 %s', (is_repayment) => {
+    const transfer = { ...payment, financial_details: { ...defaultFinancialDetails, is_repayment } }
+    const cycle = { ...transfer, id: 'cycle', amount: 100, happened_at: billed.happened_at }
+    const result = statement([billed, cycle, transfer])
+    expect(result).toMatchObject({ repayment: 100, statementDue: 800, appliedPayment: 500, remainingDue: 300 })
+    expect(applyCreditAllocations(result, [manual]).remainingDue).toBe(500)
   })
 
   it('允许部分划入本期、手动纳入退款，版本变更取消历史分配并提醒核实', () => {

@@ -36,7 +36,7 @@ import { CurrencySelectorTrigger } from '../components/CurrencySelector'
 import { useDialogAmounts } from '../components/AmountVisibility'
 import { TransactionAccountGrid, TransactionCategoryGrid } from '../components/TransactionChoices'
 import { TagChip } from '../components/TagChip'
-import { canRecordAgain, copyTransactionDraft, nextTransactionDraft, sameTransferAccount, swapTransferAccounts, switchTransactionMode, type TransactionModeMemory } from '../lib/transactionEditor'
+import { canRecordAgain, copyTransactionDraft, nextTransactionDraft, sameTransferAccount, setTransferDestination, swapTransferAccounts, switchTransactionMode, transactionAmounts, transferRepayment, type TransactionModeMemory } from '../lib/transactionEditor'
 import { TagPickerDialog } from '../components/TagPickerDialog'
 import { TransactionList } from '../components/TransactionList'
 import { useSingleFlight } from '../lib/singleFlight'
@@ -48,7 +48,7 @@ import {
   isoToDatetimeLocal,
 } from '../lib/transactionTime'
 import { transactionAmountClass } from '../components/TransactionPresentation'
-import { defaultFinancialDetails, financialAmounts, type TxForm } from '../forms'
+import { defaultFinancialDetails, type TxForm } from '../forms'
 
 type TransactionsPanelProps = {
   form: TxForm
@@ -348,7 +348,8 @@ export function TransactionsPanel({
   const [deductFee, setDeductFee] = useState(false)
   const financial = form.financial_details || defaultFinancialDetails
   const linkedDebt = Boolean(financial.debt_origin_id)
-  const amounts = financialAmounts(form)
+  const amounts = transactionAmounts(form, accounts)
+  const repayment = transferRepayment(form, accounts)
   const suggested = !!linkedReceipt && !form.editingId && !!form.settlementDefaultMinor
   const { masked: maskReceipt, toggle: toggleReceipt } = useDialogAmounts(!!linkedReceipt && !!hideAmounts, open)
   const adjustmentLabel = adjustment === 'fee_minor' ? t('recording.fee') : t('recording.discount')
@@ -406,18 +407,17 @@ export function TransactionsPanel({
     if (code === (form.currency || baseCurrency)) return
     modes.current = {}
     onFormChange({
-      ...form,
+      ...setTransferDestination(form),
       currency: code === baseCurrency ? '' : code,
       account_id: '', account_name: '', accountSource: undefined,
       from_account_id: '', from_account_name: '',
-      to_account_id: '', to_account_name: '',
     })
   }
   const changeLedger = (ledgerId: string) => {
     if (ledgerId === writeLedgerId || form.editingId || linkedReceipt || linkedDebt) return
     modes.current = {}
     onFormChange({
-      ...form, financial_details: { ...financial, splits: undefined, shares: undefined, refund_category_id: undefined, payer: undefined }, category_id: '', category_name: '', tags: [],
+      ...form, financial_details: { ...financial, is_repayment: undefined, splits: undefined, shares: undefined, refund_category_id: undefined, payer: undefined }, category_id: '', category_name: '', tags: [],
       account_id: '', account_name: '', accountSource: undefined, from_account_id: '', from_account_name: '',
       to_account_id: '', to_account_name: '',
     })
@@ -550,7 +550,7 @@ export function TransactionsPanel({
                     onSelect={(row) => {
                       if (!row) return
                       const next = { ...form, from_account_name: row.name, from_account_id: row.id }
-                      onFormChange(sameTransferAccount(next) ? { ...next, to_account_id: '', to_account_name: '' } : next)
+                      onFormChange(sameTransferAccount(next) ? setTransferDestination(next) : next)
                     }} />
                   <div className="flex items-center gap-3">
                     <div className="h-px flex-1 bg-border" />
@@ -564,17 +564,31 @@ export function TransactionsPanel({
                   <TransactionAccountGrid label={t('transactions.placeholder.toAccountName')} rows={accounts}
                     name={form.to_account_name} id={form.to_account_id} disabled={dictionariesLoading}
                     excludeId={form.from_account_id || accounts.find((row) => row.name === form.from_account_name)?.id}
-                    onSelect={(row) => row && onFormChange({ ...form, to_account_name: row.name, to_account_id: row.id })} />
+                    onSelect={(row) => row && onFormChange(setTransferDestination(form, row))} />
+                  {!financial.debt_kind && (
+                    <label className="flex cursor-pointer items-start gap-3 rounded-xl bg-muted/40 px-3 py-2.5 hover:bg-muted">
+                      <input type="checkbox" checked={!!repayment} disabled={dictionariesLoading}
+                        aria-label={t('recording.markRepayment')}
+                        className="mt-0.5 size-4 shrink-0 cursor-pointer accent-primary"
+                        onChange={(e) => onFormChange({
+                          ...form, financial_details: { ...financial, is_repayment: e.target.checked },
+                        })} />
+                      <span className="space-y-1">
+                        <span className="block text-sm font-medium">{t('recording.markRepayment')}</span>
+                        <span className="block text-xs leading-relaxed text-muted-foreground">{t('recording.markRepaymentHint')}</span>
+                      </span>
+                    </label>
+                  )}
                   <div className="space-y-1">
                     <Label>{t('recording.debtType')}</Label>
                     <Select value={financial.debt_kind ?? 'none'} disabled={linkedDebt}
                       onValueChange={(value) => onFormChange({
                         ...form,
-                        financial_details: { ...financial, debt_kind: value === 'none' ? undefined : value as DebtKind },
+                        financial_details: { ...financial, is_repayment: undefined, debt_kind: value === 'none' ? undefined : value as DebtKind },
                       })}>
                       <SelectTrigger aria-label={t('recording.debtType')}><SelectValue /></SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="none">{t('enum.txType.transfer')}</SelectItem>
+                        <SelectItem value="none">{t(repayment ? 'recording.repayment' : 'enum.txType.transfer')}</SelectItem>
                         {(['borrow', 'lend', 'repay', 'collect'] as const).map((kind) => (
                           <SelectItem key={kind} value={kind}>{t(`recording.debt.${kind}`)}</SelectItem>
                         ))}

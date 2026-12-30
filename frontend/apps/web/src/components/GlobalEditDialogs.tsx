@@ -1,4 +1,4 @@
-import { defaultFinancialDetails, financialAmounts, transactionEditDraft, transactionLinks } from '@beecount/web-features'
+import { defaultFinancialDetails, transactionAmounts, transactionEditDraft, transactionLinks } from '@beecount/web-features'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
@@ -282,7 +282,7 @@ export function GlobalEditDialogs() {
       notifyError(new Error(t('transactions.error.ledgerRequired')))
       return false
     }
-    const adjustment = financialAmounts(editTxForm)
+    const adjustment = transactionAmounts(editTxForm, editTxAccounts)
     if (!adjustment) {
       notifyError(new Error(t('transactions.error.amountInvalid')))
       return false

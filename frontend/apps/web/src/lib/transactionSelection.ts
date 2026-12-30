@@ -1,3 +1,4 @@
+import { isRepayment } from '@beecount/web-features'
 import type { ReadTransaction } from '@beecount/api-client'
 
 export const selectionLimit = 200
@@ -25,7 +26,7 @@ export function selectionSnapshot(rows: ReadonlyMap<string, ReadTransaction>, vi
 export function selectionKind(row: ReadTransaction) {
   if (row.financial_details?.settlement_kind === 'refund') return 'settlementView.refund'
   if (row.financial_details?.settlement_kind === 'reimbursement_receipt') return 'settlementView.receipt'
-  return `enum.txType.${row.tx_type}` as const
+  return isRepayment(row) ? 'recording.repayment' : `enum.txType.${row.tx_type}` as const
 }
 
 /** Deletion affects original entries. Never add principal or mixed currencies to spending. */

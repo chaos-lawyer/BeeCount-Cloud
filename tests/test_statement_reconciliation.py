@@ -559,6 +559,7 @@ def test_transfer_and_refund_require_payer_and_original(api):
         "card",
     )
     assert receipt["type"] == "income" and receipt["note"] == "退回"
+    assert _pull(c)[-2]["payload"]["financialDetails"]["is_repayment"] is True
     assert _pull(c)[-1]["payload"]["financialDetails"]["original_transaction_id"] == "purchase"
 
 

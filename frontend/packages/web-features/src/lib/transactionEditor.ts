@@ -1,5 +1,6 @@
 import type { ReadAccount, ReadCategory, ReadTag, ReadTransaction } from '@beecount/api-client'
-import { financialInputAmount, txDefaults, type TxForm } from '../forms'
+import { defaultFinancialDetails, financialAmounts, financialInputAmount, txDefaults, type TxForm } from '../forms'
+import { isRepayment } from './transactionRepayment'
 import { isoToDatetimeLocal } from './transactionTime'
 
 /** A linked payment or settlement must never create a second linked record. */
@@ -25,6 +26,9 @@ export function nextTransactionDraft(saved: TxForm): TxForm {
     from_account_name: saved.from_account_name,
     to_account_id: saved.to_account_id,
     to_account_name: saved.to_account_name,
+    ...(saved.financial_details?.is_repayment != null && !saved.financial_details.debt_kind && {
+      financial_details: { ...defaultFinancialDetails, is_repayment: saved.financial_details.is_repayment },
+    }),
   } : {
     ...common,
     category_id: saved.category_id,
@@ -45,7 +49,9 @@ export function transactionEditDraft(tx: ReadTransaction): TxForm {
     editingOwnerUserId: tx.created_by_user_id || '',
     tx_type: tx.tx_type,
     amount: financialInputAmount(tx),
-    financial_details: tx.financial_details || null,
+    financial_details: tx.tx_type === 'transfer' && tx.to_account_type && !tx.financial_details?.debt_kind
+      ? { ...defaultFinancialDetails, ...tx.financial_details, is_repayment: isRepayment(tx) }
+      : tx.financial_details || null,
     happened_at: tx.happened_at,
     note: tx.note || '',
     category_id: tx.category_id || '',
@@ -77,8 +83,8 @@ export function canCopyTransaction(tx: ReadTransaction): boolean {
 
 export function copyTransactionDraft(tx: ReadTransaction): TxForm | null {
   if (!canCopyTransaction(tx)) return null
-  const details = tx.financial_details
   const source = transactionEditDraft(tx)
+  const details = source.financial_details
   return {
     ...nextTransactionDraft(source),
     accountSource: 'manual',
@@ -98,6 +104,21 @@ function matchReference<T extends { id: string; name: string }>(rows: readonly T
   if (!key) return undefined
   const matches = rows.filter((row) => row.name.trim().toLowerCase() === key)
   return matches.length === 1 ? matches[0] : undefined
+}
+
+// Resolve a default only for known accounts. Leave unknown legacy targets unmarked.
+export function transferRepayment(form: TxForm, accounts: readonly ReadAccount[]) {
+  if (form.tx_type !== 'transfer' || form.financial_details?.debt_kind) return undefined
+  if (form.financial_details?.is_repayment != null) return form.financial_details.is_repayment
+  const to = matchReference(accounts, form.to_account_id, form.to_account_name)
+  return to ? isRepayment(form, to.account_type) : undefined
+}
+
+export function transactionAmounts(form: TxForm, accounts: readonly ReadAccount[]) {
+  const repayment = transferRepayment(form, accounts)
+  return financialAmounts(repayment == null ? form : {
+    ...form, financial_details: { ...defaultFinancialDetails, ...form.financial_details, is_repayment: repayment },
+  })
 }
 
 export function transactionLinks(
@@ -139,6 +160,20 @@ export type TransactionModeMemory = Partial<Record<TxForm['tx_type'], Pick<TxFor
   'category_id' | 'category_name' | 'exclude_from_budget' | 'exclude_from_stats' | 'financial_details'
   | 'from_account_id' | 'from_account_name' | 'to_account_id' | 'to_account_name' | 'currency'
 >>>
+
+// A manual choice belongs to the destination, even when switching transaction modes.
+export function setTransferDestination(
+  form: TxForm, account?: Pick<ReadAccount, 'id' | 'name'>,
+): TxForm {
+  const same = form.to_account_id && account?.id
+    ? form.to_account_id === account.id
+    : !!account && form.to_account_name === account.name
+  const next = { ...form, to_account_id: account?.id || '', to_account_name: account?.name || '' }
+  if (!same && form.financial_details?.is_repayment != null) {
+    next.financial_details = { ...form.financial_details, is_repayment: undefined }
+  }
+  return next
+}
 
 export function sameTransferAccount(form: TxForm): boolean {
   if (form.from_account_id && form.to_account_id) return form.from_account_id === form.to_account_id
@@ -184,14 +219,17 @@ export function switchTransactionMode(
       account_name: '', account_id: '',
       from_account_id: outgoing ? form.account_id : pair?.from_account_id,
       from_account_name: outgoing ? form.account_name : pair?.from_account_name || '',
-      to_account_id: outgoing ? pair?.to_account_id : form.account_id,
-      to_account_name: outgoing ? pair?.to_account_name || '' : form.account_name,
+      to_account_id: previous?.to_account_id,
+      to_account_name: previous?.to_account_name || '',
     }
-    if (sameTransferAccount(transfer)) {
-      if (outgoing) return { ...transfer, to_account_name: '', to_account_id: '' }
-      return { ...transfer, from_account_name: '', from_account_id: '' }
+    const to = outgoing ? pair?.to_account_name : form.account_name
+    const nextTransfer = setTransferDestination(transfer, to
+      ? { id: (outgoing ? pair?.to_account_id : form.account_id) || '', name: to } : undefined)
+    if (sameTransferAccount(nextTransfer)) {
+      if (outgoing) return setTransferDestination(nextTransfer)
+      return { ...nextTransfer, from_account_name: '', from_account_id: '' }
     }
-    return transfer
+    return nextTransfer
   }
   const fromTransfer = form.tx_type === 'transfer'
   return {
@@ -207,11 +245,7 @@ export function switchTransactionMode(
 }
 
 export function swapTransferAccounts(form: TxForm): TxForm {
-  return {
-    ...form,
-    from_account_name: form.to_account_name,
-    from_account_id: form.to_account_id,
-    to_account_name: form.from_account_name,
-    to_account_id: form.from_account_id,
-  }
+  return setTransferDestination({
+    ...form, from_account_name: form.to_account_name, from_account_id: form.to_account_id,
+  }, { id: form.from_account_id || '', name: form.from_account_name })
 }

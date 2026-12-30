@@ -34,7 +34,7 @@ def _identity(tx: ImportTransaction, zone: timezone) -> tuple:
 
 
 def _details(tx: ImportTransaction) -> tuple:
-    return (_text(tx.note), _text(tx.category_name), _text(tx.parent_category_name))
+    return (_text(tx.note), _text(tx.category_name), _text(tx.parent_category_name), tx.is_repayment)
 
 
 @dataclass
@@ -166,6 +166,7 @@ def build_plan(
         tid = item["syncId"]
         tx = ImportTransaction(
             tx_type=item["type"], amount=Decimal(str(item["amount"])),
+            is_repayment=(item.get("financialDetails") or {}).get("is_repayment"),
             happened_at=datetime.fromisoformat(item["happenedAt"]),
             currency_code=(item.get("currencyCode") or base).upper(),
             account_name=by_id.get(item.get("accountId"), item.get("accountName")),

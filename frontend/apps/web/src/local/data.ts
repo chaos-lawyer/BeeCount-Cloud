@@ -25,10 +25,11 @@ function missingName(name: string | null) {
   return !text || text === '-' || text === '—'
 }
 
-function needsAccountName(row: WorkspaceTransaction) {
+function needsAccountInfo(row: WorkspaceTransaction) {
   return (row.account_id && missingName(row.account_name)) ||
     (row.from_account_id && missingName(row.from_account_name)) ||
-    (row.to_account_id && missingName(row.to_account_name))
+    (row.to_account_id && (missingName(row.to_account_name) ||
+      (row.tx_type === 'transfer' && !row.financial_details?.debt_kind && row.financial_details?.is_repayment == null)))
 }
 
 export class LocalDataView {
@@ -51,31 +52,32 @@ export class LocalDataView {
 
   async cached<T>(path: string) { return (await this.db.get<Snapshot<T>>(path))?.value }
 
-  // 旧副本的游标可能一直不变。在查询时补名，不改 IndexedDB 中的原单或待同步操作。
-  private async withAccountNames(ledger: ReadLedger, rows: WorkspaceTransaction[]) {
-    if (!rows.some(needsAccountName)) return rows
-    const names = new Map<string, string>()
+  // 旧副本的游标可能一直不变。在查询时补名称和转入账户类型，不改 IndexedDB 中的原单或待同步操作。
+  private async withAccountInfo(ledger: ReadLedger, rows: WorkspaceTransaction[]) {
+    if (!rows.some(needsAccountInfo)) return rows
+    const directory = new Map<string, { name: string | null; account_type: string | null }>()
     if (ledger.role === 'owner') {
       const accounts = await this.cached<WorkspaceAccount[]>(directoryPath('accounts', ledger.ledger_id))
         ?? await this.cached<WorkspaceAccount[]>(directoryPath('accounts'))
       for (const account of accounts ?? []) {
-        if (account.created_by_user_id === this.uid && account.name) names.set(account.id, account.name)
+        if (account.created_by_user_id === this.uid) directory.set(account.id, account)
       }
     } else {
       // 加入的账本只使用该账本共享的账户，不能取登录人的同 ID 账户。
       const bundle = await this.cached<SharedResourcesBundle>(sharedPath(ledger.ledger_id))
       for (const account of bundle?.accounts ?? []) {
-        if (account.name) names.set(account.sync_id, account.name)
+        directory.set(account.sync_id, account)
       }
     }
-    if (!names.size) return rows
+    if (!directory.size) return rows
     const resolve = (id: string | null | undefined, name: string | null) =>
-      id && missingName(name) ? names.get(id) ?? name : name
-    return rows.map(row => needsAccountName(row) ? {
+      id && missingName(name) ? directory.get(id)?.name || name : name
+    return rows.map(row => needsAccountInfo(row) ? {
       ...row,
       account_name: resolve(row.account_id, row.account_name),
       from_account_name: resolve(row.from_account_id, row.from_account_name),
       to_account_name: resolve(row.to_account_id, row.to_account_name),
+      to_account_type: directory.get(row.to_account_id || '')?.account_type ?? row.to_account_type,
     } : row)
   }
 
@@ -133,7 +135,7 @@ export class LocalDataView {
     if (!ready.every(Boolean)) return
     const groups = await Promise.all(selected.map(async l => {
       const items = overlay(l, this.uid, await this.rows(l.ledger_id), ops)
-      return kind === 'transactions' ? this.withAccountNames(l, items) : items
+      return kind === 'transactions' ? this.withAccountInfo(l, items) : items
     }))
     const rows = groups.length === 1 ? groups[0] : groups.flat()
     if (kind === 'ledger-counts') return localCounts(rows)

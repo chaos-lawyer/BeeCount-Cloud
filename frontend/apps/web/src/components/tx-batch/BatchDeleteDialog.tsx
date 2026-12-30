@@ -66,6 +66,7 @@ export function BatchDeleteDialog({
                 'enum.txType.income': TRANSACTION_AMOUNT_CLASS.income,
                 'enum.txType.expense': TRANSACTION_AMOUNT_CLASS.expense,
                 'enum.txType.transfer': TRANSACTION_AMOUNT_CLASS.transfer,
+                'recording.repayment': TRANSACTION_AMOUNT_CLASS.transfer,
                 'settlementView.receipt': TRANSACTION_AMOUNT_CLASS.reimbursement_receipt,
                 'settlementView.refund': TRANSACTION_AMOUNT_CLASS.refund,
                 'recording.fee': TRANSACTION_AMOUNT_CLASS.expense,

@@ -75,6 +75,26 @@ describe('IndexedDB 流水副本', () => {
     expect(await db.checkpoint('book')).toEqual(checkpoint)
   })
 
+  it('已带名称的历史转账按本账本字典补入转入类型，不写回原副本或跨账本猜测', async () => {
+    const shared: ReadLedger = { ...other, role: 'editor', is_shared: true }
+    await db.put('ledgers', [ledger, shared])
+    await db.put('/read/workspace/accounts?limit=5000', {
+      value: [{ id: 'card', name: '卡', account_type: 'credit_card', created_by_user_id: uid }],
+    })
+    const transfer = projectTransaction(ledger, uid, 't', { ...body, tx_type: 'transfer',
+      from_account_id: 'bank', from_account_name: '转出', to_account_id: 'card', to_account_name: '转入' })
+    await db.apply('book', checkpoint, true, [transfer], [])
+    await db.apply('other', checkpoint, true, [{ ...transfer, ledger_id: 'other' }], [])
+    const view = new LocalDataView(db, uid)
+    const page = await view.query('/read/workspace/transactions') as WorkspaceTransactionPage
+    expect(page.items.find(item => item.ledger_id === 'book')?.to_account_type).toBe('credit_card')
+    expect(page.items.find(item => item.ledger_id === 'other')?.to_account_type).toBeUndefined()
+    expect(await db.row('book', 't')).toEqual(transfer)
+    const projected = projectTransaction(ledger, uid, 't', { to_account_id: 'other' },
+      { ...transfer, to_account_type: 'credit_card' })
+    expect(projected.to_account_type).toBeUndefined()
+  })
+
   it('同一账户 ID 按账本归属解析，缺少共享资源时不套用本人的账户', async () => {
     const shared: ReadLedger = { ...other, role: 'editor', is_shared: true }
     await db.put('ledgers', [ledger, shared])

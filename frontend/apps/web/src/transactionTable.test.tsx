@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { WorkspaceTransaction } from '@beecount/api-client'
 import { LocaleProvider } from '@beecount/ui'
-import { orderTransactionPage, TransactionDateButton, TransactionList, TransactionTable } from '@beecount/web-features'
+import { defaultFinancialDetails, orderTransactionPage, TransactionDateButton, TransactionList, TransactionTable } from '@beecount/web-features'
 import { dictionaries } from './i18n'
 import { readTransactionView } from './hooks/useTransactionView'
 
@@ -26,6 +26,23 @@ function table(rows: WorkspaceTransaction[], hideAmounts = false) {
 }
 
 describe('desktop transactions', () => {
+  it.each([
+    ['credit_card', {}, 'recording.repayment'],
+    ['credit_card', { is_repayment: false }, 'enum.txType.transfer'],
+    ['cash', { is_repayment: true }, 'recording.repayment'],
+    ['credit_card', { debt_kind: 'collect' as const }, 'recording.debt.collect'],
+  ] as const)('shows %s %o with the full transfer route in table and account views', (to_account_type, flags, key) => {
+    const transfer = { ...row, tx_type: 'transfer' as const, to_account_type, category_name: '转账',
+      from_account_name: 'Bank', to_account_name: 'Card', to_account_id: 'card',
+      financial_details: { ...defaultFinancialDetails, ...flags } }
+    const list = renderToStaticMarkup(<LocaleProvider dictionaries={dictionaries}>
+      <TransactionList items={[transfer]} currentAccountId="card" variant="compact" />
+    </LocaleProvider>)
+    for (const html of [table([transfer]), list]) {
+      expect(html).toContain(dictionaries.en[key])
+      expect(html).toContain('Bank → Card')
+    }
+  })
   it('keeps grouped reimbursements out of individual selection and uses the full total', () => {
     const html = table([group, row])
     expect(html).toContain('1,250.20')

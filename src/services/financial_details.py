@@ -40,6 +40,8 @@ class FinancialDetails(BaseModel):
     original_transaction_id: str | None = Field(default=None, min_length=1, max_length=255)
     reimbursement_batch_id: str | None = Field(default=None, min_length=1, max_length=128)
     reimbursement_closed: bool = False
+    # None leaves older transfers unclassified. False explicitly means an ordinary transfer.
+    is_repayment: bool | None = Field(default=None, strict=True)
     debt_kind: DebtKind | None = None
     debt_origin_id: str | None = Field(default=None, min_length=1, max_length=255)
 
@@ -64,7 +66,14 @@ class FinancialDetails(BaseModel):
             raise ValueError("only reimbursable expenses can be closed")
         if self.debt_origin_id and self.debt_kind not in {"repay", "collect"}:
             raise ValueError("only debt repayments and collections can link an origin")
+        if self.is_repayment is not None and self.debt_kind:
+            raise ValueError("debt transactions cannot specify a card repayment flag")
         return self
+
+
+def can_be_card_payment(details: dict | None) -> bool:
+    """For transfers into a credit card, preserve the legacy default unless explicitly ruled out."""
+    return not details or (not details.get("debt_kind") and details.get("is_repayment") is not False)
 
 
 def financial_details_for(kind: str, value: object, amount: object = None) -> dict | None:
@@ -80,6 +89,8 @@ def financial_details_for(kind: str, value: object, amount: object = None) -> di
                 raise ValueError("allocation must equal the amount paid")
     if detail.debt_kind and kind != "transfer":
         raise ValueError("debt principal requires a transfer")
+    if detail.is_repayment is not None and kind != "transfer":
+        raise ValueError("repayment classification requires a transfer")
     if detail.settlement_kind and kind != "income":
         raise ValueError("settlement receipts must be income transactions")
     if detail.settlement_kind:
@@ -96,7 +107,8 @@ def financial_details_for(kind: str, value: object, amount: object = None) -> di
     else:
         detail.reimbursable = False
         detail.reimbursement_closed = False
-    if not (allocated or detail.reimbursable or detail.discount_minor or detail.fee_minor or detail.debt_kind):
+    if not (allocated or detail.reimbursable or detail.discount_minor or detail.fee_minor
+            or detail.debt_kind or detail.is_repayment is not None):
         return None
     if amount is not None:
         posted = posted_minor(amount, positive=detail.debt_kind is not None)

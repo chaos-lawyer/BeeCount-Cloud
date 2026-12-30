@@ -4,6 +4,7 @@ import { ArrowDown, ArrowLeftRight, ArrowUp, ArrowUpDown, Check, Ellipsis, Files
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, useLocale, useT } from '@beecount/ui'
 import type { ReadCategory, ReadTransaction } from '@beecount/api-client'
 import { formatTransactionTime } from '../lib/transactionTime'
+import { transactionTypeKey } from '../lib/transactionRepayment'
 import { fullRefund, settlementOriginal, settlementTitle, transactionListAmounts } from '../lib/transactionSettlements'
 import { CategoryIcon } from './CategoryIcon'
 import { pendingReimbursement, TransactionAccount, transactionAmountClass } from './TransactionPresentation'
@@ -160,8 +161,9 @@ export function TransactionTable({
               const members = row.reimbursement_group
               const { code, amount, converted } = monetaryValues(row, currency)
               const selected = !!selectedIds?.has(row.id)
-              const category = settlementTitle(row, t) || details?.splits?.map(p => p.category_name).join(' + ') ||
-                row.category_name || t('enum.txType.' + row.tx_type)
+              const category = row.tx_type === 'transfer' ? t(transactionTypeKey(row))
+                : settlementTitle(row, t) || details?.splits?.map(p => p.category_name).join(' + ') ||
+                  row.category_name || t('enum.txType.' + row.tx_type)
               const original = settlementOriginal(row)
               const entry = byId.get(row.category_id || '') || byName.get(original
                 ? 'expense:' + original.category_name : row.category_kind + ':' + row.category_name)

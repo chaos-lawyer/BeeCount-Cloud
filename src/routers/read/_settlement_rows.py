@@ -50,27 +50,33 @@ def _missing_name(name: str | None) -> bool:
     return not name or name.strip() in ("", "-", "—")
 
 
-def _account_name_lookup(
+def _account_lookup(
     db: Session, owner_by_ledger: dict[str, str], rows: Sequence[Tx], originals: dict[Key, str]
 ):
     # 旧导入可能只写了 ID。共享账本按账本所有者查找，不能用登录人或交易创建人。
-    missing = {(owner_by_ledger[lid], sid) for (lid, _), sid in originals.items()}
+    needed = {(owner_by_ledger[lid], sid) for (lid, _), sid in originals.items()}
     for row in rows:
+        # A historical transfer may already have a name but still need the
+        # current receiving account type for the read-only repayment label.
+        if row.tx_type == "transfer" and row.to_account_sync_id:
+            needed.add((owner_by_ledger[row.ledger_id], row.to_account_sync_id))
         for sid, name in (
             (row.account_sync_id, row.account_name),
             (row.from_account_sync_id, row.from_account_name),
             (row.to_account_sync_id, row.to_account_name),
         ):
             if sid and _missing_name(name):
-                missing.add((owner_by_ledger[row.ledger_id], sid))
+                needed.add((owner_by_ledger[row.ledger_id], sid))
 
     account = UserAccountProjection
     names: dict[Key, str] = {}
-    for keys in _chunks(missing):
-        query = select(account.user_id, account.sync_id, account.name).where(
+    types: dict[Key, str | None] = {}
+    for keys in _chunks(needed):
+        query = select(account.user_id, account.sync_id, account.name, account.account_type).where(
             tuple_(account.user_id, account.sync_id).in_(keys)
         )
-        for owner, sid, name in db.execute(query):
+        for owner, sid, name, kind in db.execute(query):
+            types[owner, sid] = kind
             if name and not _missing_name(name):
                 names[owner, sid] = name
 
@@ -79,7 +85,10 @@ def _account_name_lookup(
             return stored
         return names.get((owner_by_ledger[ledger_id], sid), stored)
 
-    return resolve
+    def account_type(ledger_id: str, sid: str | None) -> str | None:
+        return types.get((owner_by_ledger[ledger_id], sid)) if sid else None
+
+    return resolve, account_type
 
 
 def transaction_links(db: Session, rows: Sequence[Tx], owner_by_ledger: dict[str, str]):
@@ -135,11 +144,11 @@ def transaction_links(db: Session, rows: Sequence[Tx], owner_by_ledger: dict[str
                 summary.refund_minor += posted_minor(amount)
             elif kind == "reimbursement_receipt":
                 summary.reimbursement_minor += posted_minor(amount)
-    account_name = _account_name_lookup(db, owner_by_ledger, rows, missing_original_accounts)
+    account_name, account_type = _account_lookup(db, owner_by_ledger, rows, missing_original_accounts)
     for key, sid in missing_original_accounts.items():
         origin = origins[key]
         origin.account_name = account_name(key[0], sid, origin.account_name)
-    return origins, totals, account_name
+    return origins, totals, account_name, account_type
 
 
 def _members(db: Session, query: Select):

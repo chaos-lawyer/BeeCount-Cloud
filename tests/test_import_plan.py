@@ -153,6 +153,23 @@ def meals(*stamps, note="午餐"):
     )
 
 
+def test_explicit_card_payment_preserved_without_reclassifying_legacy_transfers(book):
+    header = "类型,金额,时间,分类,转出账户,转入账户,备注\n"
+    payment = "信用卡还款,30,2026-12-23 08:00,,现金,卡,本月账单\n"
+    transfer = "转账,15,2026-12-23 20:00,,现金,卡,还款\n"
+    data = header + payment + transfer
+    assert book.upload(data)["stats"]["create_count"] == 2
+    assert book.execute()["created_tx_count"] == 2
+    rows = {tx["amount"]: tx for tx in book.transactions()}
+    assert rows[30]["tx_type"] == rows[15]["tx_type"] == "transfer"
+    assert rows[30]["financial_details"]["is_repayment"] is True
+    assert rows[15]["financial_details"] is None
+    assert book.accounts() == {"现金": -45, "卡": 45}
+    assert book.upload(data)["stats"]["skipped_dedup"] == 2
+    assert book.upload(header + payment.replace("信用卡还款", "转账"))["stats"]["review_count"] == 1
+    assert book.upload(header + payment.replace("现金,卡", "现金,"))["stats"]["parse_errors_total"] == 1
+
+
 @pytest.mark.parametrize("offset,late,midnight", [
     (480, "2026-12-23T15:59:59Z", "2026-12-23T16:00:00Z"),
     (-300, "2026-12-24T04:59:59Z", "2026-12-24T05:00:00Z"),

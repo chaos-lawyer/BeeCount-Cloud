@@ -357,6 +357,8 @@ def test_qianji_apply_posts_receipts_and_clearing_once_and_archives_zero_amount(
         item = items[archived[key]["transaction_id"]]
         assert (item["accountId"], item["accountName"]) == (account_ids[name], name)
     transfer = items[archived["clearing"]["transaction_id"]]
+    assert transfer["financialDetails"]["debt_kind"] == "repay"
+    assert "is_repayment" not in transfer["financialDetails"]
     assert (transfer["fromAccountId"], transfer["fromAccountName"]) == (account_ids["钱迹账户-1"], "钱迹账户-1")
     assert (transfer["toAccountId"], transfer["toAccountName"]) == (clearing["id"], clearing["name"])
 

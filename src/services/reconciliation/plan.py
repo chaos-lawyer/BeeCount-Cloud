@@ -14,7 +14,15 @@ from fastapi import HTTPException
 
 from ...config import get_settings
 from ...models import StatementLine
-from .matching import Review, bank_time, binding_key, instant, review_date, tx_type
+from .matching import (
+    Review,
+    bank_time,
+    binding_key,
+    eligible_for_statement,
+    instant,
+    review_date,
+    tx_type,
+)
 
 
 def digest(data: Any) -> str:
@@ -65,7 +73,7 @@ def _new_fields(review: Review, line: StatementLine, card: str) -> dict:
         origin = d.get("from_account_id")
         if origin not in review.accounts or origin == card:
             raise HTTPException(422, "INVALID_ACCOUNT")
-        fields.update(from_account_id=origin, to_account_id=card)
+        fields.update(from_account_id=origin, to_account_id=card, financial_details={"is_repayment": True})
     else:
         fields["account_id"] = card
         if f["kind"] == "refund":
@@ -167,7 +175,7 @@ def _decision(review: Review, line: StatementLine) -> Decision:
     before = review.infos.get(d.get("tx_id") or "")
     if not before or before["revision"] != d.get("revision"):
         raise HTTPException(409, "TRANSACTION_CHANGED")
-    if before["type"] != tx_type(f):
+    if before["type"] != tx_type(f) or not eligible_for_statement(review.txs[before["id"]]):
         raise HTTPException(422, "INVALID_ACTION")
     if before["id"] in review.used:
         # Only an explicitly selected, matching payment at another source can

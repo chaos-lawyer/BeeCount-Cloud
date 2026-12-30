@@ -52,7 +52,7 @@ def workspace_transaction_items(
     }
     category_hierarchies = load_owner_hierarchies(db, missing_category_owners)
 
-    origins, settlement_totals, account_name = transaction_links(db, rows, owner_by_ledger)
+    origins, settlement_totals, account_name, account_type = transaction_links(db, rows, owner_by_ledger)
     receipt_ids = {row.sync_id for row in rows if row.settlement_origin_id}
     excess_by_id = {}
     if receipt_ids:
@@ -118,6 +118,7 @@ def workspace_transaction_items(
                 account_name=account_name(row.ledger_id, row.account_sync_id, row.account_name),
                 from_account_name=account_name(row.ledger_id, row.from_account_sync_id, row.from_account_name),
                 to_account_name=account_name(row.ledger_id, row.to_account_sync_id, row.to_account_name),
+                to_account_type=account_type(row.ledger_id, row.to_account_sync_id),
                 category_id=row.category_sync_id,
                 account_id=row.account_sync_id,
                 from_account_id=row.from_account_sync_id,

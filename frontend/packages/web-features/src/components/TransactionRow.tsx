@@ -6,6 +6,7 @@ import { Amount } from './Amount'
 import { TransactionAccount, transactionAmountClass } from './TransactionPresentation'
 import { ReimbursementGroupRow } from './ReimbursementGroupRow'
 import { rowTimestamp } from './TransactionDateButton'
+import { transactionTypeKey } from '../lib/transactionRepayment'
 import { fullRefund, settlementOriginal, settlementTitle, transactionListAmounts } from '../lib/transactionSettlements'
 import { CategoryIcon } from './CategoryIcon'
 import { TagChip } from './TagChip'
@@ -132,13 +133,14 @@ export function TransactionRow({
     ? currency !== ledgerCurrency.toUpperCase()
     : !!currency && row.native_amount != null && row.native_amount !== row.amount
   const fee = row.tx_type === 'transfer' ? row.financial_details?.fee_minor || 0 : 0
-  const categoryText = row.financial_details?.splits?.map(p => p.category_name).join(' + ') || row.category_name || (row.tx_type === 'transfer' ? t('enum.txType.transfer') : '-')
+  const categoryText = row.tx_type === 'transfer' ? t(transactionTypeKey(row))
+    : row.financial_details?.splits?.map(p => p.category_name).join(' + ') || row.category_name || '-'
   const rowTitle = receiptTitle ? {
     primary: receiptTitle,
     parenNote: row.note || settlementOriginal(row)?.note,
   } : composeTransactionRowTitle({
     mode: noteDisplayMode,
-    categoryName: row.category_name,
+    categoryName: row.tx_type === 'transfer' ? null : row.category_name,
     categoryText,
     note: row.note,
   })

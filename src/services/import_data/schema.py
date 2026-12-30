@@ -143,6 +143,7 @@ class ImportTransaction:
     has_time: bool = True
     # Preserve the source wall clock for importers with their own timezone policy.
     source_local_time: datetime | None = None
+    is_repayment: bool | None = None
 
 
 @dataclass

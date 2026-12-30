@@ -242,6 +242,7 @@ async def preview_import_file(
         transaction = BatchTransactionItem(
             amount=float(tx.amount),
             tx_type=tx.tx_type,
+            financial_details={"is_repayment": tx.is_repayment} if tx.is_repayment is not None else None,
             happened_at=happened.isoformat(),
             note=tx.note,
             category=tx.category_name,

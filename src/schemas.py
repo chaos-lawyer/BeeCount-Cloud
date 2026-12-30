@@ -590,6 +590,7 @@ class ReadTransactionOut(BaseModel):
     account_name: str | None
     from_account_name: str | None
     to_account_name: str | None
+    to_account_type: str | None = None
     category_id: str | None = None
     account_id: str | None = None
     from_account_id: str | None = None

@@ -35,8 +35,13 @@ def _review_fields(fields: dict, creating: bool) -> dict[str, Any]:
             posted_minor(data.amount, positive=True)
         if "happened_at" in fields and data.happened_at is None:
             raise ValueError
-        if data.financial_details is not None and data.financial_details.settlement_kind != "refund":
-            raise ValueError
+        if data.financial_details is not None:
+            details = data.financial_details
+            is_card_payment = data.tx_type == "transfer" and details.model_dump(exclude_unset=True) == {
+                "is_repayment": True,
+            }
+            if details.settlement_kind != "refund" and not is_card_payment:
+                raise ValueError
     except ValueError as exc:
         raise HTTPException(422, "Invalid reconciliation transaction") from exc
     return data.model_dump(mode="json", exclude_unset=True, exclude={"base_change_id"})

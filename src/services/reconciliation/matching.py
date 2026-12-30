@@ -21,7 +21,7 @@ from ...models import (
     UserAccountProjection,
     UserCategoryProjection,
 )
-from ..financial_details import posted_minor
+from ..financial_details import can_be_card_payment, posted_minor
 
 BANK_TZ = timezone(timedelta(hours=8))
 DAY = timedelta(days=1)
@@ -204,6 +204,11 @@ def query_for(ledger: Ledger):
     )
 
 
+def eligible_for_statement(tx: ReadTxProjection) -> bool:
+    # The only transfer line supported by bank statements is a credit card payment.
+    return tx.tx_type != "transfer" or can_be_card_payment(tx.financial_details)
+
+
 def search(db: Session, ledger: Ledger, q: str, original: bool) -> list[dict]:
     tx = ReadTxProjection
     query = query_for(ledger)
@@ -231,7 +236,7 @@ def search(db: Session, ledger: Ledger, q: str, original: bool) -> list[dict]:
             filters.append(tx.amount == float(text))
         query = query.where(or_(*filters))
     possible = list(db.scalars(query.order_by(tx.happened_at.desc(), tx.sync_id).limit(60)))
-    return list(to_infos(db, ledger, possible).values())
+    return list(to_infos(db, ledger, [tx for tx in possible if eligible_for_statement(tx)]).values())
 
 
 def _merchant(text: str | None) -> str:
@@ -383,7 +388,8 @@ class Review:
     def _match(self, start: date, end: date) -> None:
         buckets: dict[tuple[str, str], list[dict]] = defaultdict(list)
         for t in self.infos.values():
-            buckets[t["type"], t["date"]].append(t)
+            if eligible_for_statement(self.txs[t["id"]]):
+                buckets[t["type"], t["date"]].append(t)
         considered: set[str] = set()
         cards = set(self.statement.bindings.values())
         for line in self.lines:

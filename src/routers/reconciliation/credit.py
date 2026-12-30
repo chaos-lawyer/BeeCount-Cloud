@@ -11,7 +11,7 @@ from ...concurrency import lock_sync_writer
 from ...deps import require_scopes
 from ...models import AuditLog, Ledger, ReadTxProjection, UserAccountProjection
 from ...security import SCOPE_WEB_READ
-from ...services.financial_details import posted_minor
+from ...services.financial_details import can_be_card_payment, posted_minor
 from ..read._shared import _is_ledger_deleted
 from .endpoints import _WRITE, Db, Owner, _private
 from .queries import Day
@@ -68,6 +68,7 @@ def set_allocation(body: Allocation, db: Db, user: Owner) -> dict:
     eligible = (
         tx.tx_type == "transfer" and tx.to_account_sync_id == card.sync_id
         and tx.from_account_sync_id != card.sync_id
+        and can_be_card_payment(tx.financial_details)
     ) or (tx.tx_type == "income" and tx.account_sync_id == card.sync_id)
     if not eligible or not card.billing_day or (card.billing_day_rule or "next_cycle") != body.rule:
         raise HTTPException(422, "INVALID_ACTION")

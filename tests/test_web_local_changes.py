@@ -146,6 +146,16 @@ def test_shared_ledger_resolves_only_its_owners_accounts(api):
     rows = client.get("/api/v1/read/workspace/transactions", headers=reader).json()["items"]
     assert {r["ledger_id"]: r["account_name"] for r in rows} == {"main": "bank", "mine": "Private"}
     assert client.get(FEED, headers=reader).json()["items"][0]["account_name"] == "bank"
+    _push(client, member, None, "account", "bank", {"type": "credit_card"}, device_id="member")
+    for book in ("main", "mine"):
+        _push(client, member, book, "transaction", "same-transfer", {
+            "syncId": "same-transfer", "type": "transfer", "amount": 5, "happenedAt": AT,
+            "fromAccountId": "other", "toAccountId": "bank", "toAccountName": "Stored",
+        }, device_id="member")
+    items = client.get("/api/v1/read/workspace/transactions", headers=reader).json()["items"]
+    assert {r["ledger_id"]: r["to_account_type"] for r in items if r["id"] == "same-transfer"} == {
+        "main": "cash", "mine": "credit_card",
+    }
 
 
 def test_initial_pages_are_workspace_rows_and_replay_writes_before_frozen_cursor(api):

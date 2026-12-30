@@ -27,6 +27,7 @@ logger = logging.getLogger(__name__)
 _TYPE_EXPENSE = {"expense", "支出", "消费", "出", "-", "支"}
 _TYPE_INCOME = {"income", "收入", "收", "+", "入"}
 _TYPE_TRANSFER = {"transfer", "转账", "转出转入", "转"}
+_TYPE_REPAYMENT = {"还款", "還款", "信用卡还款", "信用卡還款", "credit card repayment", "credit card payment"}
 
 # 候选时间格式 —— auto 模式按顺序 try
 _DATETIME_CANDIDATES = (
@@ -118,7 +119,8 @@ def _transform_row(row: ParsedRow, mapping: ImportFieldMapping) -> ImportTransac
     amount_dec, sign_implies_expense = _parse_amount(
         raw_amount, mapping.strip_currency_symbols
     )
-    if mapping.expense_is_negative and sign_implies_expense:
+    repayment = raw_type.lower() in _TYPE_REPAYMENT
+    if mapping.expense_is_negative and sign_implies_expense and not repayment:
         tx_type = "expense"
     amount = abs(amount_dec) if mapping.expense_is_negative else amount_dec
     if amount < 0 and not mapping.expense_is_negative:
@@ -146,6 +148,11 @@ def _transform_row(row: ParsedRow, mapping: ImportFieldMapping) -> ImportTransac
             return None
         v = (cells.get(col, "") or "").strip()
         return v or None
+
+    if repayment:
+        sender, receiver = opt(mapping.from_account_name), opt(mapping.to_account_name)
+        if not sender or not receiver or sender.casefold() == receiver.casefold():
+            raise _RowError("PARSE_INVALID_FIELD", "tx_type", "card repayment requires two distinct accounts")
 
     # 5. tags 多列合并
     tag_names: list[str] = []
@@ -183,6 +190,7 @@ def _transform_row(row: ParsedRow, mapping: ImportFieldMapping) -> ImportTransac
 
     return ImportTransaction(
         tx_type=tx_type,
+        is_repayment=True if repayment else None,
         amount=amount,
         happened_at=dt,
         has_time=has_time,
@@ -221,7 +229,7 @@ def _parse_tx_type(
         return "expense"
     if s in _TYPE_INCOME:
         return "income"
-    if s in _TYPE_TRANSFER:
+    if s in _TYPE_TRANSFER or s in _TYPE_REPAYMENT:
         return "transfer"
     # fallback: 子串匹配
     for kw in ("支出", "expense", "消费"):

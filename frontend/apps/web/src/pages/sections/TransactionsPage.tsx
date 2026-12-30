@@ -1,5 +1,5 @@
 import { selectionLimit, selectionSnapshot, transactionQuery } from '../../lib/transactionSelection'
-import { financialAmounts, orderTransactionPage, transactionEditDraft, transactionLinks } from '@beecount/web-features'
+import { transactionAmounts, orderTransactionPage, transactionEditDraft, transactionLinks } from '@beecount/web-features'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate as useNavigateRR, useSearchParams } from 'react-router-dom'
 
@@ -1310,7 +1310,7 @@ export function TransactionsPage() {
       setErrorNotice(t('transactions.error.ledgerRequired'))
       return false
     }
-    const adjustment = financialAmounts(txForm)
+    const adjustment = transactionAmounts(txForm, txWriteAccounts)
     if (!adjustment) {
       setErrorNotice(t('transactions.error.amountInvalid'))
       return false

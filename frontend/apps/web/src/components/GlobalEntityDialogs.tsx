@@ -15,7 +15,7 @@ import {
   type WorkspaceTransaction,
 } from '@beecount/api-client'
 import { useT, useToast } from '@beecount/ui'
-import { ConfirmDialog, formatTransactionTime, type CreditCardStatement } from '@beecount/web-features'
+import { ConfirmDialog, formatTransactionTime, transactionTypeKey, type CreditCardStatement } from '@beecount/web-features'
 
 import { useLedgerWrite } from '../app/useLedgerWrite'
 import { useAttachmentPreview } from '../context/AttachmentPreviewContext'
@@ -622,7 +622,7 @@ export function GlobalEntityDialogs() {
         description={pendingDelete ? [
           pendingDelete.ledger_name,
           formatTransactionTime(pendingDelete.happened_at, 'datetime'),
-          t(`enum.txType.${pendingDelete.tx_type}`),
+          t(transactionTypeKey(pendingDelete)),
           `${pendingDelete.amount.toLocaleString()} ${pendingDelete.currency_code || ''}`.trim(),
           (pendingDelete.note?.trim() || pendingDelete.category_name || '').slice(0, 64),
           t('dialog.delete.description'),

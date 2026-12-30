@@ -368,7 +368,7 @@ def list_transactions(
     ).offset(offset).limit(limit)
     rows = db.scalars(query).all()
 
-    origins, settlement_totals, account_name = transaction_links(db, rows, {ledger.id: ledger.user_id})
+    origins, settlement_totals, account_name, account_type = transaction_links(db, rows, {ledger.id: ledger.user_id})
     results: list[ReadTransactionOut] = []
     for row in rows:
         tag_ids: list[str] = []
@@ -403,6 +403,7 @@ def list_transactions(
                 account_name=account_name(row.ledger_id, row.account_sync_id, row.account_name),
                 from_account_name=account_name(row.ledger_id, row.from_account_sync_id, row.from_account_name),
                 to_account_name=account_name(row.ledger_id, row.to_account_sync_id, row.to_account_name),
+                to_account_type=account_type(row.ledger_id, row.to_account_sync_id),
                 category_id=row.category_sync_id,
                 account_id=row.account_sync_id,
                 from_account_id=row.from_account_sync_id,

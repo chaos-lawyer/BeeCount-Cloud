@@ -57,7 +57,11 @@ export function financialInputAmount(tx: ReadTransaction): string {
 }
 
 export function financialAmounts(form: TxForm): { amount: number; debit: number; details: FinancialDetails | null } | null {
-  const details = form.financial_details
+  let details = form.financial_details
+  if (details?.is_repayment != null && (form.tx_type !== 'transfer' || details.debt_kind)) {
+    details = { ...details }
+    delete details.is_repayment
+  }
   if (form.tx_type === 'income' && details?.settlement_kind) {
     if (form.amount !== '' && !/^\d+(?:[.,]\d{1,2})?$/.test(form.amount)) return null
     const minor = !form.editingId && form.amount === '' ? form.settlementDefaultMinor ?? 0
@@ -68,7 +72,7 @@ export function financialAmounts(form: TxForm): { amount: number; debit: number;
   const amount = Number(form.amount)
   if (!Number.isFinite(amount) || amount <= 0) return null
   const allocation = details?.splits || details?.shares || details?.payer
-  if (!details || !(allocation || details.reimbursable || details.discount_minor || details.fee_minor || details.debt_kind)) {
+  if (!details || !(allocation || details.reimbursable || details.discount_minor || details.fee_minor || details.debt_kind || details.is_repayment != null)) {
     return { amount, debit: amount, details: null }
   }
   const minor = Math.round(amount * 100)

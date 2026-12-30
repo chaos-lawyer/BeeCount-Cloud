@@ -296,6 +296,7 @@ export function projectTransaction(
     account_id: transfer ? null : field('account_id'), account_name: transfer ? null : field('account_name'),
     from_account_id: transfer ? field('from_account_id') : null, from_account_name: transfer ? field('from_account_name') : null,
     to_account_id: transfer ? field('to_account_id') : null, to_account_name: transfer ? field('to_account_name') : null,
+    to_account_type: transfer && field('to_account_id') === previous?.to_account_id ? previous?.to_account_type : undefined,
     attachments: payload.attachments === undefined ? previous?.attachments ?? null : payload.attachments,
     tags: tags.join(',') || null, tags_list: tags, tag_ids: replaceTags ? unique(payload.tag_ids) : previous?.tag_ids ?? [],
     financial_details: details ?? null, reimbursement_group: null,
