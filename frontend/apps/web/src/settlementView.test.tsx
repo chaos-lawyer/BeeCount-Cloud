@@ -75,6 +75,8 @@ describe('报销清单和退款金额', () => {
   it('清单展示每笔到账时间、金额、原支出及跨月信息', () => {
     const html = render(<TransactionDetailDialog tx={group} onClose={vi.fn()} onEdit={vi.fn()} onDelete={vi.fn()} />)
     expect(html).toContain('Reimbursement list')
+    expect(html.match(/text-\[#6443a0\] dark:text-\[#d6bdff\]/g)).toHaveLength(3)
+    expect(html).not.toContain('text-income')
     expect(html).toContain('0.30')
     expect(html).toContain('0.10')
     expect(html).toContain('0.20')

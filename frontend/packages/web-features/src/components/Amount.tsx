@@ -3,6 +3,7 @@ import { motion, useReducedMotion } from 'framer-motion'
 import { useLocale, useT } from '@beecount/ui'
 
 import { formatBalanceCompact } from '../format'
+import { TRANSACTION_AMOUNT_CLASS } from './TransactionPresentation'
 
 /**
  * 通用金额展示组件。全站所有"金额"类文案都走这里，方便统一改：
@@ -13,7 +14,7 @@ import { formatBalanceCompact } from '../format'
  *   英文区阅读习惯的写法(见 #英文金额统计 issue)。
  * - `compact={false}` 时回退到千分号两位小数完整格式（比如详情页、表格合计行）。
  * - `sign`：`'none'`（默认）直接展示；`'positive'` 强制 + / -；`'negative'` 只在负值加 -。
- * - `tone`：`'default' | 'positive' | 'negative' | 'muted' | 'inherit'`，语义色。
+ * - `tone`：`'default' | 'positive' | 'negative' | 'refund' | 'reimbursement_receipt' | 'muted' | 'inherit'`，语义色。
  * - `showCurrency`：是否在数字前展示币种符号（默认不展示，避免和 pill / 分组标题重复）。
  * - `size`：预设字号。业务不直接指定 tailwind text-\* 以免各处分散。
  *
@@ -22,7 +23,7 @@ import { formatBalanceCompact } from '../format'
  *   <Amount value={-980} tone="negative" />           → -980.00
  *   <Amount value={0} compact={false} showCurrency /> → ¥0.00
  */
-export type AmountTone = 'default' | 'positive' | 'negative' | 'muted' | 'inherit'
+export type AmountTone = 'default' | 'positive' | 'negative' | 'refund' | 'reimbursement_receipt' | 'muted' | 'inherit'
 export type AmountSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '3xl' | '4xl'
 
 const SIZE_CLASS: Record<AmountSize, string> = {
@@ -42,8 +43,10 @@ const SIZE_CLASS: Record<AmountSize, string> = {
 // 方案，这里不用动，全站 Amount 自动跟随。
 const TONE_CLASS: Record<AmountTone, string> = {
   default: 'text-foreground',
-  positive: 'text-income',
-  negative: 'text-expense',
+  positive: TRANSACTION_AMOUNT_CLASS.income,
+  negative: TRANSACTION_AMOUNT_CLASS.expense,
+  refund: TRANSACTION_AMOUNT_CLASS.refund,
+  reimbursement_receipt: TRANSACTION_AMOUNT_CLASS.reimbursement_receipt,
   muted: 'text-muted-foreground',
   inherit: 'text-inherit'
 }

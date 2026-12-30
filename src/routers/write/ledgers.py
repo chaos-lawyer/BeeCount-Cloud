@@ -64,6 +64,7 @@ async def create_ledger(
         name=name,
         currency=currency,
         month_start_day=req.month_start_day,
+        category_preferences=req.category_preferences.model_dump(),
     )
     db.add(ledger)
     db.flush()
@@ -86,7 +87,10 @@ async def create_ledger(
         entity_type="ledger",
         entity_sync_id=external_id,
         action="upsert",
-        payload_json={"ledgerName": name, "currency": currency, "monthStartDay": req.month_start_day},
+        payload_json={
+            "ledgerName": name, "currency": currency, "monthStartDay": req.month_start_day,
+            "categoryPreferences": ledger.category_preferences,
+        },
         updated_at=now,
         updated_by_device_id="web-console",
         updated_by_user_id=current_user.id,
@@ -166,6 +170,9 @@ async def update_ledger_meta(
     db: Session = Depends(get_db),
 ) -> WriteCommitMeta:
     payload = req.model_dump(mode="json", exclude_unset=True)
+    if req.category_preferences is not None:
+        # {} explicitly resets both lists. Only omission of the whole field preserves it.
+        payload["category_preferences"] = req.category_preferences.model_dump()
     if "ledger_name" in payload:
         payload["ledger_name"] = _normalize_ledger_name(payload.get("ledger_name"))
     if "currency" in payload:
@@ -216,6 +223,9 @@ async def update_ledger_meta(
     # items/accounts/categories/tags/budgets,不 diff 顶层 ledgerName/currency
     # —— 不显式 emit 的话 mobile _applyLedgerChange 永远收不到变更。
     def mutate(snapshot: dict) -> tuple[dict, str]:
+        # The request may have waited for another metadata write. Re-read under
+        # the ledger lock so an unrelated edit cannot emit stale settings.
+        db.refresh(ledger, ["name", "currency", "month_start_day", "category_preferences"])
         next_snapshot = ensure_snapshot_v2(snapshot)
         new_name: str | None = None
         new_currency: str | None = None
@@ -248,14 +258,17 @@ async def update_ledger_meta(
             new_month_start_day = payload["month_start_day"]
             next_snapshot["monthStartDay"] = new_month_start_day
             ledger.month_start_day = new_month_start_day
-        # 显式 emit ledger meta change(action=upsert,跟 create_ledger 同款
-        # payload 字段)。mobile _applyLedgerChange 用 ledgerName/currency/
-        # monthStartDay 写本地 ledgers 表。
-        if new_name is not None or new_currency is not None or new_month_start_day is not None:
-            change_payload: dict = {}
-            change_payload["ledgerName"] = ledger.name
-            change_payload["currency"] = ledger.currency
-            change_payload["monthStartDay"] = ledger.month_start_day or 1
+        preferences = payload.get("category_preferences")
+        if preferences is not None:
+            ledger.category_preferences = preferences
+            next_snapshot["categoryPreferences"] = preferences
+        if any(value is not None for value in (new_name, new_currency, new_month_start_day, preferences)):
+            change_payload = {
+                "ledgerName": ledger.name,
+                "currency": ledger.currency,
+                "monthStartDay": ledger.month_start_day or 1,
+                "categoryPreferences": ledger.category_preferences,
+            }
             row_change = SyncChange(
                 user_id=current_user.id,
                 ledger_id=ledger.id,

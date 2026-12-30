@@ -55,7 +55,7 @@ export function ExpenseAllocation({ form, categories, onChange }: {
           {row.key && !options.some(c => c.id === row.key) && <option value={row.key}>{row.label}</option>}
           {options.map(c => <option key={c.id} value={c.id}>{c.parent_name ? c.parent_name + ' / ' : ''}{c.name}</option>)}
         </select> : <Input value={row.key} aria-label={label} maxLength={80} onChange={e => patch(index, { key: e.target.value })} />}
-        <Input aria-label={t('transactions.table.amount')} inputMode="decimal" value={row.amount} placeholder="0.00"
+        <Input aria-label={t('transactions.table.amount')} inputMode="decimal" className="text-expense" value={row.amount} placeholder="0.00"
           onChange={e => patch(index, { amount: e.target.value })} />
         <Button type="button" size="icon" variant="ghost" aria-label={t('recording.clear')}
           onClick={() => update(rows.filter((_, i) => i !== index))}><X size={15} /></Button>

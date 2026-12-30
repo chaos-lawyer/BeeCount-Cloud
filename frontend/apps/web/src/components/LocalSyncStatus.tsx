@@ -1,3 +1,4 @@
+import { transactionAmountClass } from '@beecount/web-features'
 import { Cloud, CloudAlert, CloudOff, CloudUpload, HardDrive, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 
@@ -67,7 +68,7 @@ function TransactionPreview({ label, tx, hidden }: { label: string; tx: Preview;
         <span>{label}</span>
         {tx.happened_at && <time dateTime={tx.happened_at}>{new Date(tx.happened_at).toLocaleString(locale)}</time>}
       </div>
-      {tx.amount != null && <div className="text-sm font-semibold tabular-nums">{tx.currency_code} {amount(tx.amount)}</div>}
+      {tx.amount != null && <div className={`text-sm font-semibold tabular-nums ${transactionAmountClass(tx, hidden)}`}>{tx.currency_code} {amount(tx.amount)}</div>}
       <div>{fields.join(' · ')}</div>
       {/* Generated adjustment notes can contain the unmasked account balance. */}
       {!hidden && tx.note && <p className="whitespace-pre-wrap text-muted-foreground">{tx.note}</p>}

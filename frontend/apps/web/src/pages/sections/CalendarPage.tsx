@@ -725,16 +725,16 @@ export function DayDetailHeader({ dateKey, bucket, currency, rows, ready, onAdd 
               {signedAmount(bucket.net, currency)}
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
-              <span className="inline-flex items-center gap-1">
+              <span className="inline-flex items-center gap-1 text-income">
                 <span
-                  className="h-1.5 w-1.5 rounded-full bg-[rgb(var(--income-rgb))]"
+                  className="h-1.5 w-1.5 rounded-full bg-current"
                   aria-hidden
                 />
                 {t('calendar.income')} {currency} {bucket.income.toFixed(2)}
               </span>
-              <span className="inline-flex items-center gap-1">
+              <span className="inline-flex items-center gap-1 text-expense">
                 <span
-                  className="h-1.5 w-1.5 rounded-full bg-[rgb(var(--expense-rgb))]"
+                  className="h-1.5 w-1.5 rounded-full bg-current"
                   aria-hidden
                 />
                 {t('calendar.expense')} {currency} {bucket.expense.toFixed(2)}

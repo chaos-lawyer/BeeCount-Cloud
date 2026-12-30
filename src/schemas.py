@@ -1,8 +1,8 @@
 import re
 from datetime import date, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from .services.account_icons import AccountGroupLayout, AccountIcon, validate_icon
 from .services.financial_details import FinancialDetails
@@ -230,6 +230,25 @@ class DeviceOut(BaseModel):
     session_count: int = 1
 
 
+CategorySyncId = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=255, pattern=r"^[^\x00-\x1f\x7f]+$"),
+]
+
+
+class LedgerCategoryPreferences(BaseModel):
+    """Picker settings by stable category ID. A ledger can sync before its categories."""
+
+    model_config = ConfigDict(extra="forbid")
+    disabled: list[CategorySyncId] = Field(default_factory=list, max_length=5000)
+    order: list[CategorySyncId] = Field(default_factory=list, max_length=5000)
+
+    @field_validator("disabled", "order")
+    @classmethod
+    def unique_ids(cls, values: list[str]) -> list[str]:
+        return list(dict.fromkeys(values))
+
+
 class SyncChangeIn(BaseModel):
     operation_id: str | None = Field(default=None, min_length=1, max_length=64)
     # An explicit restore must identify the tombstone the user actually saw.
@@ -249,6 +268,14 @@ class SyncChangeIn(BaseModel):
     # 'ledger' = budget/transaction/ledger 等 ledger-scoped
     # 老 mobile 不发该字段;server 兜底按 entity_type 推断,不依赖 client 一定填对。
     scope: str | None = None
+
+    @field_validator("payload")
+    @classmethod
+    def ledger_preferences(cls, payload: dict, info) -> dict:
+        if info.data.get("entity_type") == "ledger" and payload.get("categoryPreferences") is not None:
+            prefs = LedgerCategoryPreferences.model_validate(payload["categoryPreferences"])
+            payload["categoryPreferences"] = prefs.model_dump()
+        return payload
 
     @field_validator("payload")
     @classmethod
@@ -313,6 +340,7 @@ class SyncFullResponse(BaseModel):
 
 class SyncLedgerOut(BaseModel):
     ledger_id: str
+    category_preferences: LedgerCategoryPreferences = Field(default_factory=LedgerCategoryPreferences)
     path: str
     updated_at: datetime | None
     size: int
@@ -514,6 +542,7 @@ class ReadLedgerOut(BaseModel):
     ledger_name: str
     currency: str
     month_start_day: int = 1
+    category_preferences: LedgerCategoryPreferences = Field(default_factory=LedgerCategoryPreferences)
     transaction_count: int
     income_total: float
     expense_total: float
@@ -872,12 +901,14 @@ class WriteLedgerCreateRequest(BaseModel):
     ledger_name: str = Field(min_length=1, max_length=255)
     currency: str = Field(default="CNY", min_length=1, max_length=16)
     month_start_day: int = Field(default=1, ge=1, le=28)
+    category_preferences: LedgerCategoryPreferences = Field(default_factory=LedgerCategoryPreferences)
 
 
 class WriteLedgerMetaUpdateRequest(WriteBaseRequest):
     ledger_name: str | None = Field(default=None, min_length=1, max_length=255)
     currency: str | None = Field(default=None, min_length=1, max_length=16)
     month_start_day: int | None = Field(default=None, ge=1, le=28)
+    category_preferences: LedgerCategoryPreferences | None = None
 
 
 class WriteTransactionCreateRequest(WriteBaseRequest):

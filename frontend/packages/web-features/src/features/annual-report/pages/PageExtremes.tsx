@@ -48,7 +48,7 @@ export function PageExtremes({ data }: { data: AnnualReportData }) {
         data.largestExpense.categoryName ||
         data.largestExpense.accountName ||
         '—',
-      accent: '#F87171',
+      accent: 'color-mix(in srgb, rgb(var(--expense-rgb)) 70%, white)',
     })
   }
 

@@ -10,15 +10,13 @@ import {
 import { useT, useToast } from '@beecount/ui'
 
 import { LedgerDeleteConfirmDialog } from '../../components/dialogs/LedgerDeleteConfirmDialog'
-import {
-  LedgerEditDialog,
-  LedgersSection,
-  type LedgerForm,
-} from '../../components/sections/LedgersSection'
+import { LedgerEditDialog, LedgersSection } from '../../components/sections/LedgersSection'
 import { useAuth } from '../../context/AuthContext'
 import { useLedgers } from '../../context/LedgersContext'
 import { localizeError } from '../../i18n/errors'
 import { useLedgerWrite } from '../../app/useLedgerWrite'
+import { useNavigationPreferences } from '../../layout/NavigationPreferences'
+import { ledgerChanges, type LedgerForm } from '../../lib/ledgerEdit'
 
 const defaultForm: LedgerForm = { ledger_name: '', currency: 'CNY', month_start_day: 1 }
 
@@ -34,14 +32,14 @@ export function LedgersPage() {
   const toast = useToast()
   const { token } = useAuth()
   const { ledgers, refreshLedgers } = useLedgers()
+  const { icons, saveIcon } = useNavigationPreferences()
   const { retryOnConflict, isWriteConflict } = useLedgerWrite()
 
   const [createOpen, setCreateOpen] = useState(false)
   const [createForm, setCreateForm] = useState<LedgerForm>(defaultForm)
   const [editing, setEditing] = useState<ReadLedger | null>(null)
   const [editForm, setEditForm] = useState<LedgerForm>(defaultForm)
-  // 删除流:卡片上的 Trash 按钮把待删 ledger 放进 state → 弹独立确认 dialog →
-  // 点确认后调 deleteLedger + 关闭。deleting 标志 disable 双触发。
+  // 删除只从所有者的「更多操作」进入，需在独立弹窗再次确认。
   const [pendingDelete, setPendingDelete] = useState<ReadLedger | null>(null)
   const [deleting, setDeleting] = useState(false)
 
@@ -95,11 +93,12 @@ export function LedgersPage() {
   const onCreate = async (): Promise<boolean> => {
     if (!validateName(createForm.ledger_name)) return false
     try {
-      await createLedger(token, {
+      const created = await createLedger(token, {
         ledger_name: createForm.ledger_name.trim(),
         currency: createForm.currency || 'CNY',
         month_start_day: createForm.month_start_day || 1,
       })
+      if (createForm.icon) saveIcon(created.ledger_id, createForm.icon)
       notifySuccess(t('ledgers.notice.created'))
       await refreshLedgers()
       return true
@@ -111,18 +110,19 @@ export function LedgersPage() {
 
   const onSaveEdit = async (): Promise<boolean> => {
     if (!editing) return false
-    if (!validateName(editForm.ledger_name, editing.ledger_id)) return false
+    const { meta, icon } = ledgerChanges(editing, editForm, icons.get(editing.ledger_id))
+    if (meta?.ledger_name !== undefined && !validateName(editForm.ledger_name, editing.ledger_id)) return false
     try {
-      await retryOnConflict(editing.ledger_id, (base) =>
-        updateLedgerMeta(token, editing.ledger_id, base, {
-          ledger_name: editForm.ledger_name.trim(),
-          currency: editForm.currency || editing.currency,
-          month_start_day: editForm.month_start_day || 1,
-        }),
-      )
-      notifySuccess(t('ledgers.notice.updated'))
-      await refreshLedgers()
-      setEditing(null)
+      if (meta) {
+        await retryOnConflict(editing.ledger_id, (base) =>
+          updateLedgerMeta(token, editing.ledger_id, base, meta),
+        )
+      }
+      if (icon !== undefined) saveIcon(editing.ledger_id, icon)
+      if (meta) {
+        notifySuccess(t('ledgers.notice.updated'))
+        await refreshLedgers()
+      }
       return true
     } catch (err) {
       if (isWriteConflict(err)) await refreshLedgers()
@@ -132,7 +132,7 @@ export function LedgersPage() {
   }
 
   const onConfirmDelete = async (): Promise<void> => {
-    if (!pendingDelete) return
+    if (pendingDelete?.role !== 'owner' || deleting) return
     setDeleting(true)
     try {
       await deleteLedger(token, pendingDelete.ledger_id)
@@ -171,7 +171,8 @@ export function LedgersPage() {
       />
       <LedgerEditDialog
         open={editing !== null}
-        mode="edit"
+        mode={editing?.role === 'owner' ? 'edit' : 'icon'}
+        currentIcon={editing ? icons.get(editing.ledger_id) : undefined}
         form={editForm}
         onChange={setEditForm}
         onClose={() => setEditing(null)}

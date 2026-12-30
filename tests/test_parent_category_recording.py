@@ -564,6 +564,32 @@ def test_ai_context_includes_parent_categories_with_children_and_hierarchy_hint(
         app.dependency_overrides.clear()
 
 
+def test_ai_recording_hints_follow_the_target_ledgers_category_preferences():
+    client, Session = _make_client()
+    try:
+        token, _ = _two_tokens(client, "ai-picker@t.com")
+        headers = {"Authorization": f"Bearer {token}"}
+        _seed_hierarchy_ledger(client, headers)
+        _push(client, headers, "lg1", "ledger", "lg1", {"categoryPreferences": {
+            "disabled": ["cat_delivery", "cat_other_exp"], "order": ["cat_transit"],
+        }})
+        _push(client, headers, "lg2", "ledger", "lg2", {"ledgerName": "出差", "categoryPreferences": {
+            "disabled": ["cat_food"], "order": [],
+        }})
+        with Session() as db:
+            uid = db.scalar(select(User.id).where(User.email == "ai-picker@t.com"))
+            cats, hint, _, _ = _load_ledger_context_with_hierarchy(db, "lg1", uid)
+            assert "外卖" not in cats and "咖啡" in cats
+            assert hint["expense"] == [("交通", []), ("餐饮", ["咖啡"])]
+            assert hint["income"] == [("其他", [])]
+            trip, trip_hint, _, _ = _load_ledger_context_with_hierarchy(db, "lg2", uid)
+            assert set(trip) == {"交通", "其他"}
+            assert trip_hint["expense"] == [("交通", []), ("其他", [])]
+            assert "外卖" in _load_ledger_context(db, None, uid)[0]
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_mcp_list_analyze_and_summary_support_parent_category_hierarchy(monkeypatch):
     client, Session = _make_client()
     monkeypatch.setattr(mcp_read, "SessionLocal", Session)

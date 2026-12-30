@@ -107,6 +107,7 @@ import {
   canManageLedger,
   canWriteTransactions,
   txDefaults,
+  recordingCategories,
   withDefaultTxCategory,
   type TxForm
 } from '@beecount/web-features'
@@ -559,7 +560,7 @@ export function TransactionsPage() {
   // §7 共享账本:当前编辑/查看的账本若是共享账本(Editor 视角),走独立
   // SharedLedgerResources state(Owner 的 user-global 资源镜像),否则走
   // 用户自己的 user-global 字典。逻辑对齐 mobile picker filter。
-  const txContextLedgerId = txWriteLedgerId || activeLedgerId
+  const txContextLedgerId = txDialogOpen ? txWriteLedgerId || activeLedgerId : activeLedgerId
   const txContextLedger = useMemo(
     () => ledgers.find((l) => l.ledger_id === txContextLedgerId) || null,
     [ledgers, txContextLedgerId],
@@ -578,9 +579,13 @@ export function TransactionsPage() {
     : undefined
   // 分类和账户由同一次请求更新。切换用户时不能复用旧字典。
   const dictionaryReady = txDictionaryCategories.userId === txDictionaryUserId
-  const txWriteCategories = txIsSharedEditor
+  const txAllCategories = txIsSharedEditor
     ? sharedAsRead.categories
     : dictionaryReady ? txDictionaryCategories.rows : []
+  const txWriteCategories = useMemo(
+    () => recordingCategories(txAllCategories, txContextLedger?.category_preferences),
+    [txAllCategories, txContextLedger?.category_preferences],
+  )
   const txForm = useMemo(
     () => txDialogOpen ? withDefaultTxCategory(txDraft, txWriteCategories) : txDraft,
     [txDialogOpen, txDraft, txWriteCategories],
@@ -1046,7 +1051,7 @@ export function TransactionsPage() {
         }),
         fetchWorkspaceCategories(token, {
           userId: targetUserId,
-          limit: 2000
+          limit: 5000
         }),
         fetchWorkspaceTags(token, {
           userId: targetUserId,
@@ -1344,7 +1349,7 @@ export function TransactionsPage() {
         financial_details: adjustment.details,
         happened_at: txForm.happened_at || new Date().toISOString(),
         note: txForm.note || null,
-        ...transactionLinks(txForm, txWriteAccounts, txWriteCategories, txWriteTags),
+        ...transactionLinks(txForm, txWriteAccounts, txAllCategories, txWriteTags),
         attachments,
         // §三 标记按 type 条件落库:转账两者都 false;收入只允许 stats;支出两者都允许。
         exclude_from_stats: isTransfer ? false : txForm.exclude_from_stats,
@@ -1823,7 +1828,8 @@ export function TransactionsPage() {
                 page={txPage}
                 pageSize={txPageSize}
                 accounts={txWriteAccounts}
-                categories={txWriteCategories}
+                categories={txAllCategories}
+                pickerCategories={txWriteCategories}
                 iconPreviewUrlByFileId={categoryIconPreviewByFileId}
                 tags={txWriteTags}
                 ledgerOptions={txWriteLedgerOptions}
@@ -2139,7 +2145,7 @@ export function TransactionsPage() {
         // ReadCategory shape ≈ WorkspaceCategory(后者只多 ledger_id/name/tx_count
         // 等可选字段),CategoryPicker 只用其中的 syncId/name/icon/parent_id 字段,
         // 行为兼容,这里强转避免上层换 fetch 接口。
-        rows={txWriteCategories as unknown as WorkspaceCategory[]}
+        rows={txAllCategories as unknown as WorkspaceCategory[]}
         iconPreviewUrlByFileId={categoryIconPreviewByFileId}
         selectedId={txFilterDraft.categorySyncId || undefined}
         title={t('shell.filter.category')}

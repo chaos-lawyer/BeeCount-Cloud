@@ -4,7 +4,8 @@ import { ApiError, changeRecurringRule, fetchSharedResources,
   type RecurringRuleRow, type RuleConfig, type SharedResourcesBundle } from '@beecount/api-client'
 import { Button, Dialog, DialogContent, DialogDescription,
   DialogFooter, DialogHeader, DialogTitle, Input, useT } from '@beecount/ui'
-import { TagPickerDialog } from '@beecount/web-features'
+import { sharedCategoryToReadCategory } from '../../lib/shared-ledger-mappers'
+import { recordingCategories, TagPickerDialog, transactionAmountClass } from '@beecount/web-features'
 import { RecurringNotices } from '../../components/RecurringNotices'
 import { RecurringOptions } from '../../components/RecurringOptions'
 import { RecurringScheduleList } from '../../components/RecurringScheduleList'
@@ -45,6 +46,7 @@ export default function RecurringPage() {
 function LedgerRules({ ledger, ledgerName, currency }: { ledger: string; ledgerName: string; currency: string }) {
   const t = useT()
   const { token } = useAuth()
+  const { currentLedger } = useLedgers()
   const {list, notices, error: loadError, refresh} = useRecurringRules()
   const [resources, setResources] = useState<SharedResourcesBundle>()
   const [draft, setDraft] = useState<Draft>()
@@ -138,7 +140,10 @@ function LedgerRules({ ledger, ledgerName, currency }: { ledger: string; ledgerN
   function resource(field: 'category' | 'account' | 'from_account' | 'to_account') {
     if (!tx || !resources) return null
     const id = `${field}_id` as const
-    const rawRows = field === 'category' ? resources.categories.filter(r => r.kind === tx.tx_type) : resources.accounts
+    const rawRows = field === 'category'
+      ? recordingCategories(resources.categories.map(sharedCategoryToReadCategory), currentLedger?.category_preferences)
+          .filter(r => r.kind === tx.tx_type).map(c => ({ ...c, sync_id: c.id }))
+      : resources.accounts
     const categoryById = field === 'category'
       ? new Map(resources.categories.map(c => [c.sync_id, c]))
       : null
@@ -187,7 +192,8 @@ function LedgerRules({ ledger, ledgerName, currency }: { ledger: string; ledgerN
         ...(field === 'from_account' ? { account_id: null, account: null } : {}),
       })}>
       <option value="">—</option>
-      {value && !optionItems.some(r => r.sync_id === value) && <option value={value}>{selectedName || value}</option>}
+      {value && !optionItems.some(r => r.sync_id === value) &&
+        <option value={value}>{selectedName || categoryById?.get(value)?.name || value}</option>}
       {optionItems.map(r => <option key={r.sync_id} value={r.sync_id}>{r.label}</option>)}
     </select></Field>
   }
@@ -219,7 +225,7 @@ function LedgerRules({ ledger, ledgerName, currency }: { ledger: string; ledgerN
             tx_type:e.target.value as Tx['tx_type'],category:null,category_id:null,account:null,account_id:null,
             from_account:null,from_account_id:null,to_account:null,to_account_id:null,
           })}>{['expense','income','transfer'].map(k => <option key={k} value={k}>{t(`recurring.${k}`)}</option>)}</select></Field>
-          <Field title={t('recurring.amount')}><Input type="number" required step="any" min="0.00000001" value={tx.amount || ''}
+          <Field title={t('recurring.amount')}><Input type="number" className={transactionAmountClass(tx)} required step="any" min="0.00000001" value={tx.amount || ''}
             onChange={e => editTx({amount:Number(e.target.value)})}/></Field>
           <Field title={t('import.mapping.field.currency')}><Input required pattern="[A-Za-z]{3}" maxLength={3}
             readOnly={tx.tx_type === 'transfer'} value={tx.tx_type === 'transfer' ? effectiveCurrency : tx.currency ?? effectiveCurrency}

@@ -242,7 +242,7 @@ function TotalBudgetRow({
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
         <span>
           {t('home.budget.used')}{' '}
-          <span className="font-mono tabular-nums text-foreground">
+          <span className="font-mono tabular-nums text-expense">
             {fmtAmount(used)}
           </span>
           {' '}({Math.round(ratio * 100)}%)
@@ -300,7 +300,7 @@ function CategoryBudgetRow({
         </span>
         <span className="inline-flex items-baseline gap-1.5 font-mono tabular-nums">
           <span className="text-sm">
-            {fmt(used)} / {fmt(budget.amount)}
+            <span className="text-expense">{fmt(used)}</span> / {fmt(budget.amount)}
           </span>
           <span
             className={`text-[11px] ${

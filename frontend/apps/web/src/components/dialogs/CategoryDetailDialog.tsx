@@ -553,7 +553,7 @@ export function CategoryDetailDialog({
                   if (!row.financial_details?.splits && !row.settlement_totals && !row.settlement_excess_native) return null
                   return <span className="inline-flex items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 text-foreground">
                     {t('detail.category.applied')}
-                    <Amount masked={masked} compact={false} value={entry.amount} currency={currency} size="xs" />
+                    <Amount masked={masked} compact={false} value={entry.amount} currency={currency} size="xs" tone={kindAmountTone} />
                   </span>
                 }}
                 tags={tags}

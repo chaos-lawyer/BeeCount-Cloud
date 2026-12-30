@@ -6,18 +6,15 @@ import { Amount } from '@beecount/web-features'
 
 interface Props {
   /** year scope 的 series，bucket 是 YYYY-MM。 */
+  year: number
+  latest: string
   yearSeries?: WorkspaceAnalyticsSeriesItem[]
   currency?: string
 }
 
-/**
- * 12 个月支出热力条：用当月支出的相对大小染色，把"今年哪几个月花得最多"
- * 一眼能看出。对比之下 MonthlyTrendBars 只展示最近 6 期，这里补齐整年。
- */
-export function HomeYearHeatmap({ yearSeries, currency = 'CNY' }: Props) {
+export function HomeYearHeatmap({ year, latest, yearSeries, currency = 'CNY' }: Props) {
   const t = useT()
   const data = useMemo(() => {
-    const year = new Date().getFullYear()
     const byBucket = new Map<string, { income: number; expense: number }>()
     for (const it of yearSeries || []) {
       byBucket.set(it.bucket, { income: it.income || 0, expense: it.expense || 0 })
@@ -29,6 +26,7 @@ export function HomeYearHeatmap({ yearSeries, currency = 'CNY' }: Props) {
       const rec = byBucket.get(key) || { income: 0, expense: 0 }
       if (rec.expense > maxExpense) maxExpense = rec.expense
       rows.push({
+        key,
         monthIndex: m,
         monthLabel: t('home.heatmap.monthLabel').replace('{month}', String(m + 1)),
         income: rec.income,
@@ -37,7 +35,7 @@ export function HomeYearHeatmap({ yearSeries, currency = 'CNY' }: Props) {
       })
     }
     return { rows, maxExpense, year }
-  }, [yearSeries, t])
+  }, [yearSeries, year, t])
 
   return (
     // overflow-visible:tooltip 通过 -translate-y-full 向上展开会越出 Card 边界,
@@ -59,13 +57,12 @@ export function HomeYearHeatmap({ yearSeries, currency = 'CNY' }: Props) {
         <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
           {data.rows.map((row) => {
             const pct = data.maxExpense > 0 ? row.expense / data.maxExpense : 0
-            const bg =
-              pct === 0
-                ? 'rgba(148,163,184,0.12)'
-                : `hsl(0 72% 60% / ${Math.max(0.18, pct).toFixed(2)})`
-            const isCurrent =
-              row.monthIndex === new Date().getMonth() &&
-              data.year === new Date().getFullYear()
+            // Limit the tint so text stays legible even on the strongest
+            // green/red cell in dark mode. Empty months remain neutral.
+            const bg = pct > 0
+              ? `rgb(var(--expense-rgb) / ${(0.08 + 0.34 * pct).toFixed(3)})`
+              : 'hsl(var(--muted))'
+            const isCurrent = row.key === latest
             return (
               <div
                 key={row.monthIndex}
@@ -78,19 +75,11 @@ export function HomeYearHeatmap({ yearSeries, currency = 'CNY' }: Props) {
                     tooltip 同时出现会重叠两个气泡,视觉很乱(用户上报)。CSS 已经
                     显示完整 4 行(月名 + 收入 + 支出 + 结余),native title 是冗余,
                     去掉。 */}
-                <span
-                  className={`text-[11px] font-semibold leading-tight ${
-                    pct > 0.5 ? 'text-white' : 'text-foreground'
-                  }`}
-                >
+                <span className="text-[11px] font-semibold leading-tight text-foreground">
                   {row.monthLabel}
                 </span>
                 {row.expense > 0 ? (
-                  <span
-                    className={`truncate font-mono text-[11px] leading-tight tabular-nums ${
-                      pct > 0.5 ? 'text-white/90' : 'text-muted-foreground'
-                    }`}
-                  >
+                  <span className="truncate font-mono text-[11px] leading-tight tabular-nums text-foreground">
                     {row.expense.toLocaleString(undefined, {
                       maximumFractionDigits: 0
                     })}
@@ -110,12 +99,8 @@ export function HomeYearHeatmap({ yearSeries, currency = 'CNY' }: Props) {
                   <div className="text-expense">
                     {t('home.heatmap.tooltipExpense').replace('{value}', row.expense.toFixed(2))}
                   </div>
-                  <div>
-                    <span
-                      className={row.balance >= 0 ? 'text-income' : 'text-expense'}
-                    >
-                      {t('home.heatmap.tooltipBalance').replace('{value}', row.balance.toFixed(2))}
-                    </span>
+                  <div className="text-foreground">
+                    {t('home.heatmap.tooltipBalance').replace('{value}', row.balance.toFixed(2))}
                   </div>
                 </div>
               </div>

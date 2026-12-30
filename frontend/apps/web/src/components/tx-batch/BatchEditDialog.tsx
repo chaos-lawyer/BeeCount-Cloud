@@ -1,3 +1,4 @@
+import { transactionAmountClass } from '@beecount/web-features'
 import { useDialogAmounts } from './useDialogAmounts'
 import { useState } from 'react'
 import type { BatchEdit, ReadCategory, ReadTag, ReadTransaction } from '@beecount/api-client'
@@ -48,7 +49,7 @@ export function BatchEditDialog({ hideAmounts, rows, hidden, tags, categories, d
           const removed = before.filter(name => mode === 'replace' ? !names.includes(name) : mode === 'remove' && names.includes(name))
           const after = mode === 'replace' ? names : mode === 'append' ? [...new Set([...before, ...names])] : before.filter(n => !removed.includes(n))
           return <li key={row.id} className="space-y-1 py-2">
-            <p className="truncate">{row.note || row.category_name} · {row.currency_code} {masked ? '••••••' : row.amount.toFixed(2)}</p>
+            <p className="truncate">{row.note || row.category_name} · <span className={transactionAmountClass(row, masked)}>{row.currency_code} {masked ? '••••••' : row.amount.toFixed(2)}</span></p>
             <p className="text-muted-foreground">{mode === 'category'
               ? <>{row.category_name || '—'} → {next?.name || '—'}</>
               : <>{before.join(', ') || '—'} → {after.join(', ') || '—'}</>}</p>

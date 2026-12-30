@@ -9,7 +9,7 @@ import {
   useLocale,
   useT,
 } from '@beecount/ui'
-import { CategoryIcon } from '@beecount/web-features'
+import { CategoryIcon, transactionAmountClass } from '@beecount/web-features'
 import { useSharedLedgerResources } from '../context/SharedLedgerResourcesContext'
 import { useAttachmentCache } from '../context/AttachmentCacheContext'
 import {
@@ -25,6 +25,7 @@ import {
   recurringUtcDay as utcDay,
   shortPostingDate,
 } from '../lib/recurringPresentation'
+import { useAmountVisibility } from './AmountVisibility'
 import './RecurringScheduleList.css'
 
 const palette = [
@@ -84,6 +85,7 @@ export function RecurringScheduleList({
   onDelete: (row: RecurringRuleRow) => void
 }) {
   const { locale, t } = useLocale()
+  const [hideAmounts] = useAmountVisibility()
   const [view, setView] = useState<View>(() => initialRecurringView(items))
   const selectedFilter = useRef<HTMLButtonElement>(null)
   const { bundle } = useSharedLedgerResources(ledger)
@@ -332,11 +334,11 @@ export function RecurringScheduleList({
                       <dt className="text-xs text-muted-foreground">{amountLabel}</dt>
                       <dd>
                         <strong
-                          className={'recurring-bill-value ' + (tx.tx_type === 'income' ? 'text-income' : '')}
+                          className={'recurring-bill-value ' + transactionAmountClass(tx, hideAmounts)}
                         >
-                          {amount.original}
+                          {hideAmounts ? '••••••' : amount.original}
                         </strong>
-                        {amount.converted && (
+                        {!hideAmounts && amount.converted && (
                           <small className="mt-0.5 block text-[11px] tabular-nums text-muted-foreground">
                             ≈ {amount.converted}
                           </small>

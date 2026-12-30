@@ -307,7 +307,7 @@ function CreditCardStatementHero({
         <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
           {t(amounts.overpayment > 0 ? 'accounts.credit.overpayment' : 'accounts.bankcard.currentOwed')}
         </div>
-        <div className="mt-0.5 font-mono text-xl font-bold tabular-nums text-expense">
+        <div className={`mt-0.5 font-mono text-xl font-bold tabular-nums ${masked ? '' : 'text-expense'}`}>
           {fmtAmount(amounts.overpayment > 0 ? amounts.overpayment : amounts.debt)} {currency}
         </div>
         {statementLoading ? (
@@ -363,7 +363,7 @@ function CreditCardStatementHero({
         </div>
         <div
           className={`mt-1 font-mono text-2xl font-bold tabular-nums ${
-            statement.isPaidOff ? 'text-emerald-600 dark:text-emerald-400' : 'text-expense'
+            masked ? '' : statement.isPaidOff ? 'text-emerald-600 dark:text-emerald-400' : 'text-expense'
           }`}
         >
           {fmtAmount(statement.remainingDue)} {currency}
@@ -444,7 +444,7 @@ function CreditCardStatementHero({
               <StatementBreakdownRow
                 label={t('accounts.credit.statement.openingOverpayment')}
                 value={`-${fmtAmount(statement.openingOverpayment)}`}
-                tone="positive"
+                tone={masked ? 'default' : 'positive'}
               />
             ) : (
               <StatementBreakdownRow
@@ -458,6 +458,7 @@ function CreditCardStatementHero({
               <StatementBreakdownRow
                 label={t('accounts.credit.statement.cycleExpense')}
                 value={`+${fmtAmount(statement.cycleExpense)}`}
+                tone={masked ? 'default' : 'negative'}
               />
               {statement.hasCashOut ? (
                 <div className="mt-1 flex items-center justify-between gap-2 pl-3 text-[11px] text-amber-700 dark:text-amber-400">
@@ -478,14 +479,14 @@ function CreditCardStatementHero({
             <StatementBreakdownRow
               label={t('accounts.credit.statement.cycleRefund')}
               value={statement.refund > 0.005 ? `-${fmtAmount(statement.refund)}` : fmtAmount(0)}
-              tone={statement.refund > 0.005 ? 'positive' : 'muted'}
+              tone={masked ? 'default' : 'muted'}
             />
 
             {/* 4. 周期内还款 */}
             <StatementBreakdownRow
               label={t('accounts.credit.statement.cycleRepayment')}
               value={statement.repayment > 0.005 ? `-${fmtAmount(statement.repayment)}` : fmtAmount(0)}
-              tone={statement.repayment > 0.005 ? 'positive' : 'muted'}
+              tone={masked || statement.repayment > 0.005 ? 'default' : 'muted'}
             />
 
             {/* 合计 */}
@@ -494,7 +495,7 @@ function CreditCardStatementHero({
                 label={t('accounts.credit.allocation.billed')}
                 value={`${fmtAmount(statement.statementDue)} ${currency}`.trim()}
                 bold
-                tone={statement.isPaidOff ? 'positive' : 'negative'}
+                tone={masked ? 'default' : statement.isPaidOff ? 'positive' : 'negative'}
               />
             </div>
           </div>
@@ -503,7 +504,7 @@ function CreditCardStatementHero({
           <div className="mt-2.5 space-y-1.5 rounded-lg bg-muted/40 px-2.5 py-2 text-[11px]">
             <div className="flex items-center justify-between gap-2 text-muted-foreground">
               <span>{t('accounts.credit.statement.unbilledExpense')}</span>
-              <span className="font-mono tabular-nums text-foreground/85">
+              <span className={`font-mono tabular-nums ${!masked && statement.unbilledExpense > 0.005 ? 'text-expense' : 'text-foreground/85'}`}>
                 {statement.unbilledExpense > 0.005
                   ? fmtAmount(statement.unbilledExpense)
                   : t('accounts.credit.statement.noUnbilled')}
@@ -604,7 +605,7 @@ function AccountStatsHeader({
           <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
             {primaryLabel}
           </div>
-          <div className={`mt-0.5 font-mono text-base font-bold tabular-nums ${primaryTone}`}>
+          <div className={`mt-0.5 font-mono text-base font-bold tabular-nums ${masked ? '' : primaryTone}`}>
             {fmtAmount(primaryValue)}
           </div>
         </div>
@@ -612,7 +613,7 @@ function AccountStatsHeader({
           <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
             {t('detail.stats.accumIncome')}
           </div>
-          <div className="mt-0.5 font-mono text-base font-bold tabular-nums text-income">
+          <div className={`mt-0.5 font-mono text-base font-bold tabular-nums ${masked ? '' : 'text-income'}`}>
             {fmtAmount(account.income_total ?? 0)}
           </div>
         </div>
@@ -620,7 +621,7 @@ function AccountStatsHeader({
           <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
             {t('detail.stats.accumExpense')}
           </div>
-          <div className="mt-0.5 font-mono text-base font-bold tabular-nums text-expense">
+          <div className={`mt-0.5 font-mono text-base font-bold tabular-nums ${masked ? '' : 'text-expense'}`}>
             {fmtAmount(account.expense_total ?? 0)}
           </div>
         </div>

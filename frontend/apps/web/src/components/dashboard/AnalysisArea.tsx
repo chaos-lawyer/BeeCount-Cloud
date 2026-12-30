@@ -16,9 +16,10 @@ export function restoreAnalysis(ids: string[], saved: unknown): Entry[] {
   return [...order, ...Array.from(remaining, id => ({id, hidden: false}))]
 }
 
-export function AnalysisArea({ blocks, preference, settingsRef, hidden, renderOverview }: {
+export function AnalysisArea({ blocks, preference, settingsRef, displaySettings, hidden, renderOverview }: {
   blocks: Block[]
   preference: string
+  displaySettings?: ReactNode
   settingsRef?: Ref<HTMLDetailsElement>
   hidden?: boolean
   renderOverview?: (featured?: ReactNode) => ReactNode
@@ -54,6 +55,7 @@ export function AnalysisArea({ blocks, preference, settingsRef, hidden, renderOv
             <SlidersHorizontal aria-hidden className="size-4" />{t('home.ux.organize')}
           </span>
         </summary>
+        {displaySettings}
         <ul className="divide-y rounded-xl border bg-card px-3 text-sm">
           {order.map((entry, i) => {
             const title = byId.get(entry.id)!.title

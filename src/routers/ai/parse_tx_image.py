@@ -181,27 +181,37 @@ async def parse_tx_image(
 
 def _build_category_hierarchy_hint(
     cat_rows: list[UserCategoryProjection],
+    *,
+    preferences: dict | None = None,
 ) -> dict[str, list[tuple[str, list[str]]]]:
     """按 kind(expense/income/...) 构建稳定的 (一级分类, [二级子分类...]) 结构。"""
     from ..read._category_hierarchy import build_owner_hierarchy
 
     hierarchy = build_owner_hierarchy(cat_rows)
+    preferences = preferences or {}
+    disabled = set(preferences.get("disabled", []))
+    # Resolve parents before hiding them. Otherwise the legacy fallback would
+    # offer their children as standalone categories, including name-only links.
+    hidden = disabled | {
+        child.sync_id for parent in disabled for child in hierarchy.children_of(parent)
+    }
+    rank = {sid: i for i, sid in enumerate(preferences.get("order", []))}
     grouped: dict[str, list[tuple[str, list[str]]]] = {}
     attached_child_sync_ids: set[str] = set()
 
-    def _sort_key(row: UserCategoryProjection) -> tuple[int, str]:
-        return (row.sort_order if row.sort_order is not None else 0, (row.name or "").lower())
+    def _sort_key(row: UserCategoryProjection) -> tuple[int, int, str]:
+        return (rank.get(row.sync_id, len(rank)), row.sort_order or 0, (row.name or "").lower())
 
     roots = [
         r for r in cat_rows
-        if (r.name or "").strip() and r.sync_id not in hierarchy.parent_by_sync_id
+        if (r.name or "").strip() and r.sync_id not in hidden and r.sync_id not in hierarchy.parent_by_sync_id
     ]
     roots.sort(key=_sort_key)
 
     for root in roots:
         kind = (root.kind or "expense").strip() or "expense"
         children = sorted(
-            [c for c in hierarchy.children_of(root.sync_id) if (c.name or "").strip()],
+            [c for c in hierarchy.children_of(root.sync_id) if (c.name or "").strip() and c.sync_id not in hidden],
             key=_sort_key,
         )
         for child in children:
@@ -213,7 +223,7 @@ def _build_category_hierarchy_hint(
     for row in sorted(cat_rows, key=_sort_key):
         if not (row.name or "").strip():
             continue
-        if row.sync_id in attached_child_sync_ids:
+        if row.sync_id in hidden or row.sync_id in attached_child_sync_ids:
             continue
         if row in roots:
             continue
@@ -241,10 +251,12 @@ def _load_ledger_context_with_hierarchy(
             return [], {}, [], fallback_currency
         ledger, role = accessible
         user_id = ledger.user_id
+        preferences = ledger.category_preferences
         ledger_int_ids = [ledger.id]
         ledger_currency = (ledger.currency or fallback_currency).strip().upper()
     else:
         all_ledgers = db.scalars(select(Ledger).where(Ledger.user_id == user_id)).all()
+        preferences = all_ledgers[0].category_preferences if len(all_ledgers) == 1 else {}
         ledger_int_ids = [l.id for l in all_ledgers]
         ledger_currency = (
             (all_ledgers[0].currency or fallback_currency).strip().upper()
@@ -264,8 +276,11 @@ def _load_ledger_context_with_hierarchy(
             )
         ).all()
     )
-    selectable_cats = sorted({c.name.strip() for c in cat_rows if c.name and c.name.strip()})
-    cat_hierarchy = _build_category_hierarchy_hint(cat_rows)
+    cat_hierarchy = _build_category_hierarchy_hint(cat_rows, preferences=preferences)
+    selectable_cats = sorted({
+        name for entries in cat_hierarchy.values()
+        for parent, children in entries for name in (parent, *children)
+    })
 
     # 账户隐藏(#240):隐藏账户不再作为新交易的记账目标 —— 不喂给 LLM 作候选,
     # 与 mobile 的 AiExtractionContext / 手动选择器口径一致。

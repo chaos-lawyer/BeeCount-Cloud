@@ -10,6 +10,7 @@ import {
   batchCreateTransactions,
   fetchWorkspaceAccounts,
   fetchWorkspaceCategories,
+  fetchSharedResources,
 } from '@beecount/api-client'
 import {
   Button,
@@ -25,6 +26,8 @@ import {
 } from '@beecount/ui'
 import {
   CategoryPickerDialog,
+  recordingCategories,
+  transactionAmountClass,
   CurrencySelectorTrigger,
   TRANSACTION_TIME_MIN_LOCAL,
   isAfterDatetimeLocal,
@@ -34,6 +37,7 @@ import {
 } from '@beecount/web-features'
 
 import { useAuth } from '../../context/AuthContext'
+import { bundleToReadResources, isSharedEditorLedger } from '../../lib/shared-ledger-mappers'
 import { useLedgers } from '../../context/LedgersContext'
 
 export type TxDraftListProps = {
@@ -67,37 +71,57 @@ export function TxDraftList({
   const t = useT()
   const { token } = useAuth()
   const toast = useToast()
-  const { currentLedger } = useLedgers()
+  const { ledgers } = useLedgers()
+  const currentLedger = ledgers.find(l => l.ledger_id === ledgerId)
+  const shared = isSharedEditorLedger(currentLedger)
 
   // v30 多币种:账本本位币 = 草稿币种的默认值与折算目标(.docs/multi-currency-ai)
   const baseCurrency = (currentLedger?.currency || 'CNY').trim().toUpperCase()
 
-  const [categories, setCategories] = useState<WorkspaceCategory[]>([])
+  const [allCategories, setCategories] = useState<WorkspaceCategory[]>([])
+  const categories = useMemo(() => recordingCategories(allCategories, currentLedger?.category_preferences),
+    [allCategories, currentLedger?.category_preferences])
   const [accounts, setAccounts] = useState<WorkspaceAccount[]>([])
-  const [editable, setEditable] = useState<Editable[]>([])
+  const [drafts, setEditable] = useState<Editable[]>([])
+  // Revalidate choices on sync without resetting edits to amounts, notes, or accounts.
+  const editable = useMemo(() => {
+    const allowed = new Set(categories.map(c => c.id))
+    return drafts.map(d => d.categoryId && !allowed.has(d.categoryId)
+      ? { ...d, categoryId: '', categoryName: '' } : d)
+  }, [drafts, categories])
   const [autoAiTag, setAutoAiTag] = useState(true)
   const [saving, setSaving] = useState(false)
   const [currencyRates, setCurrencyRates] = useState<Record<string, number>>({})
 
   // 加载 ledger candidates(必须先加载,然后才能初始化 editable 把 LLM name 映射到 id)
   useEffect(() => {
-    Promise.all([
-      fetchWorkspaceCategories(token, { ledgerId, limit: 500 }),
-      fetchWorkspaceAccounts(token, { ledgerId, limit: 200 }),
-    ])
-      .then(([cats, accts]) => {
+    let cancelled = false
+    setCategories([])
+    setAccounts([])
+    const load = shared
+      ? fetchSharedResources(token, ledgerId).then(bundle => {
+          const mapped = bundleToReadResources(bundle)
+          return [mapped.categories as WorkspaceCategory[], mapped.accounts as WorkspaceAccount[]] as const
+        })
+      : Promise.all([
+          fetchWorkspaceCategories(token, { ledgerId, limit: 5000 }),
+          fetchWorkspaceAccounts(token, { ledgerId, limit: 200 }),
+        ])
+    load.then(([cats, accts]) => {
+        if (cancelled) return
         setCategories(cats)
         // 账户隐藏(issue #240):AI 快速记账新建的草稿不应落到隐藏账户上 ——
         // 跟正常记账表单(TransactionsPanel)的选择器排除规则保持一致。
         setAccounts(accts.filter((a) => !a.hidden))
       })
       .catch(() => {})
-  }, [token, ledgerId])
+    return () => { cancelled = true }
+  }, [token, ledgerId, shared])
 
   // 候选数据 ready 后初始化 editable;drafts 变化(重新解析)也重置
   useEffect(() => {
-    setEditable(initialDrafts.map((d) => toEditable(d, categories, accounts, baseCurrency)))
-  }, [initialDrafts, categories, accounts, baseCurrency])
+    setEditable(initialDrafts.map((d) => toEditable(d, allCategories, accounts, baseCurrency)))
+  }, [initialDrafts, allCategories, accounts, baseCurrency])
 
   // 汇率只在真的沾多币种时才拉:账本里有外币账户,或某笔草稿选了外币。
   // 纯单币种用户不会因为这个功能多一次网络请求(loadRatesToBase 自带 5min 缓存)。
@@ -376,7 +400,7 @@ function TxCard({
           inputMode="decimal"
           value={draft.amountText}
           onChange={(e) => onChange({ amountText: e.target.value })}
-          className="h-8 flex-1 text-sm font-medium"
+          className={`h-8 flex-1 text-sm font-medium ${transactionAmountClass({ tx_type: draft.type })}`}
           placeholder="0.00"
         />
         <button
@@ -656,10 +680,7 @@ function toEditable(
   // 开放有二级子分类的一级父分类直接记账：所有一级父分类和二级子分类均可匹配。
   const matchCategory = (name: string, kind: 'expense' | 'income' | 'transfer'): WorkspaceCategory | null => {
     if (!name) return null
-    const exact = categories.find((c) => c.name === name && c.kind === kind)
-    if (exact) return exact
-    const anyKind = categories.find((c) => c.name === name)
-    return anyKind || null
+    return categories.find((c) => c.name === name && c.kind === kind) ?? null
   }
   const matchAccount = (name: string): WorkspaceAccount | null => {
     if (!name) return null

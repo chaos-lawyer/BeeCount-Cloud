@@ -523,7 +523,8 @@ const zhCN = {
 
   // 账本列表页
   'ledgers.title': '账本',
-  'ledgers.subtitle': '点击账本卡片可编辑名称和主币种,顶部「新建账本」可直接创建。',
+  'ledgers.subtitle': '点击账本卡片可设置个人图标。所有者还可修改名称、主币种和每月起始日。',
+  'ledgers.edit': '编辑账本',
   'ledgers.empty': '还没有账本,点击「新建账本」开始记录。',
   'ledgers.button.create': '新建账本',
   'ledgers.button.update': '保存修改',
@@ -651,6 +652,27 @@ const zhCN = {
   'home.budgetUse': "已用 {n}%",
   'home.details': "记账习惯与预算分析",
   'home.scope.month': '本月',
+  "home.picker.month": "月",
+  "home.picker.year": "年",
+  "home.picker.selectMonth": "选择月份",
+  "home.picker.selectYear": "选择年份",
+  "home.picker.current": "回到本期",
+  "home.picker.previousYear": "上一年",
+  "home.picker.nextYear": "下一年",
+  "home.periodChart.categories": "支出分类",
+  "home.periodChart.days": "每日收支走势",
+  "home.periodChart.years": "年度收支走势",
+  "home.periodChart.compare": "与 {period} 相比，支出变化最大的三类",
+  "home.period.default": "默认视图",
+  "home.period.local": "仅保存在此浏览器，按账本生效",
+  "home.period.unsaved": "浏览器无法保存，刷新后将恢复原设置",
+  "home.period.month": "该月",
+  "home.period.year": "该年",
+  "home.period.balance": "{scope}结余",
+  "home.period.days": "共 {n} 天",
+  "home.period.noIncome": "本期暂无收入",
+  "home.period.error": "部分账期数据加载失败",
+  "home.period.retry": "重试",
   'home.scope.year': '今年',
   'home.scope.all': '汇总',
   'home.scope.month.hint': '本月结余',
@@ -690,12 +712,12 @@ const zhCN = {
   'home.habit.routine.footer': '累计 {tx} 笔 · 记账 {days} 天',
 
   // HomeTopTags
-  'home.topTags.title': '热门标签 Top 5',
+  'home.topTags.title': "累计热门标签 Top 5",
   'home.topTags.empty': '暂无标签使用记录',
   'home.topTags.countUnit': '笔',
 
   // HomeTopAccounts
-  'home.topAccounts.title': '活跃账户 Top 5',
+  'home.topAccounts.title': "累计活跃账户 Top 5",
   'home.topAccounts.empty': '暂无活跃账户',
   'home.topAccounts.countUnit': '笔',
 
@@ -733,7 +755,7 @@ const zhCN = {
   'home.netWorthTrend.note': '历史净值为各币种原值相加,未折算',
 
   // AssetCompositionDonut
-  'home.assetComp.title': '资产构成',
+  'home.assetComp.title': "当前资产构成",
   'home.assetComp.empty': '暂无账户数据',
   'home.assetComp.totalAsset': '总资产',
   'home.assetComp.liability': '负债 {value}',
@@ -796,9 +818,9 @@ const zhCN = {
   // HeroInsightsRow(hero chip + popover)
   'home.insights.hint': '悬停查看详情',
   'home.insights.budgetChipTotal': '本月预算 {pct}',
-  'home.insights.budgetChipCatOnly': '分类预算 {count} 个',
-  'home.insights.anomalyChip': '异常 {count} 个月',
-  'home.insights.anomalyChipClean': '无异常 ✓',
+  'home.insights.budgetChipCatOnly': "本期分类预算 {count} 个",
+  'home.insights.anomalyChip': "今年异常 {count} 个月",
+  'home.insights.anomalyChipClean': "今年无异常 ✓",
 
   // BudgetUsagePanel
   'home.budget.title': '本月预算',
@@ -2192,6 +2214,12 @@ const zhCN = {
   'categories.placeholder.parent': '父级分类',
   'categories.preview': '图标预览',
   'categories.icon.unsynced': '未同步图片',
+  'categories.ledger.title': '账本分类',
+  'categories.ledger.hint': '选择此账本记账时可用的分类，用箭头调整同级顺序。停用一级分类会同时隐藏其子分类，保留历史账单。',
+  'categories.ledger.reset': '恢复全局设置',
+  'categories.ledger.upgrade': '请先升级 BeeCount Cloud，再保存账本分类。',
+  'categories.ledger.refreshFailed': '账本分类已保存，刷新页面后可查看最新设置。',
+  'categories.ledger.conflict': '此账本的分类设置已在别处更改，请重新打开后再编辑。',
   'categories.button.create': '新建分类',
   'categories.sort.start': '排序',
   'categories.sort.done': '完成排序',

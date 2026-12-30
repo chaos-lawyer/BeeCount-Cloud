@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
-import { BarChart3, Pencil, Trash2, TrendingDown, TrendingUp, Upload, UserPlus, Users } from 'lucide-react'
+import { BarChart3, BookOpen, Ellipsis, Image, Pencil, Trash2, TrendingDown, TrendingUp, Upload, UserPlus, Users } from 'lucide-react'
 
 import type { ReadLedger } from '@beecount/api-client'
 import {
@@ -14,17 +14,27 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
   Input,
   Label,
   useT,
 } from '@beecount/ui'
 import {
+  AccountGroupIcon,
+  AccountIconPicker,
   Amount,
+  isValidAccountIcon,
   CurrencySelectorTrigger,
   formatIsoDateTime,
   loadRatesToBase,
 } from '@beecount/web-features'
 
+import { useNavigationPreferences } from '../../layout/NavigationPreferences'
+import type { LedgerForm } from '../../lib/ledgerEdit'
 import { useLedgers } from '../../context/LedgersContext'
 import { useAuth } from '../../context/AuthContext'
 import { JoinSharedLedgerDialog } from '../JoinSharedLedgerDialog'
@@ -45,7 +55,7 @@ interface Props {
  * 账本列表 section。
  *
  * 信息密度分三层:
- *   - 头部:首字母色块 avatar(名字哈希稳定色) + 大号账本名 + 徽章
+ *   - 头部:个人图标或首字母 + 大号账本名 + 徽章
  *   - 统计:tx 数 / 收入 / 支出 三栏
  *   - 底部:净值 + 最近更新时间
  *
@@ -190,45 +200,32 @@ function LedgerCard({ ledger, isActive, roleLabel, onEdit, onDelete, onImport, o
   const t = useT()
   const accent = accentFor(ledger.ledger_name || '?')
   const initial = (ledger.ledger_name || '?').trim().slice(0, 1).toUpperCase()
-  // §7 共享账本:Owner 保留导入/编辑入口(他对自己创建的共享账本拥有所有
-  // 权限);非 Owner 成员(Editor)的共享账本卡片才禁用编辑 — Editor 不能
-  // 改账本元数据(name / currency),server 也会拦截。
-  const editDisabled = !!ledger.is_shared && ledger.role !== 'owner'
-  const handleClick = editDisabled ? undefined : onEdit
+  const { icons } = useNavigationPreferences()
+  const icon = icons.get(ledger.ledger_id)
+  const owner = ledger.role === 'owner'
+  const editLabel = t(owner ? 'ledgers.edit' : 'navigation.ledgerIcon')
+  const moreLabel = t('recon.more', { name: ledger.ledger_name })
 
   return (
     <div
-      role={editDisabled ? undefined : 'button'}
-      tabIndex={editDisabled ? undefined : 0}
-      onClick={handleClick}
-      onKeyDown={
-        editDisabled
-          ? undefined
-          : (e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                onEdit()
-              }
-            }
-      }
-      className={`group relative overflow-hidden rounded-[14px] border text-left transition ${
-        editDisabled ? '' : 'cursor-pointer hover:-translate-y-0.5 hover:shadow-lg'
-      } ${
+      className={`group relative overflow-hidden rounded-[14px] border text-left transition hover:-translate-y-0.5 hover:shadow-lg ${
         isActive
           ? 'border-primary/60 shadow-md ring-1 ring-primary/20'
           : 'border-border/60'
       }`}
     >
+      <button type="button" aria-label={`${editLabel} · ${ledger.ledger_name}`} onClick={onEdit}
+        className="absolute inset-0 z-10 rounded-[inherit] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" />
       <div className={`absolute inset-x-0 top-0 h-1 ${accent.solid}`} />
 
       <div
         className={`flex items-start gap-3 bg-gradient-to-br px-4 pb-3 pt-4 ${accent.bg}`}
       >
         <div
-          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg font-bold text-white shadow-sm ${accent.solid}`}
+          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg font-bold text-white shadow-sm ${icon ? 'bg-background' : accent.solid}`}
           aria-hidden
         >
-          {initial}
+          {icon ? <AccountGroupIcon icon={icon} size={32} /> : initial}
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-2">
@@ -250,77 +247,44 @@ function LedgerCard({ ledger, isActive, roleLabel, onEdit, onDelete, onImport, o
                 ) : null}
               </div>
             </div>
-            <div className="flex shrink-0 items-center gap-1">
-              {/* §7 共享账本:成员/邀请管理入口。任何账本(单人/共享)都
-                  显示 — 单人账本 Owner 通过它生成邀请码邀请他人加入。 */}
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onManageMembers()
-                }}
-                title={t('sharedLedger.openManage') as string}
-                aria-label={t('sharedLedger.openManage') as string}
-                className="rounded bg-background/80 p-1 text-muted-foreground transition hover:bg-primary/15 hover:text-primary"
-              >
-                <Users className="h-3 w-3" />
-              </button>
-              {/* §7 成员收支统计 — 仅共享账本有意义。单人账本就一个成员,
-                  跟普通 analytics 页重复,不展示入口。 */}
-              {ledger.is_shared ? (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    onOpenStats()
-                  }}
-                  title={t('sharedLedger.statsOpen') as string}
-                  aria-label={t('sharedLedger.statsOpen') as string}
-                  className="rounded bg-background/80 p-1 text-muted-foreground transition hover:bg-primary/15 hover:text-primary"
-                >
-                  <BarChart3 className="h-3 w-3" />
-                </button>
-              ) : null}
-              {/* §7 共享账本:Owner 保留导入/编辑入口(他对自己创建的共享账本
-                  拥有所有权限);Editor(非 Owner 成员)不展示 — Editor 没有
-                  账本元数据写权限,导入数据也会污染 Owner 全局资源。 */}
-              {!ledger.is_shared || ledger.role === 'owner' ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      onImport()
-                    }}
-                    title={t('ledgers.action.import') as string}
-                    aria-label={t('ledgers.action.import') as string}
-                    className="rounded bg-background/80 p-1 text-muted-foreground transition hover:bg-primary/15 hover:text-primary"
-                  >
-                    <Upload className="h-3 w-3" />
+            <div className="pointer-events-none relative z-20 flex shrink-0 items-center gap-1">
+              <span aria-hidden className="inline-flex items-center gap-1 px-1.5 text-xs text-muted-foreground group-hover:text-primary">
+                {owner ? (
+                  <><Pencil size={13} /><span className="hidden min-[380px]:inline">{t('common.edit')}</span></>
+                ) : <Image size={15} />}
+              </span>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button type="button" aria-label={moreLabel} title={moreLabel}
+                    className="pointer-events-auto inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted">
+                    <Ellipsis size={18} aria-hidden />
                   </button>
-                  <span className="rounded bg-background/80 px-1.5 py-0.5 text-[10px] text-muted-foreground transition group-hover:bg-primary/15 group-hover:text-primary">
-                    <Pencil className="mr-0.5 inline h-2.5 w-2.5" />
-                    {t('common.edit')}
-                  </span>
-                  {/* 删除按钮 — owner-only(server _OWNER_ONLY_ROLES 兜底拦截),
-                      stopPropagation 防卡片整张的 onEdit 同时触发。视觉上跟其它
-                      action 按钮排在一起 — 不再塞编辑弹窗里(per #13 review)。 */}
-                  {onDelete ? (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        onDelete()
-                      }}
-                      title={t('ledgers.action.delete') as string}
-                      aria-label={t('ledgers.action.delete') as string}
-                      className="rounded bg-background/80 p-1 text-muted-foreground transition hover:bg-destructive/15 hover:text-destructive"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  ) : null}
-                </>
-              ) : null}
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="min-w-36 rounded-xl p-1.5">
+                  <DropdownMenuItem onSelect={onManageMembers} className="min-h-9 gap-2 rounded-lg">
+                    <Users size={15} aria-hidden />{t('sharedLedger.openManage')}
+                  </DropdownMenuItem>
+                  {ledger.is_shared && (
+                    <DropdownMenuItem onSelect={onOpenStats} className="min-h-9 gap-2 rounded-lg">
+                      <BarChart3 size={15} aria-hidden />{t('sharedLedger.statsOpen')}
+                    </DropdownMenuItem>
+                  )}
+                  {owner && (
+                    <DropdownMenuItem onSelect={onImport} className="min-h-9 gap-2 rounded-lg">
+                      <Upload size={15} aria-hidden />{t('ledgers.action.import')}
+                    </DropdownMenuItem>
+                  )}
+                  {owner && onDelete && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem onSelect={onDelete}
+                        className="min-h-9 gap-2 rounded-lg text-destructive focus:bg-destructive/10 focus:text-destructive">
+                        <Trash2 size={15} aria-hidden />{t('ledgers.action.delete')}
+                      </DropdownMenuItem>
+                    </>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
           </div>
         </div>
@@ -345,7 +309,7 @@ function LedgerCard({ ledger, isActive, roleLabel, onEdit, onDelete, onImport, o
             currency={ledger.currency}
             size="xs"
             bold
-            className="mt-0.5 text-income"
+            tone="positive" className="mt-0.5"
           />
         </div>
         <div>
@@ -358,7 +322,7 @@ function LedgerCard({ ledger, isActive, roleLabel, onEdit, onDelete, onImport, o
             currency={ledger.currency}
             size="xs"
             bold
-            className="mt-0.5 text-expense"
+            tone="negative" className="mt-0.5"
           />
         </div>
       </div>
@@ -392,15 +356,10 @@ function LedgerCard({ ledger, isActive, roleLabel, onEdit, onDelete, onImport, o
  * 编辑/新建账本通用 dialog。`mode='create'` 隐藏 ledgerId 字段(server 自动生成),
  * `mode='edit'` 锁定 ledgerId 文案显示。币种走 CurrencySelector。
  */
-export type LedgerForm = {
-  ledger_name: string
-  currency: string
-  month_start_day: number
-}
-
 interface LedgerEditDialogProps {
   open: boolean
-  mode: 'create' | 'edit'
+  mode: 'create' | 'edit' | 'icon'
+  currentIcon?: string
   form: LedgerForm
   onChange: (next: LedgerForm) => void
   onClose: () => void
@@ -412,6 +371,7 @@ interface LedgerEditDialogProps {
 export function LedgerEditDialog({
   open,
   mode,
+  currentIcon,
   form,
   onChange,
   onClose,
@@ -421,11 +381,14 @@ export function LedgerEditDialog({
   const t = useT()
   const { token } = useAuth()
   const [submitting, setSubmitting] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  const icon = form.icon ?? currentIcon
+  const iconOnly = mode === 'icon'
   // v30 多币种:币种选择弹窗展示各币种对账本主币种的汇率(1 该币种 ≈ x 主币种,含手动 override)。
   const rateBase = (form.currency || 'CNY').toUpperCase()
   const [ratesToBase, setRatesToBase] = useState<Record<string, number>>({})
   useEffect(() => {
-    if (!open || !token) return
+    if (!open || !token || iconOnly) return
     let cancelled = false
     loadRatesToBase(token, rateBase)
       .then((m) => {
@@ -435,7 +398,7 @@ export function LedgerEditDialog({
     return () => {
       cancelled = true
     }
-  }, [open, rateBase, token])
+  }, [open, rateBase, token, iconOnly])
   const handleSubmit = async () => {
     setSubmitting(true)
     try {
@@ -447,50 +410,66 @@ export function LedgerEditDialog({
   }
   return (
     <Dialog open={open} onOpenChange={(v) => !v && !submitting && onClose()}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="flex max-h-[90dvh] max-w-md flex-col p-4 sm:p-6" aria-describedby={undefined}>
         <DialogHeader>
-          <DialogTitle>
-            {mode === 'create' ? t('ledgers.button.create') : t('ledgers.button.update')}
+          <DialogTitle className="max-h-[24dvh] overflow-y-auto break-words pr-6">
+            {iconOnly ? form.ledger_name : t(mode === 'create' ? 'ledgers.button.create' : 'ledgers.edit')}
           </DialogTitle>
         </DialogHeader>
-        <div className="space-y-3">
-          <div className="space-y-1">
-            <Label>{t('ledgers.field.name')}</Label>
-            <Input
-              placeholder={t('ledgers.placeholder.name')}
-              value={form.ledger_name}
-              onChange={(e) => onChange({ ...form, ledger_name: e.target.value })}
+        <div className="min-h-0 space-y-4 overflow-y-auto overscroll-contain p-1">
+          {!iconOnly && (
+            <>
+              <div className="space-y-1">
+                <Label htmlFor="ledger-name">{t('ledgers.field.name')}</Label>
+                <Input
+                  id="ledger-name"
+                  placeholder={t('ledgers.placeholder.name')}
+                  value={form.ledger_name}
+                  onChange={(e) => onChange({ ...form, ledger_name: e.target.value })}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label>{t('ledgers.field.currency')}</Label>
+                <CurrencySelectorTrigger
+                  value={form.currency || 'CNY'}
+                  onChange={(code) => onChange({ ...form, currency: code })}
+                  ratesToBase={ratesToBase}
+                  rateBase={rateBase}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="ledger-month-start-day">{t('ledgers.field.monthStartDay')}</Label>
+                <select
+                  id="ledger-month-start-day"
+                  name="month_start_day"
+                  className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                  value={form.month_start_day ?? 1}
+                  onChange={(e) =>
+                    onChange({ ...form, month_start_day: Number(e.target.value) })
+                  }
+                >
+                  {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-xs text-muted-foreground">
+                  {t('ledgers.monthStartDay.hint')}
+                </p>
+              </div>
+            </>
+          )}
+          <div className="space-y-2">
+            <AccountIconPicker
+              label={t('navigation.ledgerIcon')}
+              value={icon}
+              onChange={icon => onChange({ ...form, icon })}
+              onUploading={setUploading}
+              disabled={submitting}
+              preview={icon ? <AccountGroupIcon icon={icon} size={32} /> : <BookOpen size={32} aria-hidden className="text-muted-foreground" />}
             />
-          </div>
-          <div className="space-y-1">
-            <Label>{t('ledgers.field.currency')}</Label>
-            <CurrencySelectorTrigger
-              value={form.currency || 'CNY'}
-              onChange={(code) => onChange({ ...form, currency: code })}
-              ratesToBase={ratesToBase}
-              rateBase={rateBase}
-            />
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="ledger-month-start-day">{t('ledgers.field.monthStartDay')}</Label>
-            <select
-              id="ledger-month-start-day"
-              name="month_start_day"
-              className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-              value={form.month_start_day ?? 1}
-              onChange={(e) =>
-                onChange({ ...form, month_start_day: Number(e.target.value) })
-              }
-            >
-              {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))}
-            </select>
-            <p className="text-xs text-muted-foreground">
-              {t('ledgers.monthStartDay.hint')}
-            </p>
+            <p className="text-xs text-muted-foreground">{t('navigation.ledgerIconHint')}</p>
           </div>
           {meta && meta.length > 0 ? (
             <div className="space-y-1 rounded-md border border-border/50 bg-muted/30 px-3 py-2 text-xs">
@@ -507,7 +486,7 @@ export function LedgerEditDialog({
           <Button variant="outline" disabled={submitting} onClick={onClose}>
             {t('dialog.cancel')}
           </Button>
-          <Button disabled={submitting} onClick={() => void handleSubmit()}>
+          <Button disabled={submitting || uploading || !isValidAccountIcon(icon)} onClick={() => void handleSubmit()}>
             {mode === 'create' ? t('ledgers.button.create') : t('ledgers.button.update')}
           </Button>
         </DialogFooter>

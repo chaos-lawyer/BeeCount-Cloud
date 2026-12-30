@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type {
-  ReadBudget, ReadLedger, WorkspaceAccount, WorkspaceAnalyticsCategoryRank as Rank, WorkspaceCategory,
+  ReadBudget, WorkspaceAccount, WorkspaceAnalyticsCategoryRank as Rank, WorkspaceCategory,
 } from '@beecount/api-client'
 import { LocaleProvider, ThemeProvider } from '@beecount/ui'
 import { BudgetsPanel, budgetDefaults, currentMonthRange } from '@beecount/web-features'
@@ -19,6 +19,10 @@ import { dueCandidates, elapsedPeriodDays, nearingBudgets, rangeMetrics } from '
 function render(content: ReactNode) {
   return renderToStaticMarkup(<LocaleProvider dictionaries={dictionaries}>{content}</LocaleProvider>)
 }
+const monthlyHero = {
+  scope: 'month' as const, period: '2026-03', latest: '2026-03', current: true,
+  onChange: vi.fn(), startDay: 1, currency: 'USD', elapsed: 21,
+}
 const counts = {tx_count: 200, days_since_first_tx: 28, distinct_days: 17}
 const monthly = {recorded_count: 22, recorded_days: 8, transaction_count: 18, distinct_days: 6,
   income_total: 120, expense_total: 80, balance: 40}
@@ -30,8 +34,7 @@ describe('总览统计口径', () => {
     expect(rangeMetrics('year', {...monthly, recorded_count: 150}, counts).count).toBe(150)
     expect(rangeMetrics('all', undefined, counts)).toEqual({count: 200, days: 17, duration: 28})
     expect(rangeMetrics('year', undefined, counts).days).toBeUndefined()
-    const html = render(<HomeHero ledgers={[{ledger_name: 'Family', ledger_id: 'x'} as ReadLedger]}
-      monthSummary={monthly} ledgerCounts={counts} />)
+    const html = render(<HomeHero {...monthlyHero} summary={monthly} ledgerCounts={counts} />)
     expect(html).toContain('In use for 28 days')
     expect(html).toContain('Active days')
     expect(html).toContain('>8<span')
@@ -57,8 +60,8 @@ describe('总览统计口径', () => {
 
   it('隐藏首页金额同时移除预算占比、日均消费与趋势数据', () => {
     const props = {
-      ledgers: [{ledger_name: 'Family', ledger_id: 'x', currency: 'USD'} as ReadLedger],
-      monthSummary: monthly, ledgerCounts: counts,
+      ...monthlyHero,
+      summary: monthly, ledgerCounts: counts,
       budgets: [{enabled: true, type: 'total', amount: 890, id:'b'} as ReadBudget],
       budgetUsageById: {b: { used: 89 }},
     }
@@ -69,6 +72,18 @@ describe('总览统计口径', () => {
     const hidden = render(<HomeHero {...props} hidden />)
     expect(hidden).toContain('Amounts hidden')
     expect(hidden).not.toMatch(/801.00|120.00|10% used|33.3%/)
+  })
+
+  it('历史月只展示所选月份的金额和天数，预算保持当前口径', () => {
+    const html = render(<HomeHero {...monthlyHero} period="2024-02" current={false} elapsed={29}
+      summary={{...monthly, expense_total: 290, income_total: 350, balance: 60}} ledgerCounts={counts}
+      budgets={[{enabled: true, type: 'total', amount: 890, id:'b'} as ReadBudget]}
+      budgetUsageById={{b: {used: 89}}} />)
+    expect(html).toContain('Feb 2024')
+    expect(html).toContain('29 days in total')
+    expect(html).toContain('10.00')
+    expect(html).toContain('60.00')
+    expect(html).not.toMatch(/801.00|10% used|In use for 28 days|This month/)
   })
 
   it('自定义账期跨年、闰年和夏令时按自然日计算，含当日', () => {

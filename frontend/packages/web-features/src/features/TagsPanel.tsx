@@ -203,13 +203,13 @@ export function TagsPanel({
                       </div>
                       {/* 次要统计：支出/收入左右排 */}
                       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3 text-xs">
-                        <div className="flex min-w-0 flex-col gap-0.5 text-expense">
+                        <div className={`flex min-w-0 flex-col gap-0.5 ${hideAmounts ? '' : 'text-expense'}`}>
                           <span className="text-[11px] text-muted-foreground">{t('enum.txType.expense')}</span>
                           <span className="text-sm font-semibold tabular-nums [overflow-wrap:anywhere]">
                             {fmt(stats?.expense ?? 0)}
                           </span>
                         </div>
-                        <div className="flex min-w-0 flex-col gap-0.5 text-income text-right">
+                        <div className={`flex min-w-0 flex-col gap-0.5 text-right ${hideAmounts ? '' : 'text-income'}`}>
                           <span className="text-[11px] text-muted-foreground">{t('enum.txType.income')}</span>
                           <span className="text-sm font-semibold tabular-nums [overflow-wrap:anywhere]">
                             {fmt(stats?.income ?? 0)}

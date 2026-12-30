@@ -25,6 +25,7 @@ import {
   TransactionsPanel,
   uploadTransactionImage,
   txDefaults,
+  recordingCategories,
   withDefaultTxCategory,
   type CategoryForm,
   type TxForm,
@@ -78,9 +79,13 @@ export function GlobalEditDialogs() {
   const [editTxTags, setEditTxTags] = useState<WorkspaceTag[]>([])
   const [refsLoading, setRefsLoading] = useState(false)
   const refsRequest = useRef(0)
+  const editTxPreferences = ledgers.find(l => l.ledger_id === editTxLedgerId)?.category_preferences
+  const editTxChoices = useMemo(
+    () => recordingCategories(editTxCategories, editTxPreferences), [editTxCategories, editTxPreferences],
+  )
   const editTxForm = useMemo(
-    () => editTxOpen ? withDefaultTxCategory(editTxDraft, editTxCategories) : editTxDraft,
-    [editTxOpen, editTxDraft, editTxCategories],
+    () => editTxOpen ? withDefaultTxCategory(editTxDraft, editTxChoices) : editTxDraft,
+    [editTxOpen, editTxDraft, editTxChoices],
   )
   // v30 多币种:编辑交易时币种弹窗展示各币种对账本主币种的汇率。
   const editTxBase = (
@@ -149,7 +154,7 @@ export function GlobalEditDialogs() {
         } else {
           const [accts, cats, tagsList] = await Promise.all([
             fetchWorkspaceAccounts(token, { ledgerId, limit: 2000 }),
-            fetchWorkspaceCategories(token, { ledgerId, limit: 2000 }),
+            fetchWorkspaceCategories(token, { ledgerId, limit: 5000 }),
             fetchWorkspaceTags(token, { ledgerId, limit: 2000 }),
           ])
           if (request !== refsRequest.current) return null
@@ -461,6 +466,7 @@ export function GlobalEditDialogs() {
       pageSize={20}
       accounts={filteredEditTxAccounts}
       categories={editTxCategories}
+      pickerCategories={editTxChoices}
       tags={editTxTags}
       ledgerOptions={ledgerOptions}
       writeLedgerId={editTxLedgerId}

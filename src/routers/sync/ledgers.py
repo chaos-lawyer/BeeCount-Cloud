@@ -5,7 +5,9 @@
 """
 from __future__ import annotations
 
+from ...ledger_access import list_accessible_memberships
 from ._shared import *  # noqa: F401,F403 — 拉取所有 imports / helpers / router / constants
+
 
 @router.get("/ledgers", response_model=list[SyncLedgerOut])
 def list_ledgers(
@@ -14,9 +16,9 @@ def list_ledgers(
     db: Session = Depends(get_db),
 ) -> list[SyncLedgerOut]:
     """方案 B 后:用户可见账本元数据。size 估算从 tx 行数外推(不再 byte 精确)。"""
-    accessible = list_accessible_ledgers(db, user_id=current_user.id)
+    accessible = list_accessible_memberships(db, user_id=current_user.id)
     out: list[SyncLedgerOut] = []
-    for ledger in accessible:
+    for ledger, role in accessible:
         # 软删除检测:最后一次 ledger_snapshot delete tombstone
         last_tombstone = db.scalar(
             select(SyncChange.action)
@@ -58,7 +60,8 @@ def list_ledgers(
                 updated_at=latest_updated or datetime.now(timezone.utc),
                 size=size,
                 metadata={"source": "lazy_rebuild"},
-                role=cast("Any", "owner"),
+                role=cast("Any", role),
+                category_preferences=ledger.category_preferences,
             )
         )
     return out

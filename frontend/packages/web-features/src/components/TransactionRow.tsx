@@ -115,7 +115,7 @@ export function TransactionRow({
   const reimbursed = row.tx_type === 'expense' ? row.settlement_totals?.reimbursement_minor || 0 : 0
   const attachments = Array.isArray(row.attachments) ? row.attachments : []
 
-  const amountClass = transactionAmountClass(row)
+  const amountClass = transactionAmountClass(row, hideAmounts)
   const FallbackIcon = row.tx_type === 'transfer' ? ArrowLeftRight
     : row.financial_details?.settlement_kind === 'refund' ? Undo2 : receiptTitle ? ReceiptText : null
   const transferOut = Boolean(currentAccountId && row.from_account_id === currentAccountId)
@@ -304,7 +304,7 @@ export function TransactionRow({
         } text-muted-foreground`}>
           {timestamp && <span className="font-mono tabular-nums">{timestamp}</span>}
           {!hideAmounts && ledgerCurrency && fee > 0 && (
-            <span className="tabular-nums">
+            <span className="tabular-nums text-expense">
               {t('recording.fee')} {currency} {(fee / 100).toFixed(2)}
               {isForeignCurrency && row.native_amount != null && row.amount > 0 && (
                 <> ≈ {ledgerCurrency} {(fee * row.native_amount / (100 * row.amount)).toFixed(2)}</>
@@ -323,7 +323,7 @@ export function TransactionRow({
           {!hideAmounts && reimbursed > 0 && (
             <span className="inline-flex items-center gap-1">
               {t('settlementView.reimbursed')}
-              <Amount compact={false} size={isCompact ? 'xs' : 'sm'} tone="muted"
+              <Amount compact={false} size={isCompact ? 'xs' : 'sm'} tone="reimbursement_receipt"
                 value={reimbursed / 100} currency={row.currency_code} showCurrency={!!row.currency_code} />
             </span>
           )}

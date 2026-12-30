@@ -1,3 +1,4 @@
+import { transactionAmountClass } from '@beecount/web-features'
 import { useState } from 'react'
 import { Button, Input, useT } from '@beecount/ui'
 import type { ImportStats, ImportSummary, PreviewImportOptions } from '@beecount/api-client'
@@ -57,7 +58,7 @@ export function ImportReview({ summary, disabled, onApply, onRatesDirty }: Props
               <li key={tx.source_row_number} className="flex flex-wrap items-center justify-between gap-2 py-2">
                 <div>
                   <p className="font-medium">
-                    L{tx.source_row_number} · {tx.amount} {tx.currency_code} · {tx.account_name ||
+                    L{tx.source_row_number} · <span className={transactionAmountClass(tx)}>{tx.amount} {tx.currency_code}</span> · {tx.account_name ||
                       [tx.from_account_name, tx.to_account_name].filter(Boolean).join(' → ')}
                   </p>
                   <p className="text-xs">{[
