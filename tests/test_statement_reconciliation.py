@@ -93,7 +93,7 @@ def _upload(client, raw=None, **kwargs):
     )
 
 
-def _mobile_tx(client, tx, day, amount, note):
+def _mobile_tx(client, tx, day, amount, note, *, utc_time="02:33:00"):
     response = client.post(
         "/api/v1/sync/push",
         headers=_auth(scopes=[SCOPE_APP_WRITE]),
@@ -111,7 +111,7 @@ def _mobile_tx(client, tx, day, amount, note):
                         "type": "expense",
                         "amount": amount,
                         "currencyCode": "CNY",
-                        "happenedAt": f"2031-01-{day:02}T02:33:00Z",
+                        "happenedAt": f"2031-01-{day:02}T{utc_time}Z",
                         "note": note,
                         "accountId": "card",
                         "accountName": "Card",
@@ -662,6 +662,7 @@ def test_newly_synced_duplicate_flags_completed_line_without_writing(api):
     before = _ok(c.get(path))["lines"][0]
     assert not before["stale"]
     _mobile_tx(c, "unrelated", 2, 47.01, "电影票")
+    _mobile_tx(c, "next-day", 3, 12.34, "水果铺")
     assert not _ok(c.get(path))["lines"][0]["stale"]
     _mobile_tx(c, "offline", 2, 12.34, "水果铺")
     events = _pull(c)

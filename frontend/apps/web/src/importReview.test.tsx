@@ -56,6 +56,18 @@ describe('file import review', () => {
     expect(html).not.toContain('20.00 CNY')
   })
 
+  it('does not invent a clock time for a date-only row', () => {
+    const day = { ...summary.sample_transactions[0], happened_at: '2026-12-23T00:00:00', has_time: false }
+    const html = renderToStaticMarkup(
+      <LocaleProvider dictionaries={dictionaries}>
+        <ImportReview summary={{ ...summary, review_transactions: [day] }} disabled={false} onApply={async () => undefined} />
+        <TransactionsPreviewCard samples={[day]} totalRows={1} />
+      </LocaleProvider>,
+    )
+    expect(html).toContain('2026-12-23')
+    expect(html).not.toContain(':00:00')
+  })
+
   it('shows the base value for each planned foreign transaction', () => {
     const converted = { ...summary.sample_transactions[0], action: 'create' as const, native_amount: '144' }
     const html = renderToStaticMarkup(

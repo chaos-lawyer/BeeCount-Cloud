@@ -8,7 +8,7 @@ import hashlib
 import io
 import json
 from dataclasses import asdict
-from datetime import datetime
+from datetime import timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +19,7 @@ from sqlalchemy import select
 from ..config import get_settings
 from ..models import AttachmentFile, ReadTxProjection, User
 from .capability_tools import Fields, require_ledger
+from .datetime_utils import parse_transaction_datetime
 from .query_context import date_boundary, revision
 from .schemas import BatchTransactionItem
 from .tools import read_tools as rt
@@ -219,33 +220,16 @@ async def preview_import_file(
     candidates = []
     for tx in txs:
         happened = tx.happened_at
-        if selected.tz_offset_minutes is None:
-            # The legacy parser labels naive values as UTC. Recover the raw wall clock,
-            # preserve real explicit offsets, then use the Cloud ingestion timezone contract.
-            from ..services.import_data.transformer import _DATETIME_CANDIDATES
-
-            source_time = (
-                rows_by_number[tx.source_row_number]
-                .cells.get(selected.happened_at or "", "")
-                .strip()
-            )
-            parsed_time = None
-            if selected.datetime_format:
-                parsed_time = datetime.strptime(source_time, selected.datetime_format)
+        # Use the original wall clock only when the file provided no offset.
+        if tx.source_local_time is not None:
+            if selected.tz_offset_minutes is None:
+                happened = parse_transaction_datetime(
+                    tx.source_local_time.isoformat(), time_zone=time_zone
+                )
             else:
-                try:
-                    parsed_time = datetime.fromisoformat(source_time.replace("Z", "+00:00"))
-                except ValueError:
-                    for fmt in _DATETIME_CANDIDATES:
-                        try:
-                            parsed_time = datetime.strptime(source_time, fmt)
-                            break
-                        except ValueError:
-                            continue
-            if parsed_time is not None and parsed_time.tzinfo is None:
-                from .datetime_utils import parse_transaction_datetime
-
-                happened = parse_transaction_datetime(parsed_time.isoformat(), time_zone=time_zone)
+                happened = tx.source_local_time.replace(
+                    tzinfo=timezone(timedelta(minutes=selected.tz_offset_minutes))
+                )
         cells = rows_by_number[tx.source_row_number].cells
         source_id = (
             cells.get(source_id_column, "").strip()
@@ -267,19 +251,19 @@ async def preview_import_file(
             currency=tx.currency_code,
             tags=tx.tag_names,
         )
-        candidates.append(
-            ImportCandidate(
-                transaction=transaction,
-                sources=[
-                    SourceInput(
-                        source_system=source_system,
-                        source_id=source_id,
-                        file_sha256=metadata["sha256"],
-                        row_number=tx.source_row_number,
-                    )
-                ],
-            )
+        candidate = ImportCandidate(
+            transaction=transaction,
+            sources=[
+                SourceInput(
+                    source_system=source_system,
+                    source_id=source_id,
+                    file_sha256=metadata["sha256"],
+                    row_number=tx.source_row_number,
+                )
+            ],
         )
+        candidate._date_only = not tx.has_time
+        candidates.append(candidate)
     if out["errors"]:
         return {**out, "status": "mapping_or_data_errors", "plan": None}
     plan = await preview_import(

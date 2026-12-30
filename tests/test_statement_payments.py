@@ -63,6 +63,78 @@ def _confirm(c, path, s, draft, key):
     return plan, result
 
 
+def test_wallet_matches_by_china_day_not_time_and_keeps_ledger_identity(api):
+    c, _, _ = api
+    _mobile_tx(c, "previous", 1, 12.34, "水果铺", utc_time="15:59:59")
+    _mobile_tx(c, "same", 1, 12.34, "水果铺", utc_time="16:00:00")
+    _mobile_tx(c, "next", 2, 12.34, "水果铺", utc_time="16:00:00")
+    before = _pull(c)
+    path, detail = _bind(c, _file(c, ALIPAY.replace("08:05:42", "23:59:59")))
+    (line,) = detail["lines"]
+    assert line["time"] == "23:59:59" and line["match"] == "exact"
+    (tx,) = line["candidates"]
+    assert (tx["id"], tx["date"], tx["time"]) == ("same", "2031-01-02", "00:00")
+    # Explicit search can still find other dates for manual corrections.
+    manual = _ok(c.post(path + "/transactions/search", json={"q": "水果铺"}))
+    assert {row["id"] for row in manual} == {"previous", "same", "next"}
+    link = {"action": "link", "tx_id": tx["id"], "revision": tx["revision"]}
+    _confirm(c, path, detail, link, "same-day")
+    assert _ok(c.get(path))["lines"][0]["result"]["tx_id"] == "same"
+    assert _pull(c) == before
+
+
+@pytest.mark.parametrize(
+    "clock,expected",
+    [
+        (" 08:05:42", ["z-near", "a-far", "b-other-merchant"]),
+        ("", ["a-far", "z-near", "b-other-merchant"]),
+    ],
+)
+def test_wallet_time_only_breaks_equal_amount_and_merchant_ties(api, clock, expected):
+    c, _, _ = api
+    _mobile_tx(c, "a-far", 2, 12.34, "水果铺", utc_time="00:05:20")
+    _mobile_tx(c, "z-near", 2, 12.34, "水果铺", utc_time="00:05:43")
+    _mobile_tx(c, "b-other-merchant", 2, 12.34, "车票", utc_time="00:05:42")
+    before = _pull(c)
+    _, detail = _bind(c, _file(c, ALIPAY.replace(" 08:05:42", clock)))
+    (line,) = detail["lines"]
+    assert line["match"] == "multiple" and line["result"] is None
+    assert [item["id"] for item in line["candidates"]] == expected
+    assert _pull(c) == before
+
+
+def test_other_channel_on_next_day_does_not_reuse_a_confirmed_purchase(api):
+    c, _, _ = api
+    _confirm(c, *_bound(c), CREATE, "bank")
+    path, wallet = _bind(c, _file(c, ALIPAY.replace("2031-01-02", "2031-01-03")))
+    assert wallet["lines"][0]["candidates"] == []
+    _confirm(c, path, wallet, CREATE, "next")
+    assert len({row["entity_sync_id"] for row in _pull(c)}) == 2
+
+
+def test_same_day_wallet_lines_with_distinct_orders_cannot_share_a_ledger_entry(api):
+    c, _, _ = api
+    _mobile_tx(c, "only", 2, 12.34, "水果铺")
+    second = ALIPAY.splitlines()[-1].replace("08:05:42", "23:59:59").replace("order-a", "order-b")
+    path, detail = _bind(c, _file(c, ALIPAY + second + "\n"))
+    first, later = detail["lines"]
+    assert first["match"] == later["match"] == "multiple"
+    (tx,) = first["candidates"]
+    link = {"action": "link", "tx_id": tx["id"], "revision": tx["revision"]}
+    both = _draft(c, path, detail["version"], {first["id"]: link, later["id"]: link})
+    _error(c.post(path + "/preview", json=both), 409, "ALREADY_LINKED")
+
+
+def test_existing_platform_order_remains_claimed_if_export_changes_its_date(api):
+    c, _, _ = api
+    _confirm(c, *_bind(c, _file(c)), CREATE, "original")
+    path, detail = _bind(c, _file(c, ALIPAY.replace("2031-01-02", "2031-01-03")))
+    (line,) = detail["lines"]
+    assert line["duplicate_order"] and not line["candidates"]
+    _error(c.post(path + "/preview", json=_save(c, path, detail, CREATE)), 409, "ALREADY_LINKED")
+    assert len(_pull(c)) == 1
+
+
 @pytest.mark.parametrize("bank_first", [True, False])
 def test_link_card_charge_across_sources_in_either_order(api, bank_first):
     c, _, _ = api

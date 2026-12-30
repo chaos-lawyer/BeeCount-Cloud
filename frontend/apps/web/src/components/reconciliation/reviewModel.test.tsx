@@ -89,6 +89,18 @@ describe('payment statements', () => {
     expect(bulkEligible([line], [line])).toEqual([])
   })
 
+  it('compares statement days, ignoring clocks and falling back to posting only without a transaction day', () => {
+    const line = row('late', { time: '23:59:59', candidates: [{ ...candidate, time: '00:00' }] })
+    expect(canQuickLink(line)).toBe(true)
+    const posted = { ...candidate, date: line.posted }
+    const otherDay = { ...line, candidates: [posted] }
+    expect(canQuickLink(otherDay)).toBe(false)
+    expect(bulkEligible([otherDay], [otherDay])).toEqual([])
+    expect(candidateAccess(detail([line]), line, { ...posted, reason: 'reconciled' })).toBe('view')
+    expect(candidateAccess(detail([line]), line, { ...posted, reason: 'manual' })).toBe('edit')
+    expect(canQuickLink({ ...otherDay, date: null })).toBe(true)
+  })
+
   it('never offers creation or linking for a confirmed platform order', () => {
     const duplicate = { ...income, duplicate_order: true }
     expect(canCreate(duplicate)).toBe(false)

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import base64
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import select
@@ -9,6 +9,7 @@ from test_mcp_attachments import ledger as ledger
 from test_mcp_attachments import run
 from test_mcp_complete import account
 
+from src.config import get_settings
 from src.mcp import (
     analysis_tools as analysis,
 )
@@ -23,16 +24,31 @@ from src.mcp import workflow_tools as workflows
 from src.mcp.schemas import BatchTransactionItem
 from src.mcp.tools import read_tools as rt
 from src.mcp.tools import write_tools as wt
-from src.models import MCPStateRecord
+from src.models import Ledger, MCPStateRecord, ReadTxProjection
 
 
-def candidate(amount=10, source="source-1", **kwargs):
+def candidate(amount=10, source="source-1", *, happened_at="2026-01-02T12:00:00+08:00", **kwargs):
     return workflows.ImportCandidate(
-        transaction=BatchTransactionItem(
-            amount=amount, happened_at="2026-01-02T12:00:00+08:00", **kwargs
-        ),
+        transaction=BatchTransactionItem(amount=amount, happened_at=happened_at, **kwargs),
         sources=[workflows.SourceInput(source_system="synthetic-bank", source_id=source)],
     )
+
+
+def _same_amount_expenses(ledger, stamps):
+    with ledger.sessions() as db:
+        ledger_id = db.scalar(select(Ledger.id).where(Ledger.external_id == ledger.ledger_id))
+        for sync_id, stamp in stamps.items():
+            db.add(
+                ReadTxProjection(
+                    ledger_id=ledger_id,
+                    user_id=ledger.user.id,
+                    sync_id=sync_id,
+                    amount=10,
+                    tx_type="expense",
+                    happened_at=stamp.astimezone(timezone.utc),
+                )
+            )
+        db.commit()
 
 
 def test_import_preview_execution_source_links_and_safe_undo(ledger):
@@ -100,8 +116,14 @@ def test_import_similarity_needs_review_and_exact_source_is_reused(ledger):
         original["sync_id"],
         workflows.SourceInput(source_system="synthetic-bank", source_id="source-1"),
     )
-    repeated = run(workflows.preview_import(ledger.user, ledger.ledger_id, [candidate()]))
-    assert repeated["data"]["items"][0]["status"] == "existing"
+    repeated = run(
+        workflows.preview_import(
+            ledger.user, ledger.ledger_id, [candidate(happened_at="2026-01-15T23:00:00+08:00")]
+        )
+    )
+    (item,) = repeated["data"]["items"]
+    assert item["status"] == "existing" and item["existing_sync_id"] == original["sync_id"]
+    assert item["similar"] == []
     outcome = run(
         workflows.execute_import_plan(
             ledger.user, repeated["id"], repeated["revision"], confirm=True
@@ -110,6 +132,88 @@ def test_import_similarity_needs_review_and_exact_source_is_reused(ledger):
     assert outcome["status"] == "completed"
     assert outcome["sync_ids"] == []
     assert rt.list_transactions(ledger.user)["total"] == 1
+
+
+@pytest.mark.parametrize(
+    "scheduler,cloud,caller,stamp,start,end",
+    [
+        ("Asia/Shanghai", "UTC", "Asia/Tokyo", "2026-01-01T16:00Z", "01-01T16:00", "01-02T16:00"),
+        ("", "America/New_York", "UTC", "2026-11-01T04:00Z", "11-01T04:00", "11-02T05:00"),
+        ("", "", "America/New_York", "2026-03-08T12:00", "03-08T05:00", "03-09T04:00"),
+        ("", "", None, "2026-01-02T23:59:59+05:30", "01-01T18:30", "01-02T18:30"),
+        ("", "", None, "2026-01-02T00:00Z", "01-02T00:00", "01-03T00:00"),
+    ],
+)
+def test_import_review_uses_booking_midnights_including_dst(
+    ledger, monkeypatch, scheduler, cloud, caller, stamp, start, end
+):
+    monkeypatch.setattr(get_settings(), "scheduler_timezone", scheduler)
+    monkeypatch.setattr(get_settings(), "cloud_timezone", cloud)
+    first = datetime.fromisoformat(f"2026-{start}+00:00")
+    next_day = datetime.fromisoformat(f"2026-{end}+00:00")
+    _same_amount_expenses(
+        ledger,
+        {
+            "previous": first - timedelta(seconds=1),
+            "first": first,
+            "last": next_day - timedelta(seconds=1),
+            "next": next_day,
+        },
+    )
+    plan = run(
+        workflows.preview_import(
+            ledger.user, ledger.ledger_id, [candidate(happened_at=stamp)], time_zone=caller
+        )
+    )
+    (item,) = plan["data"]["items"]
+    assert item["status"] == "review_required"
+    assert {row["sync_id"] for row in item["similar"]} == {"first", "last"}
+
+
+def test_import_across_midnight_does_not_require_review(ledger, monkeypatch):
+    monkeypatch.setattr(get_settings(), "scheduler_timezone", "Asia/Shanghai")
+    run(wt.create_transaction(ledger.user, amount=10, happened_at="2026-01-01T23:59:59+08:00"))
+    plan = run(
+        workflows.preview_import(
+            ledger.user, ledger.ledger_id, [candidate(happened_at="2026-01-02T00:00:00+08:00")]
+        )
+    )
+    assert plan["status"] == "ready" and plan["data"]["items"][0]["similar"] == []
+    result = run(
+        workflows.execute_import_plan(ledger.user, plan["id"], plan["revision"], confirm=True)
+    )
+    (sync_id,) = result["sync_ids"]
+    assert rt.get_transaction(ledger.user, sync_id)["happened_at"] == "2026-01-01T16:00:00+00:00"
+    assert rt.list_transactions(ledger.user)["total"] == 2
+
+
+def test_import_ranks_nearest_before_limit_only_with_a_clock(ledger, monkeypatch):
+    monkeypatch.setattr(get_settings(), "scheduler_timezone", "UTC")
+    stamp = datetime(2026, 1, 2, 12, tzinfo=timezone.utc)
+    _same_amount_expenses(
+        ledger,
+        {
+            **{f"a-{i:02}": stamp + timedelta(hours=11 - i) for i in range(11)},
+            "z-before": stamp - timedelta(seconds=2),
+            "z-after": stamp + timedelta(seconds=1),
+        },
+    )
+    plan = run(
+        workflows.preview_import(
+            ledger.user,
+            ledger.ledger_id,
+            [
+                candidate(happened_at=stamp.isoformat()),
+                candidate(source="date", happened_at="2026-01-02"),
+            ],
+        )
+    )
+    timed, date_only = plan["data"]["items"]
+    assert timed["status"] == date_only["status"] == "review_required"
+    assert timed["normalized"]["happened_at"] == stamp.isoformat()
+    assert len(timed["similar"]) == 10
+    assert [row["sync_id"] for row in timed["similar"][:3]] == ["z-after", "z-before", "a-10"]
+    assert [row["sync_id"] for row in date_only["similar"]] == [f"a-{i:02}" for i in range(10)]
 
 
 def test_import_stale_preview_rejected_before_writes(ledger):
@@ -166,6 +270,62 @@ def test_record_revisions_reconciliation_and_user_isolation(ledger):
     other, _, _ = ledger.register("stranger@example.com")
     with pytest.raises(ValueError, match="Ledger not found"):
         workflows.get_workflow_record(other, review["id"])
+
+
+def test_csv_import_preserves_offset_and_distinguishes_date_from_midnight(ledger, monkeypatch):
+    monkeypatch.setattr(get_settings(), "scheduler_timezone", "")
+    monkeypatch.setattr(get_settings(), "cloud_timezone", "")
+    stamp = datetime.fromisoformat("2026-01-02T00:00:00+08:00")
+    _same_amount_expenses(
+        ledger,
+        {
+            "previous": stamp - timedelta(seconds=1),
+            "z-early": stamp,
+            "a-late": stamp + timedelta(hours=23),
+            "next": stamp + timedelta(days=1),
+        },
+    )
+    run(
+        capabilities.manage_category(
+            ledger.user,
+            action="create",
+            ledger_id=ledger.ledger_id,
+            data=capabilities.CategoryFields(name="Meals", kind="expense"),
+        )
+    )
+    raw = (
+        b"Type,Amount,Time,Category\n"
+        b"expense,10,2026-01-02,Meals\n"
+        b"expense,10,2026-01-02 00:00:00,Meals\n"
+        b"expense,10,2026-01-02T00:00:00Z,Meals\n"
+    )
+    uploaded = run(
+        wt.upload_attachment(
+            ledger.user,
+            ledger_id=ledger.ledger_id,
+            file_name="dates.csv",
+            mime_type="text/csv",
+            content_base64=base64.b64encode(raw).decode(),
+        )
+    )
+    preview = run(
+        files.preview_import_file(
+            ledger.user,
+            uploaded["file_id"],
+            mapping=files.ImportMapping(
+                tx_type="Type",
+                amount="Amount",
+                happened_at="Time",
+                category_name="Category",
+                tz_offset_minutes=480,
+            ),
+        )
+    )
+    date_only, midnight, utc = preview["plan"]["data"]["items"]
+    assert [row["sync_id"] for row in date_only["similar"]] == ["a-late", "z-early"]
+    assert [row["sync_id"] for row in midnight["similar"]] == ["z-early", "a-late"]
+    assert [row["sync_id"] for row in utc["similar"]] == ["a-late", "next"]
+    assert midnight["normalized"]["happened_at"] == "2026-01-01T16:00:00+00:00"
 
 
 def test_csv_file_preview_export_original_bytes_and_permissions(ledger):

@@ -108,6 +108,7 @@ export type ImportTransactionSample = ImportRowResult & {
   tx_type: 'expense' | 'income' | 'transfer'
   amount: string
   happened_at: string
+  has_time?: boolean
   note: string | null
   category_name: string | null
   parent_category_name: string | null

@@ -64,7 +64,7 @@ export function TransactionsPreviewCard({ samples, totalRows, baseCurrency }: Pr
                       {tx.matched_row && <> · L{tx.matched_row}</>}
                       {tx.order_id && <div className="text-muted-foreground">{tx.source} {tx.order_id}</div>}
                     </td>
-                    <td className="px-3 py-1.5 font-mono">{formatDate(tx.happened_at)}</td>
+                    <td className="px-3 py-1.5 font-mono">{formatDate(tx.happened_at, tx.has_time)}</td>
                     <td className="px-3 py-1.5">
                       <TypeChip type={tx.tx_type} />
                     </td>
@@ -143,12 +143,13 @@ function TypeChip({ type }: { type: string }) {
   )
 }
 
-function formatDate(iso: string): string {
+function formatDate(iso: string, hasTime = true): string {
   try {
     const d = new Date(iso)
     const yyyy = d.getFullYear()
     const mm = String(d.getMonth() + 1).padStart(2, '0')
     const dd = String(d.getDate()).padStart(2, '0')
+    if (!hasTime) return `${yyyy}-${mm}-${dd}`
     const hh = String(d.getHours()).padStart(2, '0')
     const mi = String(d.getMinutes()).padStart(2, '0')
     return `${yyyy}-${mm}-${dd} ${hh}:${mi}:${String(d.getSeconds()).padStart(2, '0')}`

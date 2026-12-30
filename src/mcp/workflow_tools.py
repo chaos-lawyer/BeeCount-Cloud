@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Literal
 from uuid import uuid4
 
-from pydantic import Field
+from pydantic import Field, PrivateAttr
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 
@@ -23,6 +23,7 @@ from ..models import (
 )
 from ..time_utils import as_utc
 from .capability_tools import Fields, get_account_balances, require_ledger, run_write
+from .datetime_utils import transaction_day_bounds
 from .query_context import date_boundary, revision
 from .schemas import BatchTransactionItem
 from .tools import read_tools as rt
@@ -44,6 +45,17 @@ class ImportCandidate(Fields):
     action: Literal["create", "link", "skip"] = "create"
     existing_sync_id: str | None = None
     allow_similar: bool = False
+    # File mapping may have supplied a synthetic midnight to preserve the date.
+    _date_only: bool = PrivateAttr(default=False)
+
+    def has_time(self) -> bool:
+        if self._date_only or not self.transaction.happened_at:
+            return False
+        try:
+            date.fromisoformat(self.transaction.happened_at.strip())
+        except ValueError:
+            return True
+        return False
 
 
 def record_out(row, *, include_data=True):
@@ -288,6 +300,31 @@ def list_transaction_sources(user: User, ledger_id: str, sync_id: str) -> list[d
         ]
 
 
+def _similar_transactions(db, ledger_id, candidate: ImportCandidate, body, time_zone):
+    start, end = transaction_day_bounds(
+        candidate.transaction.happened_at or body["happened_at"], time_zone=time_zone
+    )
+    tx = ReadTxProjection
+    query = select(tx).where(
+        tx.ledger_id == ledger_id,
+        tx.tx_type == body["tx_type"],
+        tx.amount == body["amount"],
+        tx.happened_at >= start,
+        tx.happened_at < end,
+    )
+    if not candidate.has_time():
+        return db.scalars(query.order_by(tx.sync_id).limit(10)).all()
+
+    # Bound both sides before merging so the closest results survive the limit
+    # without relying on database-specific timestamp arithmetic.
+    stamp = datetime.fromisoformat(body["happened_at"])
+    before = query.where(tx.happened_at < stamp).order_by(tx.happened_at.desc(), tx.sync_id)
+    after = query.where(tx.happened_at >= stamp).order_by(tx.happened_at, tx.sync_id)
+    matches = [*db.scalars(before.limit(10)), *db.scalars(after.limit(10))]
+    matches.sort(key=lambda row: (abs(as_utc(row.happened_at) - stamp), row.sync_id))
+    return matches[:10]
+
+
 async def preview_import(
     user: User,
     ledger_id: str,
@@ -354,19 +391,8 @@ async def preview_import(
             )
             item["normalized"] = body
             if item["status"] == "ready":
-                stamp = datetime.fromisoformat(body["happened_at"])
                 with wt.SessionLocal() as db:
-                    matches = db.scalars(
-                        select(ReadTxProjection)
-                        .where(
-                            ReadTxProjection.ledger_id == ledger.id,
-                            ReadTxProjection.tx_type == body["tx_type"],
-                            ReadTxProjection.amount == body["amount"],
-                            ReadTxProjection.happened_at >= stamp - timedelta(days=1),
-                            ReadTxProjection.happened_at <= stamp + timedelta(days=1),
-                        )
-                        .limit(10)
-                    ).all()
+                    matches = _similar_transactions(db, ledger.id, candidate, body, time_zone)
                     item["similar"] = [rt._serialize_tx(row, row.category_name) for row in matches]
                 if item["similar"] and not candidate.allow_similar:
                     item["status"] = "review_required"

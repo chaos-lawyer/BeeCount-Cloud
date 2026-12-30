@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Iterable
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
 from ..financial_details import posted_minor
@@ -132,10 +132,13 @@ def _transform_row(row: ParsedRow, mapping: ImportFieldMapping) -> ImportTransac
     if not raw_dt:
         raise _RowError("PARSE_MISSING_REQUIRED", "happened_at",
                         "happened_at is empty")
-    dt = _parse_datetime(raw_dt, mapping.datetime_format, mapping.tz_offset_minutes)
-    if dt is None:
+    parsed = _parse_datetime(raw_dt, mapping.datetime_format)
+    if parsed is None:
         raise _RowError("PARSE_INVALID_FIELD", "happened_at",
                         f"could not parse datetime {raw_dt!r}")
+
+    source_time, has_time = parsed
+    dt = _localize_naive(source_time, mapping.tz_offset_minutes)
 
     # 4. optional 字段
     def opt(col: str | None) -> str | None:
@@ -182,6 +185,8 @@ def _transform_row(row: ParsedRow, mapping: ImportFieldMapping) -> ImportTransac
         tx_type=tx_type,
         amount=amount,
         happened_at=dt,
+        has_time=has_time,
+        source_local_time=source_time if source_time.tzinfo is None else None,
         currency_code=currency_code,
         source=opt(mapping.source),
         order_id=opt(mapping.order_id),
@@ -268,29 +273,25 @@ def _localize_naive(dt: datetime, tz_offset_minutes: int | None) -> datetime:
     return dt.replace(tzinfo=local_tz).astimezone(timezone.utc)
 
 
-def _parse_datetime(
-    raw: str, fmt: str | None, tz_offset_minutes: int | None = None
-) -> datetime | None:
-    s = raw.strip()
-    if not s:
-        return None
-    if fmt:
+def _parse_datetime(raw: str, fmt: str | None) -> tuple[datetime, bool] | None:
+    """Parse once, retaining the distinction between a date and explicit midnight."""
+    for pattern in (fmt,) if fmt else _DATETIME_CANDIDATES:
         try:
-            return _localize_naive(datetime.strptime(s, fmt), tz_offset_minutes)
-        except ValueError:
-            return None
-    # auto try
-    for f in _DATETIME_CANDIDATES:
-        try:
-            return _localize_naive(datetime.strptime(s, f), tz_offset_minutes)
+            parsed = datetime.strptime(raw, pattern)
         except ValueError:
             continue
-    # 最后兜底:fromisoformat 容忍多种 ISO 变体
+        return parsed, bool(re.search(r"%[HIMSpfXc]", pattern))
+    if fmt:
+        return None
     try:
-        s2 = s.replace("Z", "+00:00")
-        return _localize_naive(datetime.fromisoformat(s2), tz_offset_minutes)
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
     except ValueError:
         return None
+    try:
+        date.fromisoformat(raw)
+    except ValueError:
+        return parsed, True
+    return parsed, False
 
 
 class _RowError(Exception):

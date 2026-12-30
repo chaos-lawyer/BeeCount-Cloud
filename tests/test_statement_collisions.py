@@ -72,9 +72,9 @@ def test_one_expense_cannot_be_reassigned_to_a_second_card(api):
         db.rollback()
 
 
-@pytest.mark.parametrize("year,day", [(2031, 23), (2030, 20), (2030, 26)])
+@pytest.mark.parametrize("year", [2031, 2030])
 @pytest.mark.parametrize("acknowledged", [False, True])
-def test_preview_detects_phone_upload_near_the_chosen_date(api, year, day, acknowledged):
+def test_preview_detects_phone_upload_on_the_chosen_date(api, year, acknowledged):
     client, sessions, _ = api
     path, s = _bound(client, _mail([ROWS[0]], year=year))
     line_id = s["lines"][0]["id"]
@@ -83,13 +83,40 @@ def test_preview_detects_phone_upload_near_the_chosen_date(api, year, day, ackno
         choice["reason"] = "distinct"
     selection = _draft(client, path, s["version"], {line_id: choice})
     _, body = _preview(client, path, selection)
-    _mobile_tx(client, "phone", day, 12.34, "水果铺")
+    _mobile_tx(client, "phone", 23, 12.34, "水果铺")
     expected = "PREVIEW_CHANGED" if acknowledged else "POSSIBLE_DUPLICATE"
     _error(_commit(client, path, body), 409, expected)
     line = _ok(client.get(path))["lines"][0]
     assert line["candidates"][0]["id"] == "phone"
     with sessions() as db:
         assert db.scalars(select(ReadTxProjection)).one().sync_id == "phone"
+
+
+def test_corrected_day_does_not_claim_the_original_or_neighboring_days(api):
+    client, _, _ = api
+    path, s = _bound(client, _mail([ROWS[0]]))
+    choice = {**CREATE, "date": "2031-01-23"}
+    selection = _draft(client, path, s["version"], {s["lines"][0]["id"]: choice})
+    _, body = _preview(client, path, selection)
+    for day in (2, 22, 24):
+        _mobile_tx(client, f"other-{day}", day, 12.34, "水果铺")
+    assert not _ok(client.get(path))["lines"][0]["candidates"]
+    assert _ok(_commit(client, path, body))["processed"] == 1
+
+
+@pytest.mark.parametrize("occurred,expected", [("01/02", "purchase"), ("", "posting")])
+def test_bank_statement_uses_posting_date_only_when_purchase_date_missing(api, occurred, expected):
+    client, _, _ = api
+    _mobile_tx(client, "purchase", 2, 12.34, "水果铺")
+    _mobile_tx(client, "posting", 3, 12.34, "水果铺")
+    message = BytesParser(policy=policy.default).parsebytes(_mail([ROWS[0]]))
+    html = message.get_content().replace("<td>01/02</td><td>01/02</td>", f"<td>{occurred}</td><td>01/03</td>")
+    message.set_content(html, subtype="html")
+    _, s = _bound(client, message.as_bytes())
+    (line,) = s["lines"]
+    assert line["match"] == "exact"
+    assert [tx["id"] for tx in line["candidates"]] == [expected]
+    assert {tx["id"] for tx in s["ledger_only"]} == {"purchase", "posting"} - {expected}
 
 
 @pytest.mark.parametrize("day", ["", "0001-01-01", "9999-12-31", "2031-02-29"])

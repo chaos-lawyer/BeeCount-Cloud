@@ -139,6 +139,10 @@ class ImportTransaction:
     # 原始 CSV 行号(从 header+1 开始),错误时定位用
     source_row_number: int = 0
     source_raw_line: str = ""
+    # A date-only input is valid but its generated midnight must not rank candidates.
+    has_time: bool = True
+    # Preserve the source wall clock for importers with their own timezone policy.
+    source_local_time: datetime | None = None
 
 
 @dataclass

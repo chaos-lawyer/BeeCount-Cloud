@@ -1,4 +1,5 @@
 const it = {
+  "recon.window": "Verificato lo stesso conto nello stesso giorno (ora di Pechino)",
   "nav.recurring": "Addebiti ricorrenti",
   "recurring.owner": "Registrato dal Cloud",
   "recurring.inProgress": "Attivo",
@@ -313,7 +314,7 @@ const it = {
   "import.plan.totals": "Uscite {expense} · Entrate {income} · Trasferimenti {count}",
   "import.plan.ratesHint": "Gli importi di base del file hanno priorità. Applica questi cambi per convertire le altre righe in {base}.",
   "import.plan.applied": "Applicato {rate}",
-  "import.plan.similarHint": "Ora, importo e conto coincidono ma i dettagli differiscono. Verifica ogni voce.",
+  "import.plan.similarHint": "Data, importo e conto coincidono. Se ci sono più corrispondenze e l’ora è nota, si dà priorità all’orario più vicino. Scegli quali voci conservare.",
   "import.plan.existing": "Voce esistente",
   "import.plan.keep": "Mantieni entrambi",
   "import.plan.batch": "Lotto {id} · Prime 50 righe",
@@ -374,7 +375,7 @@ const it = {
   "import.target.ledger": "Registro di destinazione",
   "import.target.pickLedger": "Scegli un registro",
   "import.target.dedup": "Gestione dei conflitti",
-  "import.target.dedup.skip": "Salta duplicati (consigliato)",
+  "import.target.dedup.skip": "Duplicati per giorno",
   "import.target.dedup.insertAll": "Inserisci tutto",
   "import.target.autoTagHint": "Tag automatico: {tags} (per filtrare in seguito)",
   "import.exec.button": "Importa {count} movimenti",

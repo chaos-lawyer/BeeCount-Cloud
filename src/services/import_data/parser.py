@@ -19,6 +19,7 @@ from __future__ import annotations
 import csv
 import io
 import logging
+from datetime import datetime, time
 from typing import cast
 
 from .parsers.beecount import BeeCountParser
@@ -71,6 +72,7 @@ def parse_excel_bytes(
     """
     try:
         from openpyxl import load_workbook
+        from openpyxl.styles.numbers import is_datetime
     except ImportError as exc:
         raise RuntimeError(
             "openpyxl is required for .xlsx import; pip install openpyxl"
@@ -82,11 +84,17 @@ def parse_excel_bytes(
     ws = wb[wb.sheetnames[0]]
 
     rows_2d: list[list[str]] = []
-    for row in ws.iter_rows(values_only=True):
+    for row in ws.iter_rows():
         cells: list[str] = []
-        for v in row:
+        for cell in row:
+            v = cell.value
             if v is None:
                 cells.append("")
+            elif (isinstance(v, datetime) and v.time() == time.min
+                  and is_datetime(cell.number_format) == "date"):
+                # Excel materializes a plain date as midnight. Preserve a real
+                # clock if present in the value or explicitly shown by the cell.
+                cells.append(v.date().isoformat())
             elif isinstance(v, (int, float)):
                 # 整数 / 浮点直接 str,避免 1.0 / 4.5e3 等失真
                 cells.append(_format_number(v))
@@ -164,7 +172,7 @@ def _build_import_data(
                 cells = cells[:expected_cols]
         else:
             cells = list(raw_cells)
-        cell_dict = {h: str(v) if v is not None else "" for h, v in zip(headers, cells)}
+        cell_dict = {h: str(v) if v is not None else "" for h, v in zip(headers, cells, strict=False)}
         parsed_rows.append(
             ParsedRow(
                 row_number=row_number,
