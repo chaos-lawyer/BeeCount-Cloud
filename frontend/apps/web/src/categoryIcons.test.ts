@@ -42,7 +42,25 @@ describe('分类图标', () => {
     expect(suggestedCategoryIcon('电器数码')).toBe('devices')
     expect(suggestedCategoryIcon('家电维修')).toBeUndefined()
     expect(resolveMaterialIconName(null, '家电维修')).toBe('category')
-    expect(searchCategoryIcons('income', '窗帘')).toEqual([])
+    expect(searchCategoryIcons('income', '窗帘').map(item => item.key)).toEqual(['curtains'])
+  })
+
+  it('两类共用完整图标库，按收支习惯排序，能按名称找到新增图标', () => {
+    const keys = (groups: typeof EXPENSE_ICON_GROUPS) =>
+      new Set(groups.flatMap(group => group.icons.map(item => item.key)))
+    const expenses = keys(EXPENSE_ICON_GROUPS)
+    expect(keys(INCOME_ICON_GROUPS)).toEqual(expenses)
+    expect(EXPENSE_ICON_GROUPS[0].labelKey).toBe('categories.iconGroup.dining')
+    expect(INCOME_ICON_GROUPS[0].labelKey).toBe('categories.iconGroup.workIncome')
+    expect(new Set(Array.from(expenses, key => resolveMaterialIconName(key))).size).toBeGreaterThanOrEqual(300)
+    for (const kind of ['expense', 'income']) {
+      for (const [name, key] of [
+        ['行李箱', 'luggage'], ['充电桩', 'ev_station'], ['婴儿车', 'stroller'],
+        ['电视', 'tv'], ['鸡蛋', 'egg'], ['体重秤', 'monitor_weight'], ['工资', 'work'],
+      ]) {
+        expect(searchCategoryIcons(kind, name).map(item => item.key), name).toContain(key)
+      }
+    }
   })
 
   it('保留主动选择、已有图标键和自定义图片', () => {

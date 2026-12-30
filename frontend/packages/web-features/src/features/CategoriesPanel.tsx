@@ -609,12 +609,13 @@ function IconPickerDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) onClose() }}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent className="flex max-h-[94dvh] max-w-2xl flex-col overflow-y-auto p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle>{t('categories.iconPicker.title')}</DialogTitle>
         </DialogHeader>
-        <div className="space-y-3">
+        <div className="flex min-h-0 flex-col gap-3">
           <Input
+            className="shrink-0"
             placeholder={t('categories.iconPicker.search')}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -622,13 +623,14 @@ function IconPickerDialog({
 
           {/* group tabs:搜索时隐藏,搜索结果优先 */}
           {!isSearching ? (
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex shrink-0 flex-wrap gap-1.5">
               {groups.map((group, idx) => {
                 const active = idx === activeGroupIdx
                 return (
                   <button
                     key={group.labelKey}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => setActiveGroupIdx(idx)}
                     className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                       active
@@ -643,7 +645,10 @@ function IconPickerDialog({
             </div>
           ) : null}
 
-          <div className="max-h-[55vh] overflow-y-auto">
+          <div
+            key={isSearching ? query : activeGroupIdx}
+            className="max-h-[55dvh] overflow-y-auto overscroll-contain"
+          >
             {visibleIcons.length === 0 ? (
               <div className="py-8 text-center text-xs text-muted-foreground">
                 {t('categories.iconPicker.empty')}
