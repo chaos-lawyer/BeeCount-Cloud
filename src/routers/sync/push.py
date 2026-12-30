@@ -71,7 +71,10 @@ def _winner(db: Session, row: SyncChange, ledger: Ledger | None) -> SyncChangeOu
         if row.scope == "user":
             payload.update(merge_with_existing_user(db, row.entity_type, row.user_id, row.entity_sync_id, {}))
         elif ledger is not None and row.entity_type == "ledger":
-            payload.update(ledgerName=ledger.name, currency=ledger.currency, monthStartDay=ledger.month_start_day)
+            payload.update(
+                ledgerName=ledger.name, currency=ledger.currency, monthStartDay=ledger.month_start_day,
+                categoryPreferences=ledger.category_preferences,
+            )
         elif ledger is not None:
             payload.update(merge_with_existing(db, row.entity_type, ledger.id, row.entity_sync_id, {}))
     return SyncChangeOut(
@@ -433,6 +436,12 @@ async def _push_for_device(
                 change.payload = merge_with_existing(db, "transaction", ledger.id, change.entity_sync_id, patch)
             else:
                 change.payload = {**_winner(db, latest_entity_change, ledger).payload, **patch}
+
+        if ledger is not None and change.entity_type == "ledger" and change.action == "upsert":
+            # A legacy rename may be the last event seen by a restoring client.
+            # Preserve the materialized settings even if the sender omitted them.
+            if change.payload.get("categoryPreferences") is None:
+                change.payload["categoryPreferences"] = ledger.category_preferences
 
         if ledger is not None and change.entity_type == "transaction" and change.action == "upsert":
             candidate = merge_with_existing(

@@ -102,7 +102,7 @@ src/
   │      - 输:跳过;平:idempotent replay;赢:继续            │
   │   2. INSERT 一条 sync_changes 行(自增 change_id)         │
   │   3. sync_applier.apply_change_to_projection(change)     │
-  │      ├─ ledger: 更新 Ledger 表 name/currency             │
+  │      ├─ ledger: 更新名称、币种、月起始日和记账分类偏好     │
   │      ├─ delete: projection.delete_* + GC 孤立附件         │
   │      └─ upsert:                                          │
   │          a. rename cascade 探测(account/category/tag 改名)│
@@ -215,6 +215,23 @@ Web Page mount / useSyncRefresh 触发
 **Server 侧**不区分这两种 scope —— sync_changes 表每条都绑一个具体 ledger_id,
 即使 entity 是 user-global(push 时 mobile 挂在 active ledger 下)。Server
 只按 entity_sync_id 做 projection 去重。
+
+#### 按账本设置记账分类
+
+分类名称、层级和图标仍由所有者在全局分类库维护。账本的
+`category_preferences` 只决定记账选择器隐藏哪些分类以及如何排序。
+`disabled` 和 `order` 都保存所有者分类的稳定 `syncId` 数组。全量同步时账本可能
+先于分类到达，所以服务端保留暂时无法解析的 ID。客户端选择时忽略缺失分类，
+历史流水、统计、预算和分类库查询继续使用完整分类。
+
+- Web 创建账本、`PATCH /write/ledgers/{id}/meta`、`/read/ledgers` 列表及详情、
+  `/sync/ledgers` 列表使用 `category_preferences`。
+- `ledger` 事件、冲突回执及 `/sync/full` 快照使用 `categoryPreferences`，
+  例如 `{"disabled":["cat-a"],"order":["cat-b","cat-c"]}`。只有所有者可改，
+  共享账本成员收到 `sync_change` 后按游标拉取同一份设置。
+- 偏好对象作为一个字段整体更新。缺少此字段时保留原值，传 `{}` 或两组空数组
+  可恢复默认。增量编辑只在 `changed_fields` 中列出实际修改的字段，避免旧副本
+  在修改账本名称时覆盖其他设备保存的偏好。
 
 ### 4.2 LWW 冲突决胜
 

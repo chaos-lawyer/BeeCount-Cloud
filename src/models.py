@@ -313,6 +313,10 @@ class Ledger(Base):
     # mobile Drift 列 ledgers.month_start_day,sync payload key `monthStartDay`。
     # 口径与决策见 BeeCount 仓 .docs/period-start-date/design.md。
     month_start_day: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    # 只影响记账时的分类选择，引用所有者的 user_category_projection.sync_id。
+    category_preferences: Mapped[dict] = mapped_column(
+        JSON, default=lambda: {"disabled": [], "order": []}, server_default='{"disabled":[],"order":[]}'
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     changes: Mapped[list["SyncChange"]] = relationship(back_populates="ledger")

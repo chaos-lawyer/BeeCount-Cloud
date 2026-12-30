@@ -15,7 +15,8 @@ const body: TransactionBody = {
 
 function setup() {
   const net = { onLine: true }
-  const server = { uid: 'alice', role: 'owner', revision: 1, amount: 10, writeStatus: 200 }
+  const server = { uid: 'alice', role: 'owner', revision: 1, amount: 10, writeStatus: 200,
+    preferences: undefined as ReadLedger['category_preferences'] }
   const storage = { getItem: (key: string) => key === 'beecount.user_id.' + API_BASE ? server.uid : null }
   vi.stubGlobal('indexedDB', new IDBFactory())
   vi.stubGlobal('IDBKeyRange', IDBKeyRange)
@@ -33,12 +34,12 @@ function setup() {
     if (path === '/read/local-version') {
       return Response.json({ ledgers: [{ ledger_id: 'book', cursor: server.revision, role: server.role }], user_cursor: 1 })
     }
-    if (path === '/read/ledgers') return Response.json([{ ...ledger, role: server.role, is_member: true }])
+    if (path === '/read/ledgers') return Response.json([{ ...ledger, role: server.role, is_member: true, category_preferences: server.preferences }])
     if (path === '/read/ledgers/book/local-changes') {
       const row = projectTransaction(ledger, 'alice', 'tx', { ...body, amount: server.amount })
       return Response.json({
         cursor: server.revision, source_change_id: server.revision, next_after: null, deleted_ids: [],
-        reset: url.includes('since=0'), items: [{ ...row, revision: server.revision }],
+        reset: url.includes('since=0'), items: server.preferences ? [] : [{ ...row, revision: server.revision }],
       })
     }
     if (path === '/write/ledgers/book/transactions/tx') {
@@ -80,6 +81,7 @@ function setup() {
   const edit = () => workspace.transaction('book', 'tx', 'PATCH', { base_change_id: 1, amount: 20 })
   return {
     state, server, writes, paths, cycle, connect, read, edit, ledgers,
+    syncNow: () => workspace.schedule(0),
     resolve: (id: string, revision?: number) => workspace.resolve(id, revision),
     restart: () => { workspace.dispose(); workspace = start() },
     stop: () => workspace.dispose(),
@@ -114,6 +116,21 @@ describe('Workspace 本地读取、恢复联网与冲突处理', () => {
     app.server.uid = 'bob'
     await expect(app.read()).rejects.toMatchObject({ name: 'AbortError' })
     await expect(app.edit()).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  it('仅更新账本分类也要通知打开的页面，并在断网重启后保留偏好和原账单', async () => {
+    const events: ReadLedger[][] = []
+    window.addEventListener('beecount:local-ledgers', event => events.push((event as CustomEvent).detail))
+    app.server.preferences = { disabled: ['food'], order: ['bus', 'food'] }
+    app.server.revision++
+    app.syncNow()
+    await app.cycle()
+    expect(events).toHaveLength(1)
+    expect(events[0][0].category_preferences).toEqual(app.server.preferences)
+    app.connect(false)
+    app.restart()
+    expect((await app.ledgers())[0].category_preferences).toEqual(app.server.preferences)
+    expect((await app.read()).items[0].revision).toBe(1)
   })
 
   it('版本显示角色变更时，即使首次同步尚不足一秒也要刷新权限', async () => {

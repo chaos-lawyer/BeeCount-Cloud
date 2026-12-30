@@ -163,7 +163,14 @@ export type AttachmentRef = {
   cloudSha256?: string | null
 }
 
+/** IDs are global category sync IDs. Omitted categories keep their global order after ordered siblings. */
+export type LedgerCategoryPreferences = {
+  disabled: string[]
+  order: string[]
+}
+
 export type LedgerCreatePayload = {
+  category_preferences?: LedgerCategoryPreferences
   ledger_id?: string | null
   ledger_name: string
   currency?: string | null
@@ -171,12 +178,14 @@ export type LedgerCreatePayload = {
 }
 
 export type LedgerMetaPayload = {
+  category_preferences?: LedgerCategoryPreferences
   ledger_name?: string | null
   currency?: string | null
   month_start_day?: number | null
 }
 
 export type ReadLedger = {
+  category_preferences?: LedgerCategoryPreferences
   is_member?: boolean
   ledger_id: string
   ledger_name: string

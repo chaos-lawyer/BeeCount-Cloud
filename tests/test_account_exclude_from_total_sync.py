@@ -229,7 +229,14 @@ def test_alembic_0029_upgrade_downgrade(monkeypatch, tmp_path):
         if (repo_root / "alembic" / "versions" / f"{revision}.py").exists():
             assert script.get_revision(revision).down_revision == expected
             expected = revision
-    assert script.get_heads() == [expected]
+    prefs = "0039_ledger_category_prefs"
+    assert script.get_revision(prefs).down_revision == "0036_statement_sources"
+    if expected != "0036_statement_sources":
+        merge = "0040_merge_search_category_prefs"
+        assert set(script.get_revision(merge).down_revision) == {expected, prefs}
+        assert script.get_heads() == [merge]
+    else:
+        assert script.get_heads() == [prefs]
     assert script.get_revision("0036_statement_sources").down_revision == "0035_merge_accounts_statements"
     assert set(script.get_revision("0035_merge_accounts_statements").down_revision) == {
         "0033_account_brand_icon", "0034_statement_mailbox"
@@ -389,7 +396,8 @@ def test_alembic_merges_released_schemas(monkeypatch, tmp_path, starting_schema)
         with engine.connect() as conn:
             head = ScriptDirectory.from_config(cfg).get_current_head()
             assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == head
-            if head == "0038_search_fts_and_tx_tags":
+            assert "category_preferences" in {c["name"] for c in schema.get_columns("ledgers")}
+            if head == "0040_merge_search_category_prefs":
                 assert schema.has_table("read_tx_tag")
                 assert "search_text" in {c["name"] for c in schema.get_columns("read_tx_projection")}
             if starting_schema != "finance":

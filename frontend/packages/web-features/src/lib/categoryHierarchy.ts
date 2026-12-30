@@ -1,4 +1,4 @@
-import type { ReadCategory } from '@beecount/api-client'
+import type { LedgerCategoryPreferences, ReadCategory } from '@beecount/api-client'
 
 type CategoryLink = Pick<ReadCategory, 'id' | 'name' | 'kind' | 'level' | 'parent_name' | 'parent_sync_id'>
 
@@ -47,4 +47,52 @@ export function categoryPickerGroups<T extends ReadCategory>(
   groups.topLevels.sort(compare)
   for (const children of Object.values(groups.childrenByParent)) children.sort(compare)
   return groups
+}
+
+/** The settings list includes disabled rows. Only the order is applied here. */
+export function ledgerCategoryGroups<T extends ReadCategory>(
+  rows: readonly T[], kind: 'expense' | 'income', order: readonly string[],
+) {
+  const groups = categoryPickerGroups(rows, kind)
+  if (!order.length) return groups
+  const ranks = new Map(order.map((id, index) => [id, index]))
+  // Stable sort keeps global order for siblings that have no explicit rank yet.
+  const compare = (a: T, b: T) => (ranks.get(a.id) ?? order.length) - (ranks.get(b.id) ?? order.length)
+  groups.topLevels.sort(compare)
+  for (const children of Object.values(groups.childrenByParent)) children.sort(compare)
+  return groups
+}
+
+/** A picker-only projection. Never mutate the global dictionary or filter historical records. */
+export function recordingCategories<T extends ReadCategory>(
+  rows: T[], preferences?: LedgerCategoryPreferences,
+): T[] {
+  const { disabled = [], order = [] } = preferences ?? {}
+  if (!disabled.length && !order.length) return rows
+  const hidden = new Set(disabled)
+  const result: T[] = []
+  const include = (row: T) => {
+    if (!hidden.has(row.id)) result.push({ ...row, sort_order: result.length })
+  }
+  for (const kind of ['expense', 'income'] as const) {
+    const { topLevels, childrenByParent } = ledgerCategoryGroups(rows, kind, order)
+    for (const parent of topLevels) {
+      if (hidden.has(parent.id)) continue
+      include(parent)
+      for (const child of childrenByParent[parent.id] ?? []) include(child)
+    }
+  }
+  return result.concat(rows.filter(row => row.kind === 'transfer'))
+}
+
+/** Moving one set of siblings must not freeze the global order of unrelated groups. */
+export function moveLedgerCategory(
+  preferences: LedgerCategoryPreferences, siblings: readonly ReadCategory[], from: number, to: number,
+): LedgerCategoryPreferences {
+  if (from === to || !siblings[from] || !siblings[to]) return preferences
+  const ids = siblings.map(row => row.id)
+  const moved = ids.splice(from, 1)[0]
+  ids.splice(to, 0, moved)
+  const changed = new Set(ids)
+  return { ...preferences, order: [...preferences.order.filter(id => !changed.has(id)), ...ids] }
 }

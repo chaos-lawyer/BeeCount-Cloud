@@ -4,7 +4,8 @@ import { ApiError, changeRecurringRule, fetchSharedResources,
   type RecurringRuleRow, type RuleConfig, type SharedResourcesBundle } from '@beecount/api-client'
 import { Button, Dialog, DialogContent, DialogDescription,
   DialogFooter, DialogHeader, DialogTitle, Input, useT } from '@beecount/ui'
-import { TagPickerDialog } from '@beecount/web-features'
+import { sharedCategoryToReadCategory } from '../../lib/shared-ledger-mappers'
+import { recordingCategories, TagPickerDialog } from '@beecount/web-features'
 import { RecurringNotices } from '../../components/RecurringNotices'
 import { RecurringOptions } from '../../components/RecurringOptions'
 import { RecurringScheduleList } from '../../components/RecurringScheduleList'
@@ -45,6 +46,7 @@ export default function RecurringPage() {
 function LedgerRules({ ledger, ledgerName, currency }: { ledger: string; ledgerName: string; currency: string }) {
   const t = useT()
   const { token } = useAuth()
+  const { currentLedger } = useLedgers()
   const {list, notices, error: loadError, refresh} = useRecurringRules()
   const [resources, setResources] = useState<SharedResourcesBundle>()
   const [draft, setDraft] = useState<Draft>()
@@ -138,7 +140,10 @@ function LedgerRules({ ledger, ledgerName, currency }: { ledger: string; ledgerN
   function resource(field: 'category' | 'account' | 'from_account' | 'to_account') {
     if (!tx || !resources) return null
     const id = `${field}_id` as const
-    const rawRows = field === 'category' ? resources.categories.filter(r => r.kind === tx.tx_type) : resources.accounts
+    const rawRows = field === 'category'
+      ? recordingCategories(resources.categories.map(sharedCategoryToReadCategory), currentLedger?.category_preferences)
+          .filter(r => r.kind === tx.tx_type).map(c => ({ ...c, sync_id: c.id }))
+      : resources.accounts
     const categoryById = field === 'category'
       ? new Map(resources.categories.map(c => [c.sync_id, c]))
       : null
@@ -187,7 +192,8 @@ function LedgerRules({ ledger, ledgerName, currency }: { ledger: string; ledgerN
         ...(field === 'from_account' ? { account_id: null, account: null } : {}),
       })}>
       <option value="">—</option>
-      {value && !optionItems.some(r => r.sync_id === value) && <option value={value}>{selectedName || value}</option>}
+      {value && !optionItems.some(r => r.sync_id === value) &&
+        <option value={value}>{selectedName || categoryById?.get(value)?.name || value}</option>}
       {optionItems.map(r => <option key={r.sync_id} value={r.sync_id}>{r.label}</option>)}
     </select></Field>
   }

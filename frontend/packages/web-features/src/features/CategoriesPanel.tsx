@@ -703,6 +703,7 @@ function IconPickerDialog({
 }
 
 type CategoriesPanelProps = {
+  ledgerSettings?: ReactNode
   form: CategoryForm
   rows: WorkspaceCategory[]
   iconPreviewUrlByFileId?: Record<string, string>
@@ -747,6 +748,7 @@ type CategoriesPanelProps = {
  * - 编辑模式打开**所有字段**(原版只允许改名)
  */
 export function CategoriesPanel({
+  ledgerSettings,
   form,
   rows,
   iconPreviewUrlByFileId = {},
@@ -885,6 +887,7 @@ export function CategoriesPanel({
             <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{t('nav.categories')}</h1>
             {canManage && (
               <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+                {ledgerSettings}
                 {onReorder && !isEmpty && (
                   <Button
                     size="sm"

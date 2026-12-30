@@ -24,6 +24,7 @@ import {
   type CategorySortUpdate,
 } from '@beecount/web-features'
 
+import { LedgerCategorySettings } from '../../components/dialogs/LedgerCategorySettings'
 import { useLedgerWrite } from '../../app/useLedgerWrite'
 import { dispatchOpenDetailCategory } from '../../lib/txDialogEvents'
 import { useAttachmentCache } from '../../context/AttachmentCacheContext'
@@ -71,7 +72,7 @@ export function CategoriesPage() {
 
   const refresh = useCallback(async () => {
     try {
-      setRows(await fetchWorkspaceCategories(token, { limit: 500 }))
+      setRows(await fetchWorkspaceCategories(token, { limit: 5000 }))
     } catch (err) {
       notifyError(err)
     }
@@ -205,6 +206,7 @@ export function CategoriesPage() {
   return (
     <>
       <CategoriesPanel
+        ledgerSettings={<LedgerCategorySettings rows={rows} iconPreviews={iconPreviewByFileId} />}
         form={form}
         rows={rows}
         iconPreviewUrlByFileId={iconPreviewByFileId}

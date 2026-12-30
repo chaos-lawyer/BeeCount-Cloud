@@ -759,6 +759,8 @@ def apply_change_to_projection(
             # bool 是 int 子类,显式排除;key 缺失时不动(partial-update merge 契约)
             if isinstance(new_month_start_day, int) and not isinstance(new_month_start_day, bool):
                 ledger_row.month_start_day = max(1, min(28, new_month_start_day))
+            if isinstance(payload_raw.get("categoryPreferences"), dict):
+                ledger_row.category_preferences = payload_raw["categoryPreferences"]
         return
 
     sync_id = change.entity_sync_id

@@ -60,6 +60,8 @@ type TransactionsPanelProps = {
   pageSize: number
   accounts: ReadAccount[]
   categories: ReadCategory[]
+  /** Keep history icons and labels on the complete dictionary. */
+  pickerCategories?: ReadCategory[]
   tags: ReadTag[]
   ledgerOptions: Array<{ ledger_id: string; ledger_name: string }>
   writeLedgerId: string
@@ -264,6 +266,7 @@ export function TransactionsPanel({
   pageSize,
   accounts,
   categories,
+  pickerCategories = categories,
   tags,
   ledgerOptions,
   writeLedgerId,
@@ -572,7 +575,7 @@ export function TransactionsPanel({
                 </div>
               ) : !linkedReceipt && (
                 <TransactionCategoryGrid key={writeLedgerId + form.tx_type} kind={form.tx_type === 'income' ? 'income' : 'expense'}
-                  rows={categories} id={form.category_id} name={form.category_name} loading={dictionariesLoading}
+                  rows={pickerCategories} id={form.category_id} name={form.category_name} loading={dictionariesLoading}
                   iconPreviewUrlByFileId={iconPreviewUrlByFileId}
                   onSelect={(row) => onFormChange({
                     ...form, category_id: row.id, category_name: row.name.trim(), category_kind: form.tx_type,
@@ -662,7 +665,7 @@ export function TransactionsPanel({
                       onClick={() => openAdjustment('discount_minor')}><TicketPercent size={16} aria-hidden />{t('recording.discount')}
                       {financial.discount_minor > 0 && (financial.discount_minor / 100).toFixed(2)}</Button>
                   )}
-                  {form.tx_type === 'expense' && <ExpenseAllocation form={form} categories={categories} onChange={onFormChange} />}
+                  {form.tx_type === 'expense' && <ExpenseAllocation form={form} categories={pickerCategories} onChange={onFormChange} />}
                   {(financial.discount_minor > 0 || financial.fee_minor > 0) && (
                     <span className="w-full text-sm text-muted-foreground" aria-live="polite">
                       {amounts
