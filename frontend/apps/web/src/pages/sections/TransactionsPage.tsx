@@ -1981,7 +1981,8 @@ export function TransactionsPage() {
           <DialogHeader>
             <DialogTitle>{t('shell.filter.title')}</DialogTitle>
           </DialogHeader>
-          <div className="grid gap-3 max-h-[70vh] overflow-y-auto">
+          {/* 给控件外侧的焦点环留出空间，负外边距保持与标题和底部按钮对齐。 */}
+          <div className="-m-1 grid max-h-[70vh] min-w-0 gap-3 overflow-y-auto p-1">
             <div className="space-y-1">
               <Label>{t('shell.searchTx')}</Label>
               <Input
