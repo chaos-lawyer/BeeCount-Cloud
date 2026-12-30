@@ -17,10 +17,10 @@ export function TopCategoriesList({ ranks, variant = 'expense', title, onClickCa
   const t = useT()
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({})
   const top = ranks.slice(0, 5)
-  const maxTotal = Math.max(1, ...top.map((r) => r.total))
+  const maxTotal = Math.max(0, ...top.map((r) => r.total)) || 1
   // 占比基数:**所有分类总和**(不只 top 5),反映真实分布。如果只用 top 5
   // 的 total 算占比,top 1 永远是 100% 这种数字,信息量 = 0。
-  const grandTotal = Math.max(1, ranks.reduce((sum, r) => sum + r.total, 0))
+  const grandTotal = ranks.reduce((sum, r) => sum + r.total, 0) || 1
 
   const fmt = (v: number) =>
     v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })

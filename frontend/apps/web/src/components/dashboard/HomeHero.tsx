@@ -1,27 +1,27 @@
-import { useState, type ReactNode } from 'react'
-import { ArrowDownLeft, ArrowUpRight, CalendarDays, ChevronDown, SlidersHorizontal } from 'lucide-react'
+import type { ComponentProps, ReactNode } from 'react'
+import { ArrowDownLeft, ArrowUpRight, SlidersHorizontal } from 'lucide-react'
 
 import type {
-  ReadBudget, ReadLedger, WorkspaceAnalyticsSeriesItem, WorkspaceAnalyticsSummary, WorkspaceLedgerCounts,
+  ReadBudget, WorkspaceAnalyticsSeriesItem, WorkspaceAnalyticsSummary, WorkspaceLedgerCounts,
 } from '@beecount/api-client'
-import { Amount, currentMonthRange, periodRangeText, type BudgetUsage } from '@beecount/web-features'
-import { useLocale, useT } from '@beecount/ui'
+import { Amount, type BudgetUsage } from '@beecount/web-features'
+import { useT } from '@beecount/ui'
 
-import { elapsedPeriodDays, rangeMetrics } from '../../lib/homeMetrics'
+import { rangeMetrics } from '../../lib/homeMetrics'
 import { AmountVisibilityButton } from '../AmountVisibility'
 import { HomeTrend } from './HomeTrend'
+import { OverviewPeriodPicker } from './OverviewPeriodPicker'
 
-type HeroScope = 'month' | 'year' | 'all'
-interface Props {
-  ledgers: ReadLedger[]
-  currentLedgerId?: string
-  monthSummary?: WorkspaceAnalyticsSummary
-  monthSeries?: WorkspaceAnalyticsSeriesItem[]
+interface Props extends ComponentProps<typeof OverviewPeriodPicker> {
+  startDay: number
+  currency: string
+  current: boolean
+  caption?: string
+  placeholder?: string
+  elapsed?: number
+  summary?: WorkspaceAnalyticsSummary
+  series?: WorkspaceAnalyticsSeriesItem[]
   lastMonthSeries?: WorkspaceAnalyticsSeriesItem[]
-  yearSummary?: WorkspaceAnalyticsSummary
-  yearSeries?: WorkspaceAnalyticsSeriesItem[]
-  allSummary?: WorkspaceAnalyticsSummary
-  allSeries?: WorkspaceAnalyticsSeriesItem[]
   ledgerCounts?: WorkspaceLedgerCounts
   budgets?: ReadBudget[]
   budgetUsageById?: Record<string, BudgetUsage>
@@ -40,31 +40,22 @@ function Metric({ title, value, note }: {title: ReactNode; value: ReactNode; not
 }
 
 export function HomeHero({
-  ledgers, currentLedgerId, monthSummary, monthSeries, lastMonthSeries, yearSummary, yearSeries, allSummary,
-  allSeries, ledgerCounts, budgets, budgetUsageById, hidden = false, toggleAmounts, organize, sidePanel,
+  scope, period, latest, onChange, current, caption, placeholder, currency, startDay, elapsed,
+  summary, series = [], lastMonthSeries, ledgerCounts, budgets, budgetUsageById,
+  hidden = false, toggleAmounts, organize, sidePanel,
 }: Props) {
   const t = useT()
-  const { locale } = useLocale()
-  const [scope, setScope] = useState<HeroScope>('month')
-  const ledger = currentLedgerId ? ledgers.find(l => l.ledger_id === currentLedgerId) : ledgers[0]
-  const currency = ledger?.currency || 'CNY'
-  const startDay = Math.max(1, Math.min(28, ledger?.month_start_day ?? 1))
-  const { start } = currentMonthRange(startDay)
-  const scopeLabel = t('home.scope.' + scope)
-  const summary = {month: monthSummary, year: yearSummary, all: allSummary}[scope]
-  const series = {month: monthSeries, year: yearSeries, all: allSeries}[scope] ?? []
+  const scopeLabel = t((current ? 'home.scope.' : 'home.period.') + scope)
   const { count, days, duration } = rangeMetrics(scope, summary, ledgerCounts)
   const income = summary?.income_total ?? 0
   const expense = summary?.expense_total ?? 0
   const balance = summary?.balance ?? income - expense
-  const budget = budgets?.find(b => b.enabled && b.type === 'total')
+  const budget = current && scope === 'month' ? budgets?.find(b => b.enabled && b.type === 'total') : undefined
   const used = budget && budgetUsageById?.[budget.id]?.used
   const left = budget && used != null ? budget.amount - used : undefined
   const ratio = budget && used != null && budget.amount > 0 ? used / budget.amount : undefined
   const maxFigure = Math.max(Math.abs(balance), income, expense, Math.abs(left ?? 0))
   const spacious = !hidden && maxFigure >= 1_000_000
-  const period = scope === 'month' ? periodRangeText(startDay) || start.toLocaleDateString(locale, {year:'numeric', month:'long'})
-    : scope === 'year' ? start.toLocaleDateString(locale, {year: 'numeric'}) : scopeLabel
 
   function amount(value?: number, tone: 'default' | 'positive' | 'negative' = 'default') {
     if (value == null) return '—'
@@ -75,41 +66,34 @@ export function HomeHero({
 
   return (
     <>
-      <div className="flex min-h-12 flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+      <div className="flex min-h-12 flex-wrap items-center gap-x-1.5 gap-y-2 md:gap-2">
+        <div className="mr-auto flex items-center gap-2">
           <h1 className="text-xl font-semibold tracking-tight lg:text-2xl">{t('home.summary')}</h1>
           {toggleAmounts && <AmountVisibilityButton hidden={hidden} onToggle={toggleAmounts} />}
           <span className="text-xs font-medium text-muted-foreground">{currency}</span>
         </div>
-        <div className="flex items-center gap-2">
-          <label className="relative flex h-9 cursor-pointer items-center gap-2 rounded-lg border bg-card px-3 text-[13px] font-medium focus-within:ring-2 focus-within:ring-ring">
-            <CalendarDays size={16} aria-hidden />{period}<ChevronDown size={15} aria-hidden />
-            <select className="absolute inset-0 size-full cursor-pointer opacity-0" value={scope}
-              aria-label={t('home.period')} onChange={e => setScope(e.target.value as HeroScope)}>
-              {['month','year','all'].map(value => <option key={value} value={value}>{t('home.scope.' + value)}</option>)}
-            </select>
-          </label>
-          {organize && !hidden && <button type="button" onClick={organize} title={t('home.ux.organize')}
-            aria-label={t('home.ux.organize')} className="grid size-9 place-items-center rounded-lg text-muted-foreground hover:bg-muted">
-            <SlidersHorizontal size={18} />
-          </button>}
-        </div>
+        <OverviewPeriodPicker scope={scope} period={period} latest={latest} onChange={onChange} />
+        {organize && !hidden && <button type="button" onClick={organize} title={t('home.ux.organize')}
+          aria-label={t('home.ux.organize')} className="grid size-9 place-items-center md:order-3 rounded-lg text-muted-foreground hover:bg-muted">
+          <SlidersHorizontal size={18} />
+        </button>}
+        {caption && <div className="order-last w-full text-right text-xs tabular-nums text-muted-foreground">{caption}</div>}
       </div>
       <dl className={`grid gap-2.5 sm:gap-4 ${spacious
         ? 'grid-cols-1 sm:grid-cols-2 xl:grid-cols-4'
         : 'grid-cols-2 lg:grid-cols-4'}`}>
         <Metric title={<><ArrowUpRight size={16} className="text-expense" />{t('home.hero.expense', {scope: scopeLabel})}</>}
           value={amount(summary && expense, 'negative')}
-          note={scope === 'month' ? <>{t('home.ux.daily')} {amount(summary && expense / elapsedPeriodDays(startDay))}</>
+          note={elapsed ? <>{t('home.ux.daily')} {amount(summary && expense / elapsed)}</>
             : null} />
         <Metric title={<><ArrowDownLeft size={16} className="text-income" />{t('home.hero.income', {scope: scopeLabel})}</>}
           value={amount(summary && income, 'positive')}
           note={<>{t('home.ux.records', {scope: scopeLabel})} <span>{count?.toLocaleString() ?? '—'}<span>{t('home.hero.countUnit')}</span></span></>} />
-        <Metric title={t('home.scope.' + scope + '.hint')}
+        <Metric title={current ? t('home.scope.' + scope + '.hint') : t('home.period.balance', {scope: scopeLabel})}
           value={<span className="text-[min(1.18em,15cqw)]">{amount(summary && balance)}</span>}
           note={income > 0 ? <>{t('home.saving')} {hidden ? '•••' : (100 * balance / income).toFixed(1) + '%'}</>
-            : scope === 'month' && summary ? t('home.habit.savingRate.noIncome') : '—'} />
-        {scope === 'month' && budget
+            : summary ? t('home.period.noIncome') : '—'} />
+        {budget
           ? <Metric title={t('home.ux.remaining')} value={amount(left, left != null && left < 0 ? 'negative' : 'default')}
               note={ratio != null && !hidden
                 ? <div className="space-y-1.5">
@@ -121,10 +105,11 @@ export function HomeHero({
                   </div> : amount(budget.amount)} />
           : <Metric title={t('home.ux.active', {scope: scopeLabel})}
               value={<>{days?.toLocaleString() ?? '—'}<span className="ml-1 text-xs font-normal">{t('home.hero.daysUnit')}</span></>}
-              note={duration != null ? t('home.ux.used', {n: duration.toLocaleString()}) : '—'} />}
+              note={!current && elapsed ? t('home.period.days', {n: elapsed})
+                : duration != null ? t('home.ux.used', {n: duration.toLocaleString()}) : '—'} />}
       </dl>
       <div className={`grid gap-4 ${sidePanel ? 'lg:grid-cols-[minmax(0,1.65fr)_minmax(370px,1fr)]' : ''}`}>
-        <HomeTrend series={series} previous={lastMonthSeries} hidden={hidden} scope={scope} startDay={startDay} />
+        <HomeTrend placeholder={placeholder} period={period} series={series} previous={lastMonthSeries} hidden={hidden} scope={scope} startDay={startDay} />
         {sidePanel}
       </div>
     </>

@@ -2,6 +2,13 @@ import type { ReadBudget, WorkspaceAccount, WorkspaceAnalyticsSummary, Workspace
 import { currentMonthRange, normalizeBillingDayRule, resolveLatestCreditBillingCycle, type BudgetUsage } from '@beecount/web-features'
 import { budgetCalendarDays } from './budgetReserve'
 
+export function selectedMonthRange(startDay: number, period?: string, now = new Date()) {
+  if (!period) return currentMonthRange(startDay, now)
+  const [year, month = 1] = period.split('-').map(Number)
+  // Billing days are capped at 28. This anchor always falls within the named cycle.
+  return currentMonthRange(startDay, new Date(year, month - 1, 28))
+}
+
 export function rangeMetrics(scope: 'month' | 'year' | 'all', summary?: WorkspaceAnalyticsSummary, counts?: WorkspaceLedgerCounts) {
   // The ledger-wide membership duration is never a substitute for active days.
   return {

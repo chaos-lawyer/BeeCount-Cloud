@@ -2,20 +2,18 @@ import type { WorkspaceAnalyticsSummary, WorkspaceLedgerCounts } from '@beecount
 import { Amount } from '@beecount/web-features'
 import { useT } from '@beecount/ui'
 
-import { elapsedPeriodDays } from '../../lib/homeMetrics'
-
 interface Props {
-  monthSummary?: WorkspaceAnalyticsSummary
+  summary?: WorkspaceAnalyticsSummary
   ledgerCounts?: WorkspaceLedgerCounts
-  monthStartDay?: number
+  elapsed?: number
+  ongoing: boolean
   currency?: string
 }
 
-export function HomeHabitStats({ monthSummary, ledgerCounts, monthStartDay, currency = 'CNY' }: Props) {
+export function HomeHabitStats({ summary, ledgerCounts, elapsed, ongoing, currency = 'CNY' }: Props) {
   const t = useT()
-  const income = monthSummary?.income_total ?? 0
-  const expense = monthSummary?.expense_total ?? 0
-  const elapsed = elapsedPeriodDays(monthStartDay)
+  const income = summary?.income_total ?? 0
+  const expense = summary?.expense_total ?? 0
   const usage = ledgerCounts?.days_since_first_tx ?? 0
   const count = ledgerCounts?.tx_count ?? 0
   const savingRate = income > 0 ? (income - expense) / income * 100 : null
@@ -24,16 +22,16 @@ export function HomeHabitStats({ monthSummary, ledgerCounts, monthStartDay, curr
       <div>
         <dt>{t('home.ux.daily')}</dt>
         <dd className="mt-1 text-lg font-semibold text-foreground">
-          {monthSummary ? <Amount value={expense / elapsed} currency={currency} showCurrency bold size="lg" /> : '—'}
+          {summary && elapsed ? <Amount value={expense / elapsed} currency={currency} showCurrency bold size="lg" /> : '—'}
         </dd>
-        <dd>{t('home.ux.elapsed', { n: elapsed })}</dd>
+        {!!elapsed && <dd>{t(ongoing ? 'home.ux.elapsed' : 'home.period.days', { n: elapsed })}</dd>}
       </div>
       <div>
         <dt>{t('home.ux.saving')}</dt>
         <dd className="mt-1 font-mono text-lg font-semibold tabular-nums text-foreground">
           {savingRate === null ? '—' : savingRate.toFixed(1) + '%'}
         </dd>
-        {monthSummary && income === 0 && <dd>{t('home.habit.savingRate.noIncome')}</dd>}
+        {summary && income === 0 && <dd>{t('home.period.noIncome')}</dd>}
       </div>
       <div>
         <dt>{t('home.ux.lifetime')}</dt>

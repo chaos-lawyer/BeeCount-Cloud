@@ -5,20 +5,20 @@ import type { WorkspaceAnalyticsCategoryRank } from '@beecount/api-client'
 import { Amount } from '@beecount/web-features'
 
 interface Props {
-  /** 本月支出类别排行（scope=month&metric=expense 返回的 category_ranks）。 */
+  title?: string
   ranks: WorkspaceAnalyticsCategoryRank[]
   currency?: string
 }
 
 /**
- * 本月支出分类占比环。SVG conic-gradient 做分段，Top 5 各一段，之外合并为
+ * 所选账期支出分类占比环。CSS conic-gradient 做分段，Top 5 各一段，之外合并为
  * "其他"。参考 `AccountsPanel.AssetsCompositionMini`，同样风格避免引入 recharts
  * 分段饼图的多余依赖。
  */
-export function HomeMonthCategoryDonut({ ranks, currency = 'CNY' }: Props) {
+export function HomeMonthCategoryDonut({ ranks, currency = 'CNY', title }: Props) {
   const t = useT()
   const otherLabel = t('home.monthDonut.other')
-  const { slices, total } = useMemo(() => {
+  const { slices, total, categoryCount } = useMemo(() => {
     const sorted = ranks
       .slice()
       .sort((a, b) => b.total - a.total)
@@ -36,7 +36,7 @@ export function HomeMonthCategoryDonut({ ranks, currency = 'CNY' }: Props) {
       all.push({ name: otherLabel, total: restTotal, count: restCount })
     }
     const sum = all.reduce((s, r) => s + r.total, 0)
-    return { slices: all, total: sum }
+    return { slices: all, total: sum, categoryCount: sorted.length }
   }, [ranks, otherLabel, t])
 
   // 配色：前 5 用 BeeCount mobile 常用调色盘，"其他"用中性灰
@@ -60,7 +60,7 @@ export function HomeMonthCategoryDonut({ ranks, currency = 'CNY' }: Props) {
   return (
     <Card className="bc-panel flex min-w-0 flex-col overflow-hidden">
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-1">
-        <CardTitle className="text-base">{t('home.monthDonut.title')}</CardTitle>
+        <CardTitle className="text-base">{title || t('home.periodChart.categories')}</CardTitle>
         <span className="text-[11px] text-muted-foreground">
           {t('home.monthDonut.total')}{' '}
           <Amount
@@ -76,7 +76,7 @@ export function HomeMonthCategoryDonut({ ranks, currency = 'CNY' }: Props) {
       <CardContent className="grid flex-1 items-center">
         {slices.length === 0 ? (
           <div className="flex h-48 items-center justify-center text-xs text-muted-foreground">
-            {t('home.monthDonut.empty')}
+            {t('home.topCat.empty.expense')}
           </div>
         ) : (
           <div className="flex flex-wrap items-center justify-center gap-4">
@@ -89,7 +89,7 @@ export function HomeMonthCategoryDonut({ ranks, currency = 'CNY' }: Props) {
               <div className="absolute inset-[18%] rounded-full bg-card" aria-hidden />
               <div className="absolute inset-0 flex flex-col items-center justify-center">
                 <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
-                  {t('home.monthDonut.center')}
+                  {t('enum.txType.expense')}
                 </div>
                 <Amount
                   value={total}
@@ -100,11 +100,11 @@ export function HomeMonthCategoryDonut({ ranks, currency = 'CNY' }: Props) {
                   className="mt-0.5"
                 />
                 <div className="mt-0.5 text-[10px] text-muted-foreground">
-                  {t('home.monthDonut.categoryCount').replace('{count}', String(slices.length))}
+                  {t('home.monthDonut.categoryCount').replace('{count}', String(categoryCount))}
                 </div>
               </div>
             </div>
-            <ul className="min-w-[164px] flex-1 space-y-1.5">
+            <ul className="min-w-[min(100%,218px)] flex-1 space-y-1.5">
               {slices.map((s, i) => {
                 const color =
                   s.name === otherLabel ? OTHER_COLOR : PALETTE[i % PALETTE.length]
@@ -116,7 +116,7 @@ export function HomeMonthCategoryDonut({ ranks, currency = 'CNY' }: Props) {
                       style={{ background: color }}
                       aria-hidden
                     />
-                    <span className="flex-1 truncate">{s.name}</span>
+                    <span className="flex-1 truncate" title={s.name}>{s.name}</span>
                     <span className="text-muted-foreground font-mono tabular-nums">
                       {pct.toFixed(1)}%
                     </span>

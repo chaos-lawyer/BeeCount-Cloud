@@ -6,18 +6,15 @@ import { Amount } from '@beecount/web-features'
 
 interface Props {
   /** year scope 的 series，bucket 是 YYYY-MM。 */
+  year: number
+  latest: string
   yearSeries?: WorkspaceAnalyticsSeriesItem[]
   currency?: string
 }
 
-/**
- * 12 个月支出热力条：用当月支出的相对大小染色，把"今年哪几个月花得最多"
- * 一眼能看出。对比之下 MonthlyTrendBars 只展示最近 6 期，这里补齐整年。
- */
-export function HomeYearHeatmap({ yearSeries, currency = 'CNY' }: Props) {
+export function HomeYearHeatmap({ year, latest, yearSeries, currency = 'CNY' }: Props) {
   const t = useT()
   const data = useMemo(() => {
-    const year = new Date().getFullYear()
     const byBucket = new Map<string, { income: number; expense: number }>()
     for (const it of yearSeries || []) {
       byBucket.set(it.bucket, { income: it.income || 0, expense: it.expense || 0 })
@@ -29,6 +26,7 @@ export function HomeYearHeatmap({ yearSeries, currency = 'CNY' }: Props) {
       const rec = byBucket.get(key) || { income: 0, expense: 0 }
       if (rec.expense > maxExpense) maxExpense = rec.expense
       rows.push({
+        key,
         monthIndex: m,
         monthLabel: t('home.heatmap.monthLabel').replace('{month}', String(m + 1)),
         income: rec.income,
@@ -37,7 +35,7 @@ export function HomeYearHeatmap({ yearSeries, currency = 'CNY' }: Props) {
       })
     }
     return { rows, maxExpense, year }
-  }, [yearSeries, t])
+  }, [yearSeries, year, t])
 
   return (
     // overflow-visible:tooltip 通过 -translate-y-full 向上展开会越出 Card 边界,
@@ -63,9 +61,7 @@ export function HomeYearHeatmap({ yearSeries, currency = 'CNY' }: Props) {
               pct === 0
                 ? 'rgba(148,163,184,0.12)'
                 : `hsl(0 72% 60% / ${Math.max(0.18, pct).toFixed(2)})`
-            const isCurrent =
-              row.monthIndex === new Date().getMonth() &&
-              data.year === new Date().getFullYear()
+            const isCurrent = row.key === latest
             return (
               <div
                 key={row.monthIndex}

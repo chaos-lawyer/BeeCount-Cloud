@@ -12,76 +12,50 @@ import {
 } from 'recharts'
 import { Card, CardContent, CardHeader, CardTitle, useLocale, useT } from '@beecount/ui'
 
+import type { WorkspaceAnalyticsSeriesItem } from '@beecount/api-client'
 import { formatCompactTick } from '../../i18n/format'
-
-interface SeriesItem {
-  bucket: string
-  expense: number
-  income: number
-  balance: number
-}
+import { periodSeries, type Scope } from './HomeTrend'
 
 interface Props {
   children?: React.ReactNode
-  data: SeriesItem[]
+  data: WorkspaceAnalyticsSeriesItem[]
+  scope?: Scope
+  period?: string
+  startDay?: number
+  title?: string
 }
 
-// 固定取最近 N 个月。原来有 6 / 12 / 24 期切换,但 server.series 通常只
-// 返当年数据,切到 24 期没新内容,反而让用户疑惑"按钮没用",直接拿掉。
-// 12 是"完整年度"的天然窗口,看得到季节性又不拥挤。
-const TREND_WINDOW = 12
-
-/**
- * 月度收支走势 — 最近 12 期柱图,叠加净额折线,直观看出某个月是赚到了还是
- * 入不敷出。
- *
- * 数据源是后端已经聚合好的 `analyticsData.series`(YYYY-MM bucket),前端只
- * 切片 + 计算 balance(不依赖 server.balance 字段,保险用 income-expense 算)。
- */
-export function MonthlyTrendBars({ data, children }: Props) {
+export function MonthlyTrendBars({ data, children, scope = 'year', period, startDay = 1, title }: Props) {
   const t = useT()
   const { locale } = useLocale()
   const chinese = locale.startsWith('zh')
-
-  const slice = useMemo(() => {
-    const tail = data.slice(-TREND_WINDOW)
-    return tail.map((d) => ({
-      ...d,
-      balance: Number.isFinite(d.balance) ? d.balance : (d.income ?? 0) - (d.expense ?? 0),
-    }))
-  }, [data])
-
-  const fmt = (v: number) =>
-    v.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })
-
-  // 12 期 x 轴 label 直接用月份末位(MM),完整 bucket 由 tooltip 提供
-  const xTickFormatter = (bucket: string): string => {
-    const parts = bucket.split('-')
-    if (parts.length >= 2) return parts.slice(1).join('-')
-    return bucket
-  }
+  const points = useMemo(() => periodSeries(data, scope, startDay, period), [data, scope, startDay, period])
+  const defaultTitle = scope === 'month' ? t('home.periodChart.days')
+    : scope === 'all' ? t('home.periodChart.years') : t('home.trendBars.title')
+  const fmt = (v: number) => v.toLocaleString(locale, { maximumFractionDigits: 2 })
 
   return (
     <Card className="bc-panel overflow-hidden">
       <CardHeader>
-        <CardTitle className="text-base">{t('home.trendBars.title')}</CardTitle>
+        <CardTitle className="text-base">{title || defaultTitle}</CardTitle>
       </CardHeader>
       <CardContent>
-        {slice.length === 0 ? (
+        {points.length === 0 ? (
           <div className="flex h-48 items-center justify-center text-xs text-muted-foreground">
             {t('home.trendBars.empty')}
           </div>
         ) : (
-          <div className="h-56">
-            <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart data={slice} margin={{ left: 0, right: 8, top: 8, bottom: 0 }}>
+          <div className="h-56 overflow-x-auto">
+            <ResponsiveContainer width="100%" height="100%" minWidth={points.length * 10 + 68}>
+              <ComposedChart data={points} barGap={points.length > 12 ? 1 : 4} margin={{ left: 0, right: 8, top: 8, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
                 <XAxis
                   dataKey="bucket"
                   tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 11 }}
                   stroke="hsl(var(--border))"
-                  tickFormatter={xTickFormatter}
-                  interval={0}
+                  tickFormatter={key => scope === 'all' ? key : key.slice(5)}
+                  interval="preserveStartEnd"
+                  minTickGap={12}
                 />
                 <YAxis
                   tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 11 }}
@@ -126,21 +100,24 @@ export function MonthlyTrendBars({ data, children }: Props) {
                 {/* income / expense 柱子用 token 跟随用户配色偏好。balance 折线
                     用 primary 色 — 跟主题色绑定,亮暗模式都看得清。 */}
                 <Bar
+                  isAnimationActive={false}
                   dataKey="income"
                   fill="rgb(var(--income-rgb))"
                   radius={[4, 4, 0, 0]}
                 />
                 <Bar
+                  isAnimationActive={false}
                   dataKey="expense"
                   fill="rgb(var(--expense-rgb))"
                   radius={[4, 4, 0, 0]}
                 />
                 <Line
+                  isAnimationActive={false}
                   type="monotone"
                   dataKey="balance"
                   stroke="hsl(var(--primary))"
                   strokeWidth={2}
-                  dot={{ fill: 'hsl(var(--primary))', r: 3 }}
+                  dot={points.length > 12 ? false : { fill: 'hsl(var(--primary))', r: 3 }}
                   activeDot={{ r: 5 }}
                 />
               </ComposedChart>
