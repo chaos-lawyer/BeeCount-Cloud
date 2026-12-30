@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from ...models import Ledger, ReadTxProjection
 from ...schemas import WorkspaceTransactionOut
 from ._category_hierarchy import load_owner_hierarchies
-from ._settlement_rows import settlement_links
+from ._settlement_rows import transaction_links
 from ._shared import _tags_list, _to_utc, _user_info_map
 
 
@@ -52,7 +52,7 @@ def workspace_transaction_items(
     }
     category_hierarchies = load_owner_hierarchies(db, missing_category_owners)
 
-    origins, settlement_totals = settlement_links(db, rows)
+    origins, settlement_totals, account_name = transaction_links(db, rows, owner_by_ledger)
     receipt_ids = {row.sync_id for row in rows if row.settlement_origin_id}
     excess_by_id = {}
     if receipt_ids:
@@ -115,9 +115,9 @@ def workspace_transaction_items(
                 note=row.note,
                 category_name=row.category_name or (category.name if category else None),
                 category_kind=row.category_kind or (category.kind if category else None),
-                account_name=row.account_name,
-                from_account_name=row.from_account_name,
-                to_account_name=row.to_account_name,
+                account_name=account_name(row.ledger_id, row.account_sync_id, row.account_name),
+                from_account_name=account_name(row.ledger_id, row.from_account_sync_id, row.from_account_name),
+                to_account_name=account_name(row.ledger_id, row.to_account_sync_id, row.to_account_name),
                 category_id=row.category_sync_id,
                 account_id=row.account_sync_id,
                 from_account_id=row.from_account_sync_id,

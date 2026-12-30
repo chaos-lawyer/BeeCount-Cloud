@@ -304,6 +304,14 @@ def test_reimbursement_views_follow_app_push_and_keep_refunds_separate():
     assert ids("pending") == ["advance"]
 
 
+def _apply_qianji_review(client, headers, source):
+    review = {"imp": {"此轮暂缓笔数": len(source), "暂缓交易": [
+        {"钱迹原始记录": row} for row in source
+    ]}}
+    return client.post("/api/v1/import/qianji/apply", headers=headers,
+                       files={"file": ("review.json", json.dumps(review), "application/json")})
+
+
 def test_qianji_apply_posts_receipts_and_clearing_once_and_archives_zero_amount():
     client = _make_client()
     token = _login(client)
@@ -318,19 +326,11 @@ def test_qianji_apply_posts_receipts_and_clearing_once_and_archives_zero_amount(
          "asset": 2, "sourceid": "original"},
         {**base, "key": "clearing", "type": "Repayment", "money": 20, "from": 1},
     ]
-    review = {"imp": {"此轮暂缓笔数": len(source), "暂缓交易": [
-        {"钱迹原始记录": row} for row in source
-    ]}}
-
-    def apply():
-        return client.post("/api/v1/import/qianji/apply", headers=headers,
-                           files={"file": ("review.json", json.dumps(review), "application/json")})
-
-    result = apply()
+    result = _apply_qianji_review(client, headers, source)
     assert result.status_code == 200, (result.status_code, result.json())
     outcome = result.json()["ledgers"]["imp"]
     assert (outcome["created"], outcome["clearing"], outcome["history"]) == (3, 1, 1)
-    retry = apply()
+    retry = _apply_qianji_review(client, headers, source)
     assert retry.status_code == 200
     assert retry.json()["ledgers"]["imp"]["already_processed"] == 4
     assert retry.json()["ledgers"]["imp"]["new_change_id"] == outcome["new_change_id"]
@@ -346,6 +346,67 @@ def test_qianji_apply_posts_receipts_and_clearing_once_and_archives_zero_amount(
     clearing = next(row for row in accounts if row["name"] == "钱迹迁移清算")
     assert clearing["balance"] == 20
     assert clearing["exclude_from_total"] is True
+
+    # Check the actual incremental payload, independent of any read-side name lookup.
+    changes = client.get("/api/v1/sync/pull?since=0", headers=headers).json()["changes"]
+    items = {
+        row["entity_sync_id"]: row["payload"] for row in changes if row["entity_type"] == "transaction"
+    }
+    account_ids = {row["name"]: row["id"] for row in accounts}
+    for key, name in (("original", "钱迹账户-1"), ("paid", "钱迹账户-2")):
+        item = items[archived[key]["transaction_id"]]
+        assert (item["accountId"], item["accountName"]) == (account_ids[name], name)
+    transfer = items[archived["clearing"]["transaction_id"]]
+    assert (transfer["fromAccountId"], transfer["fromAccountName"]) == (account_ids["钱迹账户-1"], "钱迹账户-1")
+    assert (transfer["toAccountId"], transfer["toAccountName"]) == (clearing["id"], clearing["name"])
+
+
+def test_qianji_import_reuses_only_owner_accounts_and_tracks_renames():
+    client = _make_client()
+    token = _login(client)
+    ledger_id = _make_ledger(client, token)
+    headers = {"Authorization": f"Bearer {token}"}
+    other = _login(client, "other@test.com")
+    other_ledger = _make_ledger(client, other)
+    second = client.post("/api/v1/write/ledgers", headers=headers, json={
+        "ledger_name": "second", "currency": "CNY",
+    }).json()["entity_id"]
+
+    def create_account(owner, ledger):
+        return client.post(f"/api/v1/write/ledgers/{ledger}/accounts", headers={
+            "Authorization": f"Bearer {owner}",
+        }, json={
+            "base_change_id": 0, "name": "钱迹账户-1", "currency": "CNY", "account_type": "cash",
+        }).json()["entity_id"]
+
+    create_account(other, other_ledger)
+    account_id = create_account(token, second)
+    base = {"currency": "CNY", "date": "2026-03-01 12:00:00", "money": 25}
+    source = [
+        {**base, "key": "spent", "type": "Spend", "asset": 1},
+        {**base, "key": "moved", "type": "Transfer", "from": 2, "target": 1},
+        {**base, "key": "received", "type": "Income", "asset": 2},
+    ]
+    result = _apply_qianji_review(client, headers, source)
+    assert result.status_code == 200, result.text
+
+    def check_names(name):
+        full = client.get("/api/v1/sync/full", params={"ledger_id": ledger_id}, headers=headers)
+        snapshot = json.loads(full.json()["snapshot"]["payload"]["content"])
+        items = {row["type"]: row for row in snapshot["items"]}
+        expense, transfer, income = items["expense"], items["transfer"], items["income"]
+        assert (expense["accountId"], expense["accountName"]) == (account_id, name)
+        assert (transfer["toAccountId"], transfer["toAccountName"]) == (account_id, name)
+        assert transfer["fromAccountName"] == income["accountName"] == "钱迹账户-2"
+        assert transfer["fromAccountId"] == income["accountId"] != account_id
+
+    check_names("钱迹账户-1")
+    renamed = client.patch(f"/api/v1/write/ledgers/{second}/accounts/{account_id}", headers=headers,
+                           json={"base_change_id": 0, "name": "工资卡"})
+    assert renamed.status_code == 200, renamed.text
+    retry = _apply_qianji_review(client, headers, source)
+    assert retry.json()["ledgers"]["imp"]["already_processed"] == len(source)
+    check_names("工资卡")
 
 
 def test_linked_debt_transfers_cap_principal_and_keep_fees_separate():

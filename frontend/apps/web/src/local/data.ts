@@ -20,6 +20,17 @@ function directoryPath(kind: Kind, id?: string) {
 function budgetPath(id: string) { return '/read/ledgers/' + encodeURIComponent(id) + '/budgets' }
 function sharedPath(id: string) { return '/ledgers/' + encodeURIComponent(id) + '/shared-resources' }
 
+function missingName(name: string | null) {
+  const text = name?.trim()
+  return !text || text === '-' || text === '—'
+}
+
+function needsAccountName(row: WorkspaceTransaction) {
+  return (row.account_id && missingName(row.account_name)) ||
+    (row.from_account_id && missingName(row.from_account_name)) ||
+    (row.to_account_id && missingName(row.to_account_name))
+}
+
 export class LocalDataView {
   private records = new Map<string, Promise<WorkspaceTransaction[]>>()
   constructor(readonly db: Replica, readonly uid: string) {}
@@ -39,6 +50,34 @@ export class LocalDataView {
   }
 
   async cached<T>(path: string) { return (await this.db.get<Snapshot<T>>(path))?.value }
+
+  // 旧副本的游标可能一直不变。在查询时补名，不改 IndexedDB 中的原单或待同步操作。
+  private async withAccountNames(ledger: ReadLedger, rows: WorkspaceTransaction[]) {
+    if (!rows.some(needsAccountName)) return rows
+    const names = new Map<string, string>()
+    if (ledger.role === 'owner') {
+      const accounts = await this.cached<WorkspaceAccount[]>(directoryPath('accounts', ledger.ledger_id))
+        ?? await this.cached<WorkspaceAccount[]>(directoryPath('accounts'))
+      for (const account of accounts ?? []) {
+        if (account.created_by_user_id === this.uid && account.name) names.set(account.id, account.name)
+      }
+    } else {
+      // 加入的账本只使用该账本共享的账户，不能取登录人的同 ID 账户。
+      const bundle = await this.cached<SharedResourcesBundle>(sharedPath(ledger.ledger_id))
+      for (const account of bundle?.accounts ?? []) {
+        if (account.name) names.set(account.sync_id, account.name)
+      }
+    }
+    if (!names.size) return rows
+    const resolve = (id: string | null | undefined, name: string | null) =>
+      id && missingName(name) ? names.get(id) ?? name : name
+    return rows.map(row => needsAccountName(row) ? {
+      ...row,
+      account_name: resolve(row.account_id, row.account_name),
+      from_account_name: resolve(row.from_account_id, row.from_account_name),
+      to_account_name: resolve(row.to_account_id, row.to_account_name),
+    } : row)
+  }
 
   async warm(id: string | undefined, shared: boolean, load: (path: string) => Promise<unknown>) {
     // 账户等字典是用户维度，账本视图还带本账本统计。按账本串行，限制并发。
@@ -92,7 +131,10 @@ export class LocalDataView {
     if (!ledger && kind !== 'transactions') return
     const ready = await Promise.all(selected.map(l => this.db.checkpoint(l.ledger_id)))
     if (!ready.every(Boolean)) return
-    const groups = await Promise.all(selected.map(async l => overlay(l, this.uid, await this.rows(l.ledger_id), ops)))
+    const groups = await Promise.all(selected.map(async l => {
+      const items = overlay(l, this.uid, await this.rows(l.ledger_id), ops)
+      return kind === 'transactions' ? this.withAccountNames(l, items) : items
+    }))
     const rows = groups.length === 1 ? groups[0] : groups.flat()
     if (kind === 'ledger-counts') return localCounts(rows)
     let cats = await directory('categories')
