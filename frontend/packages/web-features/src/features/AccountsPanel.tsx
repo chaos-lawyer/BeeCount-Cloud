@@ -165,7 +165,7 @@ function MobileStyleAssets({
                     {group.subtotals.map(({ currency, value }) => (
                       <span key={currency} className="flex items-baseline gap-1.5">
                         {multiCurrency ? <span className="text-xs text-muted-foreground">{currency}</span> : null}
-                        <Amount masked={hideAmounts} value={value} size={group.subtotals.length > 1 ? 'md' : 'lg'} bold
+                        <Amount masked={hideAmounts} value={value} compact={false} size={group.subtotals.length > 1 ? 'md' : 'lg'} bold
                           tone={value < 0 ? 'negative' : 'default'} />
                       </span>
                     ))}
@@ -278,18 +278,19 @@ function HiddenAccountsSection({
         type="button"
         aria-expanded={!collapsed}
         onClick={() => setCollapsed((prev) => !prev)}
-        className="flex w-full items-center justify-between gap-3 px-5 py-3 text-left transition-colors hover:bg-muted/20"
+        className="flex w-full flex-wrap items-center justify-between gap-3 px-5 py-3 text-left transition-colors hover:bg-muted/20"
       >
         <span className="text-[13px] font-medium text-muted-foreground">
           {t('accounts.hidden.sectionTitle', { count: rows.length })}
         </span>
-        <div className="flex items-center gap-3">
+        <div className="ml-auto flex max-w-full items-center gap-3 [overflow-wrap:anywhere]">
           <div className="flex flex-col items-end gap-0.5">
             {subtotals.map(([cur, value]) => (
               <Amount
                 masked={hideAmounts}
                 key={cur}
                 value={value}
+                compact={false}
                 currency={cur}
                 showCurrency={subtotals.length > 1}
                 size="sm"
@@ -334,9 +335,10 @@ function HiddenAccountsSection({
                 <Amount
                   masked={hideAmounts}
                   value={accountBalance(row)}
+                  compact={false}
                   currency={row.currency || 'CNY'}
                   size="sm"
-                  className="text-muted-foreground"
+                  className="text-muted-foreground [overflow-wrap:anywhere]"
                 />
                 {canManage && (
                   <ResourceCardMenu
@@ -709,6 +711,7 @@ function BankCardTile({
               <Amount
                 masked={hideAmounts}
                 value={loanDisplayValue}
+                compact={false}
                 currency={currency}
                 size="xl"
                 showCurrency
@@ -772,6 +775,7 @@ function BankCardTile({
                     <Amount
                       masked={hideAmounts}
                       value={creditStatement.remainingDue}
+                      compact={false}
                       currency={currency}
                       size="xl"
                       showCurrency
@@ -845,6 +849,7 @@ function BankCardTile({
                 <Amount
                   masked={hideAmounts}
                   value={ccDisplay}
+                  compact={false}
                   currency={currency}
                   size="xl"
                   showCurrency
@@ -869,7 +874,7 @@ function BankCardTile({
                     </span>
                   </div>
                 ) : null}
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="flex flex-wrap gap-1.5">
                   <StatCell
                     hideAmounts={hideAmounts}
                     label={t('accounts.field.creditLimit')}
@@ -898,6 +903,7 @@ function BankCardTile({
                 <Amount
                   masked={hideAmounts}
                   value={ccDisplay}
+                  compact={false}
                   currency={currency}
                   size="xl"
                   showCurrency
@@ -911,6 +917,7 @@ function BankCardTile({
                 <Amount
                   masked={hideAmounts}
                   value={ccDisplay}
+                  compact={false}
                   currency={currency}
                   showCurrency={false}
                   bold
@@ -956,7 +963,7 @@ function BankCardTile({
       {(showRecord || (hasStats && !isLoan && !isCreditCard)) && (
         <div className="flex flex-wrap items-center gap-2 border-t border-border/70 pt-3">
           {hasStats && !isLoan && !isCreditCard && (
-            <div className="grid min-w-0 flex-1 basis-36 grid-cols-2 gap-2">
+            <div className="flex min-w-0 flex-1 basis-36 flex-wrap gap-2">
               <StatCell hideAmounts={hideAmounts} label={t('accounts.bankcard.income')}
                 value={row.income_total ?? 0} currency={currency} tone="income" />
               <StatCell hideAmounts={hideAmounts} label={t('accounts.bankcard.expense')}
@@ -995,14 +1002,14 @@ function StatCell({
   tone?: 'default' | 'income' | 'expense'
 }) {
   return (
-    <div className="flex min-w-0 flex-col items-start gap-0.5 [overflow-wrap:anywhere]">
+    <div className="flex max-w-full flex-1 flex-col items-start gap-0.5 break-words">
       <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
         {tone !== 'default' && (
           <span className={`size-1.5 shrink-0 rounded-full ${tone === 'income' ? 'bg-income' : 'bg-expense'}`} aria-hidden />
         )}
         {label}
       </span>
-      <Amount masked={hideAmounts} value={value} currency={currency} bold size="sm"
+      <Amount masked={hideAmounts} value={value} currency={currency} compact={false} bold size="sm"
         tone={tone === 'income' ? 'positive' : tone === 'expense' ? 'negative' : 'default'} />
     </div>
   )

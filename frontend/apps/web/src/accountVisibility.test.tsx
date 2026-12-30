@@ -74,6 +74,26 @@ describe('资产金额隐私', () => {
     expect(html).toContain('aria-expanded="true"')
   })
 
+  it('资产列表的信用卡、收支和隐藏账户小计保留完整金额和分位', () => {
+    vi.stubGlobal('window', { localStorage: { getItem: () => 'zh-CN' } })
+    const rows: WorkspaceAccount[] = [
+      { ...card, credit_limit: 83_000, balance: -10_883.79 },
+      { ...wallet, income_total: 105_234.52, expense_total: 104_723.29 },
+      { ...wallet, id: 'old', name: 'Old', balance: 23_456.78, hidden: true },
+    ]
+    const html = renderToStaticMarkup(
+      <LocaleProvider dictionaries={dictionaries}>
+        <AccountsPanel canManage form={accountDefaults()} hideCurrencyCards rows={rows}
+          creditStatements={{ card: { ...statement, remainingDue: 10_120.34 } }}
+          onFormChange={vi.fn()} onEdit={vi.fn()} onSave={vi.fn()} onReset={vi.fn()} />
+      </LocaleProvider>,
+    )
+    for (const amount of ['¥10,120.34', '83,000.00', '10,883.79', '72,116.21', '105,234.52', '104,723.29', '23,456.78']) {
+      expect(html).toContain(`>${amount}<`)
+    }
+    expect(html).not.toContain('万')
+  })
+
   it('隐藏分币种总额、构成、组小计、已隐藏账户、信用卡应还和还款金额', () => {
     const render = (hideAmounts: boolean) => renderToStaticMarkup(
       <LocaleProvider dictionaries={dictionaries}>
