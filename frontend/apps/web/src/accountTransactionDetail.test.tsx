@@ -208,7 +208,8 @@ describe('分类和标签详情的日卡与交易操作', () => {
       expect(heading).toContain('497.00')
       expect(heading).not.toMatch(/100\.00|710\.00|994\.00/)
     }
-    expect(html).toContain('USD 100.00')
+    expect(html).toContain('USD 90.00')
+    expect(html).toContain('≈ CNY 639.00')
     expect(html).toContain(dictionaries.en['detail.category.excluded'])
     expect(headers(renderCategory([split], true))[0]).not.toContain('497.00')
   })
@@ -245,7 +246,7 @@ describe('分类和标签详情的日卡与交易操作', () => {
     vi.stubGlobal('localStorage', { getItem: (key: string) => key.startsWith('beecount.hideAmounts:') ? '1' : null })
     for (const html of [renderCategory([split]), renderTag([split])]) {
       expect(html).toContain('••••••')
-      expect(html).not.toMatch(/497\.00|100\.00|710\.00/)
+      expect(html).not.toMatch(/497\.00|100\.00|710\.00|90\.00|639\.00/)
     }
   })
 

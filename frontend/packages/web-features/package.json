@@ -9,6 +9,7 @@
   "dependencies": {
     "@beecount/api-client": "workspace:*",
     "@beecount/ui": "workspace:*",
+    "decimal.js-light": "^2.5.1",
     "framer-motion": "^12.38.0",
     "html-to-image": "^1.11.13",
     "lucide-react": "^0.462.0",

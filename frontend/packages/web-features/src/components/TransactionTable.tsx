@@ -4,7 +4,7 @@ import { ArrowDown, ArrowLeftRight, ArrowUp, ArrowUpDown, Check, Ellipsis, Files
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, useLocale, useT } from '@beecount/ui'
 import type { ReadCategory, ReadTransaction } from '@beecount/api-client'
 import { formatTransactionTime } from '../lib/transactionTime'
-import { fullRefund, reimbursementAmount, settlementOriginal, settlementTitle } from '../lib/transactionSettlements'
+import { fullRefund, settlementOriginal, settlementTitle, transactionListAmounts } from '../lib/transactionSettlements'
 import { CategoryIcon } from './CategoryIcon'
 import { pendingReimbursement, TransactionAccount, transactionAmountClass } from './TransactionPresentation'
 import { canCopyTransaction } from '../lib/transactionEditor'
@@ -47,16 +47,10 @@ interface Props extends TableView {
   hideAmounts?: boolean
 }
 
-/** A grouped receipt carries the first member's ID and amount, not the aggregate. */
 function monetaryValues(row: ReadTransaction, currency: string) {
-  const members = row.reimbursement_group
   const code = row.currency_code?.toUpperCase() || currency
-  const amount = members?.length ? reimbursementAmount(members) : row.amount
-  const converted = code === currency ? amount : !members?.length ? row.native_amount :
-    members.every(member => member.native_amount != null)
-      ? members.reduce((sum, member) => sum + Math.round(member.native_amount! * 100), 0) / 100
-      : null
-  return { code, amount, converted }
+  const { amount, nativeAmount } = transactionListAmounts(row)
+  return { code, amount, converted: code === currency ? amount : nativeAmount }
 }
 
 /** Keep the server's order on ties and put pending conversions last in either direction. */
@@ -208,7 +202,7 @@ export function TransactionTable({
                 <td className="break-words text-right tabular-nums">
                   <span className={'text-[15px] font-semibold ' + color}>
                     {hideAmounts ? '••••••' : <>
-                      {row.tx_type === 'income' ? '+' : row.tx_type === 'expense' ? '−' : '⇄ '}
+                      {row.tx_type === 'transfer' ? '⇄ ' : row.tx_type === 'income' ? '+' : amount > 0 ? '−' : ''}
                       {code !== currency && code + ' '}{format(amount)}
                     </>}
                   </span>

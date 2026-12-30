@@ -80,6 +80,55 @@ function presentations(tx: WorkspaceTransaction, hideAmounts = false) {
   ]
 }
 
+describe('退款后原单的列表金额', () => {
+  const original = { ...row, amount: 85, category_name: '医疗' }
+  const refunded = (refund_minor: number) => ({
+    ...original, settlement_totals: { refund_minor, reimbursement_minor: 0 },
+  })
+
+  it('桌面、普通和紧凑列表只扣已退金额，隐藏时不显示实付和退款', () => {
+    const partial = refunded(2000)
+    for (const html of presentations(partial)) {
+      expect(html).toMatch(/>[−-]65\.00</)
+      expect(html).toContain('Refunded')
+      expect(html).not.toContain('85.00')
+    }
+    for (const html of presentations(partial, true)) {
+      expect(html).toContain('••••••')
+      expect(html).not.toMatch(/85\.00|65\.00|20\.00/)
+    }
+  })
+
+  it.each([8500, 9000])('全退或超额退款 %i 分时显示 0.00，不出现负零', minor => {
+    for (const html of presentations(refunded(minor))) {
+      expect(html).toContain('Fully refunded')
+      expect(html).toContain('>0.00<')
+      expect(html).not.toMatch(/[−-]0\.00/)
+    }
+  })
+
+  it.each([[72.35, '65.12'], [72.349, '65.11']])('折算快照 %s 先扣除退款再按分四舍五入', (native_amount, expected) => {
+    const tx = { ...refunded(100), currency_code: 'USD', amount: 10, native_amount }
+    expect(table([tx])).toContain('≈ CNY ' + expected)
+  })
+
+  it('外币按原单汇率折算实付，排序使用显示值，原始金额和汇率快照不变', () => {
+    const partial = { ...refunded(500), currency_code: 'USD', amount: 24, native_amount: 174 }
+    const list = renderToStaticMarkup(<LocaleProvider dictionaries={dictionaries}>
+      <TransactionList items={[partial]} ledgerCurrencyFor={() => 'CNY'} />
+    </LocaleProvider>)
+    for (const html of [table([partial]), list]) {
+      expect(html).toMatch(/[−-]USD 19\.00/)
+      expect(html).toContain('≈ CNY 137.75')
+      expect(html).not.toContain('174.00')
+    }
+    const middle = { ...row, id: 'middle', amount: 145 }
+    expect(orderTransactionPage([middle, partial], 'CNY', 'ascending')[0]).toBe(partial)
+    expect(partial).toMatchObject({ amount: 24, native_amount: 174 })
+    expect(table([{ ...partial, native_amount: null }])).toContain(dictionaries.en['transactions.unconverted'])
+  })
+})
+
 describe('账单颜色和账户位置', () => {
   const transfer = { ...row, tx_type: 'transfer' as const, category_name: null,
     from_account_name: 'Bank', to_account_name: 'Cash', account_name: null }

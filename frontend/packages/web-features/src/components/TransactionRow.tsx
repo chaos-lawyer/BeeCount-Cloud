@@ -6,7 +6,7 @@ import { Amount } from './Amount'
 import { TransactionAccount, transactionAmountClass } from './TransactionPresentation'
 import { ReimbursementGroupRow } from './ReimbursementGroupRow'
 import { rowTimestamp } from './TransactionDateButton'
-import { fullRefund, settlementOriginal, settlementTitle } from '../lib/transactionSettlements'
+import { fullRefund, settlementOriginal, settlementTitle, transactionListAmounts } from '../lib/transactionSettlements'
 import { CategoryIcon } from './CategoryIcon'
 import { TagChip } from './TagChip'
 import { currencySymbol } from '../lib/currencies'
@@ -115,6 +115,7 @@ export function TransactionRow({
       onOpen={onSelect ? () => onSelect(row) : undefined} />
   }
   const receiptTitle = settlementTitle(row, t)
+  const { amount, nativeAmount } = transactionListAmounts(row)
   const refund = row.tx_type === 'expense' ? row.settlement_totals?.refund_minor || 0 : 0
   const reimbursed = row.tx_type === 'expense' ? row.settlement_totals?.reimbursement_minor || 0 : 0
   const attachments = Array.isArray(row.attachments) ? row.attachments : []
@@ -124,7 +125,7 @@ export function TransactionRow({
     : row.financial_details?.settlement_kind === 'refund' ? Undo2 : receiptTitle ? ReceiptText : null
   const transferOut = Boolean(currentAccountId && row.from_account_id === currentAccountId)
   const transferIn = Boolean(currentAccountId && row.to_account_id === currentAccountId)
-  const sign = row.tx_type === 'expense' ? '-' : row.tx_type === 'income' ? '+'
+  const sign = row.tx_type === 'expense' ? (amount > 0 ? '-' : '') : row.tx_type === 'income' ? '+'
     : transferOut !== transferIn ? (transferOut ? '-' : '+') : ''
   const currency = row.currency_code?.toUpperCase() || ledgerCurrency
   const isForeignCurrency = ledgerCurrency
@@ -295,12 +296,12 @@ export function TransactionRow({
         {/* 右上:hover 动作 + 金额 — self-start 钉顶 */}
         <div className="flex min-w-0 items-center justify-end gap-2 self-start text-right">
           {!stackActions && actions}
-          <span className={`min-w-0 break-words font-mono tabular-nums font-bold ${amountClass} ${isCompact || (!hideAmounts && row.amount >= 1e9) ? 'text-sm' : 'text-base'}`}>
+          <span className={`min-w-0 break-words font-mono tabular-nums font-bold ${amountClass} ${isCompact || (!hideAmounts && amount >= 1e9) ? 'text-sm' : 'text-base'}`}>
             {hideAmounts ? '••••••' : <>
             {sign}
             {/* 外币显示其币种符号(JP¥/US$…,与本位币一眼区分);本位币维持纯数字 */}
             {ledgerCurrency ? `${currency} ` : isForeignCurrency ? currencySymbol(currency!) : ''}
-            {row.amount.toLocaleString('zh-CN', {
+            {amount.toLocaleString('zh-CN', {
               minimumFractionDigits: 2,
               maximumFractionDigits: 2
             })}</>}
@@ -375,16 +376,16 @@ export function TransactionRow({
         {/* 右下:账户跟随金额，折算信息和行内操作独立换行。 */}
         <div className="mt-1 flex min-w-0 flex-col items-end gap-1 self-start break-words text-right">
           <TransactionAccount row={row} compact={isCompact} />
-          {hideAmounts ? null : isForeignCurrency && row.native_amount == null ? (
+          {hideAmounts ? null : isForeignCurrency && nativeAmount == null ? (
             <span className="text-xs text-amber-700 dark:text-amber-300">{t('transactions.unconverted')}</span>
-          ) : isForeignCurrency ? (
+          ) : isForeignCurrency && nativeAmount != null ? (
             <span
               className={`font-mono tabular-nums text-muted-foreground ${
                 isCompact ? 'text-[11px]' : 'text-xs'
               }`}
               title={t('transactions.convertedToBase')}
             >
-              ≈{ledgerCurrency ? ` ${ledgerCurrency} ` : ''}{(row.native_amount as number).toLocaleString('zh-CN', {
+              ≈{ledgerCurrency ? ` ${ledgerCurrency} ` : ''}{nativeAmount.toLocaleString('zh-CN', {
                 minimumFractionDigits: 2,
                 maximumFractionDigits: 2
               })}
