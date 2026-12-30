@@ -29,6 +29,7 @@ interface Props extends ComponentProps<typeof OverviewPeriodPicker> {
   toggleAmounts?: () => void
   organize?: () => void
   sidePanel?: ReactNode
+  onAddForDate?: (day: string) => void
 }
 
 function Metric({ title, value, note }: {title: ReactNode; value: ReactNode; note?: ReactNode}) {
@@ -42,7 +43,7 @@ function Metric({ title, value, note }: {title: ReactNode; value: ReactNode; not
 export function HomeHero({
   scope, period, latest, onChange, current, caption, placeholder, currency, startDay, elapsed,
   summary, series = [], lastMonthSeries, ledgerCounts, budgets, budgetUsageById,
-  hidden = false, toggleAmounts, organize, sidePanel,
+  hidden = false, toggleAmounts, organize, sidePanel, onAddForDate,
 }: Props) {
   const t = useT()
   const scopeLabel = t((current ? 'home.scope.' : 'home.period.') + scope)
@@ -109,7 +110,8 @@ export function HomeHero({
                 : duration != null ? t('home.ux.used', {n: duration.toLocaleString()}) : '—'} />}
       </dl>
       <div className={`grid gap-4 ${sidePanel ? 'lg:grid-cols-[minmax(0,1.65fr)_minmax(370px,1fr)]' : ''}`}>
-        <HomeTrend placeholder={placeholder} period={period} series={series} previous={lastMonthSeries} hidden={hidden} scope={scope} startDay={startDay} />
+        <HomeTrend placeholder={placeholder} period={period} series={series} previous={lastMonthSeries}
+          hidden={hidden} scope={scope} startDay={startDay} onAddForDate={onAddForDate} />
         {sidePanel}
       </div>
     </>

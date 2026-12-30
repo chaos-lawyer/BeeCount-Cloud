@@ -15,6 +15,18 @@ const pad = (n: number) => String(n).padStart(2, '0')
  */
 export const TRANSACTION_TIME_MIN_LOCAL = '2000-01-01T00:00:00'
 
+/** 日历与交易列表共用本地自然日。今天取当前时刻，补记历史沿用日历的正午。 */
+export function transactionTimeForDay(day: string, now = new Date()): string | undefined {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day < TRANSACTION_TIME_MIN_LOCAL.slice(0, 10)) return
+  const today = formatTransactionTime(now.toISOString(), 'date')
+  if (day > today) return
+  if (day === today) return now.toISOString()
+  const noon = new Date(day + 'T12:00:00')
+  // Date 可能把不存在的日期（如平年 2 月 29 日）自动顺延到下月。
+  if (Number.isNaN(noon.getTime()) || formatTransactionTime(noon.toISOString(), 'date') !== day) return
+  return noon.toISOString()
+}
+
 /**
  * 把后端 ISO 时间(可能带 Z / 毫秒 / 时区 offset)转成 `<input type="datetime-local">`
  * 期望的 `YYYY-MM-DDTHH:mm:ss` 字符串。用本地时区展示,避免用户看到的时间跟记录

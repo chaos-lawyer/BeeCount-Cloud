@@ -8,7 +8,7 @@ import { HomeHabitStats } from './HomeHabitStats'
 import { HomeHero } from './HomeHero'
 import { HomeMonthCategoryDonut } from './HomeMonthCategoryDonut'
 import { HomeTopTags } from './HomeTopTags'
-import { cumulativeTrend, HomeTrend, periodSeries } from './HomeTrend'
+import { cumulativeTrend, dayAxisTick, HomeTrend, periodSeries } from './HomeTrend'
 import { HomeYearHeatmap } from './HomeYearHeatmap'
 import { MonthlyTrendBars } from './MonthlyTrendBars'
 import { TopCategoriesList } from './TopCategoriesList'
@@ -58,6 +58,25 @@ describe('所选账期的趋势和分类', () => {
     expect(html).toContain('overflow-x-auto overflow-y-hidden')
     expect(html).toContain('recharts-responsive-container overflow-hidden')
     expect(html).toContain('min-width:378px')
+  })
+
+  it('两张日趋势图保留跨年账期内空白日的完整记账日期，月份、年份和只读轴不提供入口', () => {
+    const days = periodSeries([entry('2024-12-25', 1)], 'month', 25, '2024-12', now)
+    const add = vi.fn()
+    for (const compact of [false, true]) {
+      const tick = dayAxisTick('month', add, compact)!
+      const renderDay = (value: string) => render(<svg>{tick({
+        x: 120, y: 180, payload: { value, coordinate: 120, index: 7 },
+      })}</svg>)
+      const label = renderDay(days[7].bucket)
+      expect(label).toContain('<button')
+      expect(label).toContain('2025-01-01')
+      expect(label).toContain('>01-01<')
+      expect(renderDay('2999-01-01')).not.toContain('<button')
+    }
+    expect(dayAxisTick('month')).toBeUndefined()
+    expect(dayAxisTick('year', add)).toBeUndefined()
+    expect(dayAxisTick('all', add)).toBeUndefined()
   })
 
   it('按账期年而非自然日补齐月份，并剔除其他年份', () => {

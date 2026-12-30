@@ -6,7 +6,7 @@ import {
   type WorkspaceAnalytics,
   type WorkspaceTransaction,
 } from '@beecount/api-client'
-import { TransactionRow } from '@beecount/web-features'
+import { TransactionDateButton, TransactionRow, transactionTimeForDay } from '@beecount/web-features'
 import { Button, Card, CardContent, useLocale, useT } from '@beecount/ui'
 import { ChevronLeft, ChevronRight, Info, Plus, Sparkles } from 'lucide-react'
 
@@ -18,7 +18,7 @@ import { useShowTransactionTime } from '../../hooks/useShowTransactionTime'
 import {
   aggregateByDay, calendarDayStatus, loadCalendarDay, selectedInMonth, signedAmount, type DayBucket,
 } from '../../lib/calendar'
-import { dispatchOpenDetailTx, dispatchOpenNewTx } from '../../lib/txDialogEvents'
+import { addTransactionForDate, dispatchOpenDetailTx } from '../../lib/txDialogEvents'
 
 // ============================================================================
 // 日历视图 — 见 .docs/web-calendar-view-design.md
@@ -114,7 +114,7 @@ export function CalendarPage() {
   const t = useT()
   const { token, profileMe } = useAuth()
   const showTransactionTime = useShowTransactionTime()
-  const { activeLedgerId, currency } = useLedgers()
+  const { activeLedgerId, currentLedger, currency } = useLedgers()
   const [searchParams, setSearchParams] = useSearchParams()
 
   // ====== 状态:focusedMonth / selectedDate(URL state 同步)======
@@ -241,30 +241,23 @@ export function CalendarPage() {
     setSelectedDate(today)
   }, [])
 
-  // ====== 加 tx 入口 ======
-  // GlobalEditDialogs 在 AppShell 顶层全局监听,日历页直接派发新建事件即可,
-  // 不离开当前页。happened_at 预填为选中日 12:00 本地时间(比 00:00 更友好,
-  // 不会落在"夜里 12 点"歧义点)。
-  const handleAddTxOnSelectedDay = useCallback(() => {
-    if (!selectedDate) return
-    const [y, m, d] = selectedDate.split('-').map(Number)
-    const happenedAt = new Date(y, m - 1, d, 12, 0, 0).toISOString()
-    dispatchOpenNewTx({ happenedAt, ledgerId: activeLedgerId || undefined })
-  }, [selectedDate, activeLedgerId])
+  const onAddForDate = useMemo(() => addTransactionForDate(currentLedger), [currentLedger])
+  const canAddSelected = !!onAddForDate && !!transactionTimeForDay(selectedDate)
 
   // ====== 键盘导航 ======
   // ↑↓←→ 天/周移动,跨月自动切 focusedMonth;N 新增,T 今天,⌘[ ⌘] 翻月。
   // 焦点在 input/textarea 时不触发(用户可能在某个对话框内输入数字)。
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null
-      if (target) {
+      const target = e.target
+      if (target instanceof HTMLElement) {
         const tag = target.tagName
         if (
           tag === 'INPUT' ||
           tag === 'TEXTAREA' ||
           tag === 'SELECT' ||
-          target.isContentEditable
+          target.isContentEditable ||
+          target.closest('[role="dialog"]')
         ) {
           return
         }
@@ -309,15 +302,16 @@ export function CalendarPage() {
           break
         case 'n':
         case 'N':
+          if (!canAddSelected || e.repeat) return
           e.preventDefault()
-          handleAddTxOnSelectedDay()
+          onAddForDate(selectedDate)
           break
       }
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedDate, focusedMonth, activeLedgerId])
+  }, [selectedDate, focusedMonth, onAddForDate, canAddSelected])
 
   function shiftSelectedDate(deltaDays: number) {
     if (!selectedDate) {
@@ -405,11 +399,14 @@ export function CalendarPage() {
             />
             {t('calendar.legend.expense')}
           </span>
+          {onAddForDate && transactionTimeForDay(grid.dateKeys[0]) && (
+            <span>{t('calendar.legend.dateAction')}</span>
+          )}
         </div>
         <div className="hidden items-center gap-1 md:inline-flex">
           {t('calendar.legend.shortcuts')}
           <Kbd>↑↓←→</Kbd>
-          <Kbd>N</Kbd>
+          {canAddSelected && <Kbd>N</Kbd>}
           <Kbd>T</Kbd>
         </div>
       </div>
@@ -417,7 +414,7 @@ export function CalendarPage() {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
         {/* 月历主体 */}
         <Card className="bc-panel overflow-hidden">
-          <CardContent className="relative p-4">
+          <CardContent className="p-4">
             {monthStatus === 'error' && (
               <LoadError message={t(monthData ? 'calendar.monthStale' : 'calendar.monthFailed')} retry={loadMonth} />
             )}
@@ -444,6 +441,7 @@ export function CalendarPage() {
                   isSelected={dateKey === selectedDate}
                   monthMaxAbsNet={monthMaxAbsNet}
                   currency={currency}
+                  onAddForDate={onAddForDate}
                   onSelect={() => {
                     setSelectedDate(dateKey)
                     if (!isSameMonth(dateKey, focusedMonth)) {
@@ -454,24 +452,22 @@ export function CalendarPage() {
               ))}
             </div>
 
-            {/* 月度空态:覆盖在 grid 上方,引导用户记第一笔 */}
-            {monthIsEmpty && (
-              <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4">
-                <div className="pointer-events-auto flex max-w-[260px] flex-col items-center gap-2 rounded-xl border border-border/60 bg-card/95 p-4 text-center shadow-lg backdrop-blur">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-full bg-primary/10 text-primary">
-                    <Sparkles className="h-5 w-5" />
-                  </div>
+            {/* 空态放在网格下方，保证没有交易的月份也能直接点击每一天。 */}
+            {monthIsEmpty && canAddSelected && (
+              <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl bg-muted/30 p-3">
+                <Sparkles className="h-5 w-5 text-primary" aria-hidden />
+                <div className="min-w-[10rem] flex-1">
                   <p className="text-sm font-medium text-foreground">
                     {t('calendar.empty.monthTitle')}
                   </p>
                   <p className="text-[11px] leading-relaxed text-muted-foreground">
                     {t('calendar.empty.monthHint')}
                   </p>
-                  <Button size="sm" onClick={handleAddTxOnSelectedDay}>
-                    <Plus className="mr-1 h-3.5 w-3.5" />
-                    {t('calendar.empty.monthCta')}
-                  </Button>
                 </div>
+                <Button size="sm" onClick={() => onAddForDate(selectedDate)}>
+                  <Plus className="mr-1 h-3.5 w-3.5" />
+                  {t('calendar.empty.monthCta')}
+                </Button>
               </div>
             )}
           </CardContent>
@@ -486,12 +482,13 @@ export function CalendarPage() {
               currency={currency}
               ready={ready}
               rows={dayTxs}
-              onAdd={handleAddTxOnSelectedDay}
+              onAddForDate={onAddForDate}
             />
             {dayStatus === 'error' ? (
               <LoadError message={t('calendar.dayFailed')} retry={loadDay} />
             ) : (
               <DayTxList txs={dayTxs} loading={dayStatus === 'loading'} currency={currency}
+                onAddForDate={onAddForDate}
                 showTransactionTime={showTransactionTime}
                 noteDisplayMode={profileMe?.appearance?.note_display_mode ?? 'category'} />
             )}
@@ -534,6 +531,7 @@ type DayCellProps = {
   monthMaxAbsNet: number
   currency: string
   onSelect: () => void
+  onAddForDate?: (day: string) => void
 }
 
 export function DayCell({
@@ -545,6 +543,7 @@ export function DayCell({
   monthMaxAbsNet,
   currency,
   onSelect,
+  onAddForDate,
 }: DayCellProps) {
   const t = useT()
   const { locale } = useLocale()
@@ -587,12 +586,10 @@ export function DayCell({
     : {}
 
   return (
-    <button
-      type="button"
-      onClick={onSelect}
+    <div
       style={cellStyle}
       className={[
-        'group relative flex min-h-[76px] flex-col items-stretch overflow-hidden rounded-lg border px-0.5 py-2 text-left sm:px-2 transition-all duration-200',
+        'relative flex min-h-[76px] flex-col items-stretch overflow-hidden rounded-lg border px-0.5 py-2 text-left sm:px-2 transition-all duration-200',
         isSelected
           ? 'scale-[1.03] border-primary shadow-md ring-2 ring-primary/30'
           : 'border-border/50 hover:scale-[1.01] hover:border-foreground/40 hover:shadow-sm',
@@ -601,24 +598,34 @@ export function DayCell({
         // 周末柔和底色(仅对无交易日生效;有交易的格子优先 tint 色)
         !bucket && isWeekend && inFocusedMonth ? 'bg-muted/30' : '',
       ].join(' ')}
-      aria-label={label}
-      aria-pressed={isSelected}
-      title={label}
     >
-      {/* 日期数字 + 角标 */}
-      <div className="flex items-center justify-between">
-        <span
+      {/* 查看和记账是并列操作。只有可记账的日期数字拦截整格的选日点击。 */}
+      <button
+        type="button"
+        className="absolute inset-0 rounded-lg focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
+        onClick={onSelect}
+        aria-label={label}
+        aria-pressed={isSelected}
+        title={label}
+      />
+      <div className="pointer-events-none flex items-center justify-between [&>button]:pointer-events-auto">
+        <TransactionDateButton
+          day={dateKey}
+          onAddForDate={onAddForDate && ((day) => {
+            onSelect()
+            onAddForDate(day)
+          })}
           className={[
-            'inline-flex h-6 min-w-[1.5rem] items-center justify-center text-xs font-semibold tabular-nums',
+            'relative inline-flex h-6 min-w-[1.5rem] items-center justify-center text-xs font-semibold tabular-nums',
             isToday
-              ? 'rounded-full bg-primary px-1.5 text-primary-foreground shadow-sm ring-2 ring-primary/20'
+              ? 'rounded-full bg-primary px-1.5 text-primary-foreground shadow-sm ring-2 ring-primary/20 hover:!text-primary-foreground'
               : isWeekend && inFocusedMonth
                 ? 'text-foreground/70'
                 : 'text-foreground/90',
           ].join(' ')}
         >
           {dayNum}
-        </span>
+        </TransactionDateButton>
         {bucket && (bucket.pending ? (
           <span aria-hidden className="text-xs font-bold text-amber-700 dark:text-amber-300">?</span>
         ) : (
@@ -627,7 +634,7 @@ export function DayCell({
         ))}
       </div>
       {bucket && (
-        <div className="mt-auto truncate pt-1 text-[10px] font-semibold tabular-nums sm:text-[11px]">
+        <div className="pointer-events-none mt-auto truncate pt-1 text-[10px] font-semibold tabular-nums sm:text-[11px]">
           {bucket.pending && !bucket.income && !bucket.expense ? (
             <span className="text-amber-700 dark:text-amber-300">{t('transactions.unconverted')}</span>
           ) : (
@@ -638,7 +645,7 @@ export function DayCell({
           )}
         </div>
       )}
-    </button>
+    </div>
   )
 }
 
@@ -665,10 +672,10 @@ type DayDetailHeaderProps = {
   currency: string
   rows: WorkspaceTransaction[]
   ready: boolean
-  onAdd: () => void
+  onAddForDate?: (day: string) => void
 }
 
-export function DayDetailHeader({ dateKey, bucket, currency, rows, ready, onAdd }: DayDetailHeaderProps) {
+export function DayDetailHeader({ dateKey, bucket, currency, rows, ready, onAddForDate }: DayDetailHeaderProps) {
   const status = calendarDayStatus(rows, bucket)
   const count = bucket?.txCount ?? rows.reduce((sum, tx) => sum + (tx.reimbursement_group?.length || 1), 0)
   const t = useT()
@@ -697,16 +704,18 @@ export function DayDetailHeader({ dateKey, bucket, currency, rows, ready, onAdd 
       {/* Hero:日期 + 净值大字 */}
       <div className="relative px-5 pb-4 pt-5" style={heroBgStyle}>
         <div className="flex items-start justify-between gap-3">
-          <div>
-            <div className="text-3xl font-bold leading-none tracking-tight tabular-nums">
+          <TransactionDateButton day={dateKey} onAddForDate={onAddForDate} className="text-left">
+            <span className="block text-3xl font-bold leading-none tracking-tight tabular-nums">
               {dateBig}
-            </div>
-            <div className="mt-1 text-[11px] text-muted-foreground">{dateSub}</div>
-          </div>
-          <Button size="sm" onClick={onAdd} className="shrink-0">
-            <Plus className="mr-1 h-3.5 w-3.5" />
-            {t('calendar.addTx')}
-          </Button>
+            </span>
+            <span className="mt-1 block text-[11px] text-muted-foreground">{dateSub}</span>
+          </TransactionDateButton>
+          {onAddForDate && transactionTimeForDay(dateKey) && (
+            <Button size="sm" onClick={() => onAddForDate(dateKey)} className="shrink-0">
+              <Plus className="mr-1 h-3.5 w-3.5" />
+              {t('calendar.addTx')}
+            </Button>
+          )}
         </div>
 
         {count > 0 && (
@@ -763,9 +772,10 @@ type DayTxListProps = {
   currency: string
   noteDisplayMode?: 'category' | 'note'
   showTransactionTime?: boolean
+  onAddForDate?: (day: string) => void
 }
 
-export function DayTxList({ txs, loading, currency, noteDisplayMode, showTransactionTime }: DayTxListProps) {
+export function DayTxList({ txs, loading, currency, noteDisplayMode, showTransactionTime, onAddForDate }: DayTxListProps) {
   if (loading) {
     return (
       <div className="space-y-2 px-5 py-4">
@@ -784,6 +794,7 @@ export function DayTxList({ txs, loading, currency, noteDisplayMode, showTransac
         <li key={tx.id}>
           <TransactionRow row={tx} variant="compact" ledgerCurrency={currency}
             noteDisplayMode={noteDisplayMode} showTransactionTime={showTransactionTime}
+            onAddForDate={onAddForDate}
             onSelect={() => dispatchOpenDetailTx(tx)} />
         </li>
       ))}

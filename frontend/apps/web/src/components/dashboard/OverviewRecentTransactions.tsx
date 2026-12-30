@@ -10,7 +10,7 @@ import { useAuth } from '../../context/AuthContext'
 import { usePageCache } from '../../context/PageDataCacheContext'
 import { useSyncRefresh } from '../../context/SyncSocketContext'
 import { useShowTransactionTime } from '../../hooks/useShowTransactionTime'
-import { dispatchOpenDetailTx } from '../../lib/txDialogEvents'
+import { addTransactionForDate, dispatchOpenDetailTx } from '../../lib/txDialogEvents'
 
 const limit = 5
 
@@ -45,6 +45,7 @@ export function OverviewRecentTransactions({ledger, categories, hidden}: {
   const shared = {
     categories, iconPreviewUrlByFileId: previewMap, showTransactionTime,
     currentUserId: sessionUserId, showCreator: !!ledger.is_shared, hideAmounts: hidden,
+    onAddForDate: addTransactionForDate(ledger),
     onSelect: (tx: ReadTransaction) => {
       const transaction = rows?.find(item => item.id === tx.id)
       if (transaction) dispatchOpenDetailTx(transaction)

@@ -24,7 +24,7 @@ import {
 type Panel =
   | { kind: 'bind' | 'summary' | 'reference' | 'ledger' | 'bulk' }
   | { kind: 'result'; line: StatementLine }
-  | { kind: 'decision'; line: StatementLine; initial: 'existing' | 'create' | 'ignore' }
+  | { kind: 'decision'; line: StatementLine; initial: 'existing' | 'create' | 'ignore'; initialDate?: string }
   | { kind: 'preview'; preview: StatementPreview; ids: string[]; key: string; version: number }
 
 export function Review({ initial, back }: { initial: StatementDetail; back: () => void }) {
@@ -271,7 +271,12 @@ export function Review({ initial, back }: { initial: StatementDetail; back: () =
             <span>{t(tab === 'processed' ? 'recon.receipt' : 'recon.record')}</span>
             <span>{t('recon.state')}</span><span className="text-right">{t('recon.operation')}</span>
           </div>
+          {/* 对账日期走原有新增草稿、查重和预览流程，避免直接写入一笔未关联的交易。 */}
           {visible.map(line => <ReviewRow line={line} table={table} dateField={dates.field} key={line.id} blocked={blocked}
+            onAddForDate={ledger && !unbound ? initialDate => {
+              setError('')
+              show({ kind: 'decision', line, initial: 'create', initialDate })
+            } : undefined}
             select={mode => choose(line, mode)} flush={() => { void flush() }}
             note={value => change({ [line.id]: { ...line.draft, draft_note: value === line.note ? null : value } }, true)}/>)}
         </> : <div className="space-y-3 border-t p-10 text-center text-muted-foreground">
@@ -336,7 +341,7 @@ export function Review({ initial, back }: { initial: StatementDetail; back: () =
     }}/>}
     {panel?.kind === 'bulk' && <BulkDialog {...modal} lines={bulk} table={table} submit={changes => change(changes)}/>}
     {panel?.kind === 'decision' && <DecisionDialog data={data} {...modal} line={panel.line}
-      initial={panel.initial} submit={draft => change({ [panel.line.id]: draft }, false,
+      initial={panel.initial} initialDate={panel.initialDate} submit={draft => change({ [panel.line.id]: draft }, false,
         draft.action === 'create' && (draft.draft_note ?? null) !== (panel.line.draft?.draft_note ?? null) ? [panel.line.id] : [])}/>}
     {panel?.kind === 'preview' && <PreviewDialog {...modal} data={data} preview={panel.preview} submit={commit}/>}
   </>

@@ -41,6 +41,7 @@ interface Props {
   onClickTag?: (tagName: string) => void
   /** 行整体点击 → 打开详情弹窗。透传给 TransactionRow。 */
   onSelect?: (row: ReadTransaction) => void
+  onAddForDate?: (day: string) => void
   /** 外层列表 wrapper className，比如弹窗里加 max-h + overflow-y-auto。 */
   className?: string
   emptyTitle?: string
@@ -96,6 +97,7 @@ export function TransactionList({
   resolveAttachmentPreviewUrl,
   onClickTag,
   onSelect,
+  onAddForDate,
   className,
   emptyTitle,
   emptyDescription,
@@ -161,6 +163,7 @@ export function TransactionList({
             onPreviewAttachment={onPreviewAttachment}
             onClickTag={onClickTag}
             onSelect={onSelect}
+            onAddForDate={onAddForDate}
             selectionMode={selectionMode}
             selected={selectedIds?.has(row.id) ?? false}
             onToggleSelect={onToggleSelect}
@@ -196,6 +199,7 @@ export function TransactionList({
       ) : (
         dayCards ? (
           <TransactionDayCards items={items} options={dayCards} ledgerCurrencyFor={ledgerCurrencyFor} hideAmounts={hideAmounts}
+            onAddForDate={selectionMode ? undefined : onAddForDate}
             hasMore={hasMore} renderRows={renderRows} />
         ) : renderRows(items)
       )}

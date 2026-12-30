@@ -51,6 +51,7 @@ type AccountWithStats = ReadAccount & {
 }
 
 interface Props {
+  onAddForDate?: (day: string) => void
   account: AccountWithStats | null
   onNewTransaction?: () => void
   scope: DetailScope
@@ -94,6 +95,7 @@ export function AccountDetailDialog({
   onSetupCreditDates,
   onClose,
   onLoadMore,
+  onAddForDate,
   onPreviewAttachment,
   resolveAttachmentPreviewUrl,
 }: Props) {
@@ -154,6 +156,7 @@ export function AccountDetailDialog({
               <CreditCardStatementHero
                 account={account}
                 masked={masked}
+                onAddForDate={onAddForDate}
                 statement={creditStatement}
                 statementLoading={creditStatementLoading}
                 statementError={creditStatementError}
@@ -184,6 +187,7 @@ export function AccountDetailDialog({
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto bg-background">
               <TransactionList
+                onAddForDate={onAddForDate}
                 dayCards={{ currency: account.currency }}
                 items={transactions}
                 tags={tags}
@@ -213,6 +217,7 @@ export function AccountDetailDialog({
 }
 
 function CreditCardStatementHero({
+  onAddForDate,
   masked,
   account,
   statement,
@@ -226,6 +231,7 @@ function CreditCardStatementHero({
 }: {
   masked: boolean
   account: AccountWithStats
+  onAddForDate?: (day: string) => void
   statement: CreditCardStatement | null
   statementLoading: boolean
   statementError: boolean
@@ -376,7 +382,7 @@ function CreditCardStatementHero({
         {statement.excessPayment > 0 && <p className="mt-1 text-xs text-muted-foreground">
           {t('accounts.credit.allocation.excess', { amount: fmtAmount(statement.excessPayment) })} {currency}
         </p>}
-        {!masked && <CreditPayments statement={statement} currency={currency} refresh={onRetry} />}
+        {!masked && <CreditPayments onAddForDate={onAddForDate} statement={statement} currency={currency} refresh={onRetry} />}
         {subtitleParts.length > 0 ? (
           <div className="mt-0.5 text-xs text-muted-foreground">
             {subtitleParts.join(' · ')}

@@ -22,6 +22,7 @@ interface TagStats {
 }
 
 interface Props {
+  onAddForDate?: (day: string) => void
   tag: ReadTag | null
   currency: string
   ledgers: ReadLedger[]
@@ -54,6 +55,7 @@ export function TagDetailDialog({
   tagStatsById,
   onClose,
   onLoadMore,
+  onAddForDate,
   onPreviewAttachment,
   resolveAttachmentPreviewUrl,
 }: Props) {
@@ -105,6 +107,7 @@ export function TagDetailDialog({
 
             <div className="min-h-0 flex-1 overflow-y-auto bg-background">
               <TransactionList
+                onAddForDate={onAddForDate}
                 items={transactions}
                 dayCards={{ currency }}
                 ledgerCurrencyFor={row => ledgerCurrencies.get(row.ledger_id ?? '') ?? currency}

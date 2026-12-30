@@ -1584,6 +1584,7 @@ const zhTW = {
   'calendar.legend.title': '色塊越深 · 當天金額越大',
   'calendar.legend.income': '當天進帳多',
   'calendar.legend.expense': '當天花得多',
+  'calendar.legend.dateAction': '點日期數字記帳，點格內其他位置查看明細',
   'calendar.legend.shortcuts': '快捷鍵',
 
   'twofa.title': '二次驗證',
@@ -1769,6 +1770,7 @@ const zhTW = {
   txFlagExcludedTag: '不計收支',
   txFlagBudgetExcludedTag: '不計預算',
   'transactions.dictionary.loading': '正在載入可選資料...',
+  'transactions.addForDate': '在 {date} 記一筆',
   'transactions.button.saveNext': '再記一筆',
   'transactions.editor.noAccounts': '目前幣別沒有可選帳戶',
   'transactions.notice.savedRefreshFailed': '帳單已儲存，清單更新失敗，請重新整理頁面查看。',

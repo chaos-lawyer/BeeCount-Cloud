@@ -47,7 +47,10 @@ import {
   dispatchOpenSharedJoin,
   dispatchOpenSharedManage,
 } from '../lib/sharedLedgerEvents'
-import { currentMonthRange, reimbursementAmount, settlementTitle, transactionAmountClass, yearRange } from '@beecount/web-features'
+import {
+  currentMonthRange, formatTransactionTime, reimbursementAmount, settlementTitle, transactionAmountClass,
+  TransactionDateButton, transactionTimeForDay, yearRange,
+} from '@beecount/web-features'
 import { useLocale, useT, useTheme, useToast } from '@beecount/ui'
 import { useAmountVisibility } from './AmountVisibility'
 import { VoiceInputButton } from './cmdk-ai/VoiceInputButton'
@@ -56,6 +59,7 @@ import { useAuth } from '../context/AuthContext'
 import { useLedgers } from '../context/LedgersContext'
 import { localizeError } from '../i18n/errors'
 import {
+  addTransactionForDate,
   dispatchOpenDetailAccount,
   dispatchOpenDetailCategory,
   dispatchOpenDetailTag,
@@ -519,20 +523,38 @@ export function CommandPalette({ open, onClose, onOpenAnnualReport }: CommandPal
           {/* === 2. 搜索结果(命中时优先展示) === */}
           {results.transactions.length > 0 && (
             <Group heading={t('cmdk.group.transactions')}>
-              {results.transactions.slice(0, 5).map((tx) => (
-                <Item
-                  key={JSON.stringify([tx.ledger_id, tx.id])}
-                  value={JSON.stringify([tx.ledger_id, tx.id])}
+              {results.transactions.slice(0, 5).map((tx) => {
+                const key = JSON.stringify([tx.ledger_id, tx.id])
+                const day = formatTransactionTime(tx.happened_at, 'date')
+                const date = formatDate(tx.happened_at)
+                const add = addTransactionForDate(ledgers.find(l => l.ledger_id === tx.ledger_id))
+                const canAdd = add && transactionTimeForDay(day)
+                const item = <Item key={key} value={key}
                   icon={<Receipt className="h-4 w-4" />}
                   label={settlementTitle(tx, t) || tx.note || tx.category_name || t('cmdk.transaction.untitled')}
-                  hint={hideAmounts ? `•••••• · ${formatDate(tx.happened_at)}`
-                    : <><span className={`${transactionAmountClass(tx)} group-aria-selected:text-accent-foreground`}>
-                        {tx.tx_type === 'expense' ? '−' : tx.tx_type === 'income' ? '+' : ''}
-                        {formatAmount(tx.reimbursement_group?.length ? reimbursementAmount(tx.reimbursement_group) : tx.amount)}
-                      </span> · {formatDate(tx.happened_at)}</>}
+                  hint={<>
+                    {hideAmounts ? '••••••' : <span className={`${transactionAmountClass(tx)} group-aria-selected:text-accent-foreground`}>
+                      {tx.tx_type === 'expense' ? '−' : tx.tx_type === 'income' ? '+' : ''}
+                      {formatAmount(tx.reimbursement_group?.length ? reimbursementAmount(tx.reimbursement_group) : tx.amount)}
+                    </span>}
+                    <span className={canAdd ? 'sr-only' : undefined}> · {date}</span>
+                  </>}
                   onSelect={() => handleSelectTransaction(tx)}
                 />
-              ))}
+                if (!canAdd) return item
+                // Keep the shortcut outside the cmdk option. Enter on the date must not select the result too.
+                return <div key={key} className="flex items-center rounded-lg has-[[aria-selected=true]]:bg-accent [&>[cmdk-item]]:min-w-0 [&>[cmdk-item]]:flex-1">
+                  {item}
+                  <span className="text-[11px] text-muted-foreground" onKeyDown={event => {
+                    if (event.key === 'Enter') event.stopPropagation()
+                  }}>
+                    <TransactionDateButton day={day} className="min-h-8 px-2"
+                      onAddForDate={value => { onClose(); add(value) }}>
+                      {date}
+                    </TransactionDateButton>
+                  </span>
+                </div>
+              })}
             </Group>
           )}
 

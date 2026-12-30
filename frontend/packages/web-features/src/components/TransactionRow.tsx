@@ -5,6 +5,7 @@ import { useT } from '@beecount/ui'
 import { Amount } from './Amount'
 import { TransactionAccount, transactionAmountClass } from './TransactionPresentation'
 import { ReimbursementGroupRow } from './ReimbursementGroupRow'
+import { rowTimestamp } from './TransactionDateButton'
 import { fullRefund, settlementOriginal, settlementTitle } from '../lib/transactionSettlements'
 import { CategoryIcon } from './CategoryIcon'
 import { TagChip } from './TagChip'
@@ -46,6 +47,7 @@ type CommonProps = {
   /** 行整体点击(空白处)→ 打开详情弹窗。Edit / Delete / Tag / Attachment
    *  按钮已 stopPropagation,不会触发本回调。 */
   onSelect?: (row: ReadTransaction) => void
+  onAddForDate?: (day: string) => void
   /** 额外的 className，外层可以加边距 / 分隔线。 */
   className?: string
   /** 批量选择模式 —— 行首渲染 checkbox,点行整体切换选中状态而不是 onSelect。 */
@@ -88,6 +90,7 @@ export function TransactionRow({
   onPreviewAttachment,
   onClickTag,
   onSelect,
+  onAddForDate,
   className,
   selectionMode = false,
   selected = false,
@@ -101,10 +104,11 @@ export function TransactionRow({
   extraMeta,
 }: CommonProps) {
   const t = useT()
-  const timestamp = omitDate && !showTransactionTime ? '' : formatTransactionTime(
-    row.reimbursement_group?.[0]?.happened_at || row.happened_at,
-    omitDate ? 'time' : showTransactionTime ? 'datetime' : 'date',
-  )
+  const happenedAt = row.reimbursement_group?.[0]?.happened_at || row.happened_at
+  const addForDate = omitDate || selectionMode ? undefined : onAddForDate
+  const timestamp = omitDate
+    ? showTransactionTime ? formatTransactionTime(happenedAt, 'time') : ''
+    : rowTimestamp(happenedAt, formatTransactionTime(happenedAt, showTransactionTime ? 'datetime' : 'date'), addForDate)
   if (row.reimbursement_group?.length) {
     return <ReimbursementGroupRow hideAmounts={hideAmounts} ledgerCurrency={ledgerCurrency} row={row} compact={variant === 'compact'}
       timestamp={timestamp} showLedger={showLedger}
@@ -181,6 +185,10 @@ export function TransactionRow({
     if (onSelect) onSelect(row)
   }
   const isInteractive = selectionMode || Boolean(onSelect)
+  // Give details and the date independent keyboard targets. Both pointer and
+  // keyboard activation of the title bubble to the existing row click handler.
+  const Title = addForDate && onSelect ? 'button' : 'span'
+  const focusRow = isInteractive && Title === 'span'
 
   // 在窄屏弹窗保留可直接操作的编辑和删除按钮。
   const actions = !selectionMode && (!isCompact || canManage) && (onEdit || onDelete) ? (
@@ -217,10 +225,10 @@ export function TransactionRow({
   return (
     <div
       onClick={isInteractive ? handleRowClick : undefined}
-      role={isInteractive ? 'button' : undefined}
-      tabIndex={isInteractive ? 0 : undefined}
+      role={focusRow ? 'button' : undefined}
+      tabIndex={focusRow ? 0 : undefined}
       onKeyDown={
-        isInteractive
+        focusRow
           ? (e) => {
               // 附件等行内按钮保留自己的键盘操作。
               if (e.target !== e.currentTarget) return
@@ -273,8 +281,9 @@ export function TransactionRow({
               ) : FallbackIcon && <FallbackIcon size={isCompact ? 16 : 18} />}
             </span>
           ) : null}
-          <span className={`min-w-0 truncate text-sm font-medium ${stackLedger ? 'shrink-0 max-w-[calc(100%-26px)]' : ''}`}
-            title={rowTitle.primary}>{rowTitle.primary}</span>
+          <Title type={Title === 'button' ? 'button' : undefined}
+            className={`min-w-0 truncate text-sm font-medium ${stackLedger ? 'shrink-0 max-w-[calc(100%-26px)]' : ''}`}
+            title={rowTitle.primary}>{rowTitle.primary}</Title>
           {rowTitle.parenNote ? (
             <span className="truncate text-xs text-muted-foreground">
               ({rowTitle.parenNote})

@@ -76,7 +76,10 @@ function SearchTransactions({ data, line, original, select, selected }: {
   </>
 }
 
-export function DecisionDialog({ data, line, submit, initial, ...modal }: Props & { initial: Choice }) {
+export function DecisionDialog({ data, line, submit, initial, initialDate, ...modal }: Props & {
+  initial: Choice
+  initialDate?: string
+}) {
   const t = useT()
   const [choice, choose] = useState<Choice>(line.duplicate_order ? 'ignore' : initial)
   const [tx, chooseTx] = useState<StatementTx | undefined>(() => {
@@ -87,7 +90,7 @@ export function DecisionDialog({ data, line, submit, initial, ...modal }: Props 
   const [original, chooseOriginal] = useState<StatementTx>()
   const [fields, setFields] = useState<ReconciliationField[]>([])
   const [writeNote, setWriteNote] = useState(false)
-  const [date, setDate] = useState(line.date || line.posted)
+  const [date, setDate] = useState(initialDate || line.date || line.posted)
   const [category, setCategory] = useState('')
   const [account, setAccount] = useState('')
   const [note, setNote] = useState(noteOf(line))

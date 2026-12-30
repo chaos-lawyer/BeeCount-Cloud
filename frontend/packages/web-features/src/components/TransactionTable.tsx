@@ -9,6 +9,7 @@ import { CategoryIcon } from './CategoryIcon'
 import { pendingReimbursement, TransactionAccount, transactionAmountClass } from './TransactionPresentation'
 import { canCopyTransaction } from '../lib/transactionEditor'
 import { useDayHeading } from './TransactionDayCards'
+import { rowTimestamp } from './TransactionDateButton'
 import { transactionDays } from '../lib/transactionDays'
 import { CreatorEditorChip } from './TransactionRow'
 
@@ -33,6 +34,7 @@ interface Props extends TableView {
   selectedIds?: Set<string>
   onToggleSelect?: (row: ReadTransaction, event: React.MouseEvent) => void
   onSelect?: (row: ReadTransaction) => void
+  onAddForDate?: (day: string) => void
   actions?: {
     canManage: (row: ReadTransaction) => boolean
     edit: (row: ReadTransaction) => void
@@ -104,7 +106,7 @@ function SelectBox({ label, checked, disabled, onClick }: {
 export function TransactionTable({
   rows, currency, categories, iconPreviewUrlByFileId, selectionMode, selectedIds, onToggleSelect, onSelect,
   order = 'none', onSort, onToggleAll, selectionDisabled, dense, showTransactionTime = true,
-  showCreator, currentUserId, hideAmounts, dayRange, actions,
+  showCreator, currentUserId, hideAmounts, dayRange, actions, onAddForDate,
 }: Props) {
   const t = useT()
   const { locale } = useLocale()
@@ -114,7 +116,8 @@ export function TransactionTable({
   const selectedCount = rows.filter(row => selectedIds?.has(row.id)).length
   const all = !!rows.length && selectedCount === rows.length
   const heading = t('transactions.table.amount') + ' (' + currency + ')'
-  const headingForDay = useDayHeading()
+  const addForDate = selectionMode ? undefined : onAddForDate
+  const headingForDay = useDayHeading(addForDate)
   const byDay = !!dayRange && order === 'none'
   const showDateColumn = !byDay || showTransactionTime
   const groups = useMemo(() => byDay ? transactionDays(rows) : [['', rows] as const], [byDay, rows])
@@ -194,7 +197,7 @@ export function TransactionTable({
                   </div>
                 </td>
                 {showDateColumn && <td className="truncate tabular-nums text-muted-foreground" title={date}>
-                  {byDay ? formatTransactionTime(row.happened_at, 'time') : date}
+                  {byDay ? formatTransactionTime(row.happened_at, 'time') : rowTimestamp(row.happened_at, date, addForDate)}
                 </td>}
                 <td title={note}><div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
                   <span className="truncate">{note || '—'}</span>

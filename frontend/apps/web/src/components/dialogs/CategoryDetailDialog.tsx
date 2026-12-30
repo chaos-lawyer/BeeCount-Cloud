@@ -38,6 +38,7 @@ import {
 } from 'recharts'
 
 interface Props {
+  onAddForDate?: (day: string) => void
   category: WorkspaceCategory | null
   /** 当前作用域完整分类目录（用于展示二级分类拆解、父分类回退导航）。 */
   allCategories?: WorkspaceCategory[]
@@ -131,6 +132,7 @@ export function CategoryDetailDialog({
   canManage = true,
   onClose,
   onLoadMore,
+  onAddForDate,
   onEdit,
   onPreviewAttachment,
   onJumpToTransactions,
@@ -542,6 +544,7 @@ export function CategoryDetailDialog({
               </div>
 
               <TransactionList
+                onAddForDate={onAddForDate}
                 className="bg-background"
                 items={transactions}
                 dayCards={{ currency, postingFor }}

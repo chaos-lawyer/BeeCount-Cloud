@@ -14,7 +14,7 @@ import { Card, CardContent, CardHeader, CardTitle, useLocale, useT } from '@beec
 
 import type { WorkspaceAnalyticsSeriesItem } from '@beecount/api-client'
 import { formatCompactTick } from '../../i18n/format'
-import { periodSeries, type Scope } from './HomeTrend'
+import { dayAxisTick, periodSeries, type Scope } from './HomeTrend'
 
 interface Props {
   children?: React.ReactNode
@@ -23,9 +23,10 @@ interface Props {
   period?: string
   startDay?: number
   title?: string
+  onAddForDate?: (day: string) => void
 }
 
-export function MonthlyTrendBars({ data, children, scope = 'year', period, startDay = 1, title }: Props) {
+export function MonthlyTrendBars({ data, children, scope = 'year', period, startDay = 1, title, onAddForDate }: Props) {
   const t = useT()
   const { locale } = useLocale()
   const chinese = locale.startsWith('zh')
@@ -53,7 +54,7 @@ export function MonthlyTrendBars({ data, children, scope = 'year', period, start
                 <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
                 <XAxis
                   dataKey="bucket"
-                  tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 11 }}
+                  tick={dayAxisTick(scope, onAddForDate, true) ?? { fill: 'hsl(var(--muted-foreground))', fontSize: 11 }}
                   stroke="hsl(var(--border))"
                   tickFormatter={key => scope === 'all' ? key : key.slice(5)}
                   interval="preserveStartEnd"

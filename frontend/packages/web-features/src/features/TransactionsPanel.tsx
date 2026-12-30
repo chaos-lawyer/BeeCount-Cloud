@@ -95,6 +95,7 @@ type TransactionsPanelProps = {
   onDelete: (row: ReadTransaction) => void
   /** 行整体点击 → 打开详情弹窗。如果不传则点行无效果(保留兼容性)。 */
   onSelect?: (row: ReadTransaction) => void
+  onAddForDate?: (day: string) => void
   /** dialogOnly:不渲染交易列表/分页,只挂编辑 Dialog + 内嵌 picker。
    *  让全局 edit 容器(GlobalEditTxDialog)能复用 panel 内置的所有字段渲染 +
    *  picker 联动逻辑,不必从头实现。 */
@@ -291,6 +292,7 @@ export function TransactionsPanel({
   onEdit,
   onDelete,
   onSelect,
+  onAddForDate,
   dialogOnlyMode,
   tableCurrency,
   tableView,
@@ -423,6 +425,7 @@ export function TransactionsPanel({
         <div className={embedded ? undefined : "rounded-xl border border-border/50 bg-card"}>
           {tableCurrency && rows.length > 0 ? (
             <TransactionTable {...tableView} rows={rows} currency={tableCurrency} categories={categories}
+              onAddForDate={onAddForDate}
               dayRange={{ previous: page > 1, next: page * pageSize < total }}
               actions={{
                 canManage: row => canWrite && !tableView?.selectionDisabled && ledgerOptions.some(option => option.ledger_id === row.ledger_id),
@@ -458,6 +461,7 @@ export function TransactionsPanel({
             }}
             onDelete={onDelete}
             onSelect={onSelect}
+            onAddForDate={onAddForDate}
             onPreviewAttachment={onPreviewAttachment}
             resolveAttachmentPreviewUrl={resolveAttachmentPreviewUrl}
             selectionMode={selectionMode}

@@ -1650,6 +1650,7 @@ const en = {
   'calendar.legend.title': 'Darker cell = larger daily amount',
   'calendar.legend.income': 'Income > Expense',
   'calendar.legend.expense': 'Expense > Income',
+  'calendar.legend.dateAction': 'Tap the day number to record a transaction or the rest of the cell to view details.',
   'calendar.legend.shortcuts': 'Shortcuts',
 
   'twofa.title': 'Two-factor authentication',
@@ -1835,6 +1836,7 @@ const en = {
   txFlagExcludedTag: 'Excluded',
   txFlagBudgetExcludedTag: 'No budget',
   'transactions.dictionary.loading': 'Loading selectable data...',
+  'transactions.addForDate': 'Add a transaction for {date}',
   'transactions.button.saveNext': 'Save & add another',
   'transactions.editor.noAccounts': 'No available accounts in this currency',
   'transactions.notice.savedRefreshFailed': 'Transaction saved. Refresh the page to see the updated list.',

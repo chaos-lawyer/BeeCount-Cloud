@@ -5,14 +5,15 @@ import { ChevronLeft, ChevronRight, Download, FileWarning, RotateCw, ZoomIn, Zoo
 import { useAuth } from './AuthContext'
 import { useLedgers } from './LedgersContext'
 import { useSyncEvent } from './SyncSocketContext'
-import { dispatchOpenDetailTx } from '../lib/txDialogEvents'
+import { formatTransactionTime, TransactionDateButton } from '@beecount/web-features'
+import { addTransactionForDate, dispatchOpenDetailTx } from '../lib/txDialogEvents'
 
 type OpenPreview = (refs: AttachmentRef[], startIndex?: number, items?: GalleryAttachment[]) => Promise<void>
 const Context = createContext<OpenPreview | null>(null)
 
 export function AttachmentPreviewProvider({ children }: { children: ReactNode }) {
   const { token } = useAuth()
-  const { activeLedgerId, currency } = useLedgers()
+  const { activeLedgerId, currency, ledgers } = useLedgers()
   const { locale } = useLocale()
   const t = useT()
   const [selection, setSelection] = useState<{ refs: AttachmentRef[]; index: number; items?: GalleryAttachment[] } | null>(null)
@@ -137,7 +138,13 @@ export function AttachmentPreviewProvider({ children }: { children: ReactNode })
           </div>
           {item ? <aside className="min-w-0 space-y-3"><h3 className="text-sm font-medium">{t('attachments.related', { count: item.transactions.length })}</h3>{item.transactions.map(tx => <div key={tx.id} className="rounded-xl border border-border/60 bg-card p-4">
             <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><span>{tx.category_name || t('common.none')}</span><strong className={`font-medium tabular-nums ${tx.tx_type === 'expense' ? 'text-expense' : tx.tx_type === 'income' ? 'text-income' : ''}`}>{tx.tx_type === 'expense' ? '−' : tx.tx_type === 'income' ? '+' : ''}{new Intl.NumberFormat(locale, { style: 'currency', currency: tx.currency_code || currency }).format(tx.amount)}</strong></div>
-            <p className="mt-2 break-words text-xs text-muted-foreground">{tx.note || '—'}</p><p className="mt-2 text-xs text-muted-foreground">{new Date(tx.happened_at).toLocaleString(locale)}</p>
+            <p className="mt-2 break-words text-xs text-muted-foreground">{tx.note || '—'}</p>
+            <p className="mt-2 text-xs text-muted-foreground">
+              <TransactionDateButton day={formatTransactionTime(tx.happened_at, 'date')}
+                onAddForDate={addTransactionForDate(ledgers.find(l => l.ledger_id === tx.ledger_id))}>
+                {new Date(tx.happened_at).toLocaleString(locale)}
+              </TransactionDateButton>
+            </p>
             <Button size="sm" variant="outline" className="mt-3" disabled={openingTx} onClick={() => void viewTransaction(tx.id, tx.ledger_id)}>{t('attachments.viewTransaction')}</Button>
           </div>)}</aside> : null}
         </div>

@@ -1093,6 +1093,7 @@ const zhCN = {
   'calendar.legend.title': '色块越深 · 当天金额越大',
   'calendar.legend.income': '当天进账多',
   'calendar.legend.expense': '当天花得多',
+  'calendar.legend.dateAction': '点日期数字记账，点格内其他位置查看明细',
   'calendar.legend.shortcuts': '快捷键',
 
   'twofa.title': '二次验证',
@@ -1877,6 +1878,7 @@ const zhCN = {
   txFlagExcludedTag: '不计收支',
   txFlagBudgetExcludedTag: '不计预算',
   'transactions.dictionary.loading': '正在加载可选数据...',
+  'transactions.addForDate': '在 {date} 记一笔',
   'transactions.button.saveNext': '再记一笔',
   'transactions.editor.noAccounts': '当前币种下没有可选账户',
   'transactions.notice.savedRefreshFailed': '账单已保存，列表刷新失败，请刷新页面查看。',

@@ -122,7 +122,7 @@ import { BatchDeleteDialog } from '../../components/tx-batch/BatchDeleteDialog'
 import { SelectionToolbar } from '../../components/tx-batch/SelectionToolbar'
 import { localizeError } from '../../i18n/errors'
 import { consumePendingShareText } from '../../lib/pwa-intake'
-import { dispatchOpenDetailTx } from '../../lib/txDialogEvents'
+import { addTransactionForDate, dispatchOpenDetailTx } from '../../lib/txDialogEvents'
 // AppLayout 已搬到 AppShell。
 import type { AppSection } from '../../state/router'
 
@@ -1837,6 +1837,7 @@ export function TransactionsPage() {
                 </div>
               )}
               <TransactionsPanel
+                onAddForDate={addTransactionForDate(selectedLedger)}
                 embedded
                 loadingRows={!scopeReady && !transactions.length && failedScope !== txReadScope}
                 hideAmounts={hideAmounts}

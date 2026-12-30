@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react'
-import { Area, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { Area, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis, type XAxisTickContentProps } from 'recharts'
 
 import type { WorkspaceAnalyticsSeriesItem as Entry } from '@beecount/api-client'
 import { useLocale, useT } from '@beecount/ui'
-import { periodLabel } from '@beecount/web-features'
+import { periodLabel, TransactionDateButton } from '@beecount/web-features'
 import { selectedMonthRange } from '../../lib/homeMetrics'
 
 export type Scope = 'month' | 'year' | 'all'
@@ -79,7 +79,22 @@ export function cumulativeTrend(
   })
 }
 
-export function HomeTrend({ series, previous, scope, period, startDay, hidden, placeholder }: {
+// Recharts skips ticks on narrow screens. Keep the full local day from the
+// bucket (including the year), and leave the plot free for hover/touch details.
+export function dayAxisTick(scope: Scope, onAddForDate?: (day: string) => void, compact = false) {
+  if (scope !== 'month' || !onAddForDate) return undefined
+  return ({ x, y, payload, className }: Pick<XAxisTickContentProps, 'x' | 'y' | 'payload' | 'className'>) => (
+    <foreignObject x={Number(x) - 20} y={Number(y) - (compact ? 6 : 10)} width={40} height={24}
+      className={className} fontSize={compact ? 11 : 12}>
+      <TransactionDateButton day={payload.value} onAddForDate={onAddForDate}
+        className="inline-flex size-full items-center justify-center text-muted-foreground focus-visible:-outline-offset-2">
+        {payload.value.slice(5)}
+      </TransactionDateButton>
+    </foreignObject>
+  )
+}
+
+export function HomeTrend({ series, previous, scope, period, startDay, hidden, placeholder, onAddForDate }: {
   series: Entry[]
   previous?: Entry[]
   scope: Scope
@@ -87,6 +102,7 @@ export function HomeTrend({ series, previous, scope, period, startDay, hidden, p
   startDay: number
   hidden: boolean
   placeholder?: string
+  onAddForDate?: (day: string) => void
 }) {
   const t = useT()
   const {locale} = useLocale()
@@ -130,6 +146,7 @@ export function HomeTrend({ series, previous, scope, period, startDay, hidden, p
                   </defs>
                   <CartesianGrid vertical={false} stroke="hsl(var(--border))" strokeDasharray="4 4" />
                   <XAxis dataKey="bucket" stroke="hsl(var(--muted-foreground))" tickLine={false} axisLine={false}
+                    tick={dayAxisTick(scope, onAddForDate) ?? true}
                     interval="preserveStartEnd" minTickGap={20} tickMargin={10} tickFormatter={key => scope === 'all' ? key : key.slice(5)} />
                   <YAxis width={49} tickMargin={8} stroke="hsl(var(--muted-foreground))" tickLine={false}
                     axisLine={false} tickFormatter={value => ticks.format(value)} />
