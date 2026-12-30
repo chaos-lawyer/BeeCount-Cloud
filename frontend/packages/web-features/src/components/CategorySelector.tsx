@@ -50,9 +50,6 @@ export function CategorySelector({
   columns = 4,
   className,
 }: CategorySelectorProps) {
-  // 内部展开状态 —— 只有点击的父级允许同时展开 1 个,跟 mobile 一致。
-  const [expandedParentId, setExpandedParentId] = useState<string | null>(null)
-
   // 选中的分类如果是 level=2,自动展开它的父级;若选中的是一级父分类则保持当前
   // 展开状态(外部回显时默认折叠,内部点击父分类时保持展开)。切换 kind 时重置展开态。
   const lastSelectedRef = useRef<string | null | undefined>(null)
@@ -67,6 +64,11 @@ export function CategorySelector({
   const selectedRow = useMemo(
     () => (selectedId ? rows.find((r) => r.id === selectedId) : null),
     [rows, selectedId]
+  )
+
+  // 搜索选中后会重新挂载网格。首帧就展开子分类，让外层能直接定位选中项。
+  const [expandedParentId, setExpandedParentId] = useState<string | null>(() =>
+    selectedRow?.kind === kind ? categoryParent(selectedRow, rows)?.id ?? null : null,
   )
 
   useEffect(() => {
@@ -108,8 +110,7 @@ export function CategorySelector({
   // CSS grid template:用 `--cols` CSS 变量驱动 grid-template-columns,避免 tailwind
   // 任意值生成器在生产构建时不被 purge 误删。
   const gridStyle = { ['--cols' as string]: String(columns) }
-  const gridClass =
-    'grid gap-3 [grid-template-columns:repeat(var(--cols),minmax(0,1fr))]'
+  const gridClass = `grid gap-y-3 [grid-template-columns:repeat(var(--cols),minmax(0,1fr))] ${columns > 4 ? 'gap-x-2' : 'gap-x-3'}`
 
   const handleParentTap = (top: WorkspaceCategory) => {
     const childList = childrenByParent[top.id]
@@ -214,20 +215,20 @@ function CategoryCell({
   onTap: () => void
 }) {
   const iconSize = compact ? 22 : 26
-  const circleSize = compact ? 'h-12 w-12' : 'h-14 w-14'
+  const circleSize = compact ? 'max-w-12' : 'max-w-14'
   const labelSize = compact ? 'text-[11px]' : 'text-xs'
 
   return (
     <button
       type="button"
       onClick={onTap}
-      className="group flex flex-col items-center gap-1.5 outline-none"
+      className="group flex min-w-0 flex-col items-center gap-1.5 outline-none"
       aria-pressed={selected}
       aria-expanded={hasChildren && !compact ? expanded : undefined}
     >
-      <div className="relative">
+      <div className={`relative w-full ${circleSize}`}>
         <div
-          className={`flex ${circleSize} items-center justify-center rounded-full transition-all ${
+          className={`flex aspect-square items-center justify-center rounded-full transition-colors ${
             selected
               ? 'bg-primary/15 text-primary ring-2 ring-primary/60'
               : 'bg-muted/60 text-foreground group-hover:bg-accent/60'
