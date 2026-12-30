@@ -19,6 +19,7 @@ import { useShowTransactionTime } from '../../hooks/useShowTransactionTime'
 import {
   aggregateByDay, calendarDayStatus, loadCalendarDay, selectedInMonth, signedAmount, type DayBucket,
 } from '../../lib/calendar'
+import { pageKey } from '../../lib/pageShortcuts'
 import { addTransactionForDate, dispatchOpenDetailTx } from '../../lib/txDialogEvents'
 
 // ============================================================================
@@ -304,7 +305,7 @@ export function CalendarPage() {
           break
         case 'n':
         case 'N':
-          if (!canAddSelected || e.repeat) return
+          if (!canAddSelected || !pageKey(e, 'n')) return
           e.preventDefault()
           onAddForDate(selectedDate)
           break

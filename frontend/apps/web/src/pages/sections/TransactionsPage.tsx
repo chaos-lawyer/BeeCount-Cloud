@@ -1,6 +1,7 @@
+import { pageKey } from '../../lib/pageShortcuts'
 import { selectionLimit, selectionSnapshot, transactionQuery } from '../../lib/transactionSelection'
 import { transactionAmounts, orderTransactionPage, transactionEditDraft, transactionLinks } from '@beecount/web-features'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useNavigate as useNavigateRR, useSearchParams } from 'react-router-dom'
 
 import { routePath, type AppRoute } from '../../state/router'
@@ -383,6 +384,19 @@ export function TransactionsPage() {
   const [listQuery, setListQueryRaw] = useState(() => initialSearchQ)
   const [searchInput, setSearchInput] = useState(() => initialSearchQ)
   const searchComposingRef = useRef(false)
+  const searchId = useId()
+  useEffect(() => {
+    const focusSearch = (event: KeyboardEvent) => {
+      if (!pageKey(event, '/')) return
+      const input = document.getElementById(searchId) as HTMLInputElement | null
+      if (!input) return
+      event.preventDefault()
+      input.focus()
+      input.select()
+    }
+    window.addEventListener('keydown', focusSearch)
+    return () => window.removeEventListener('keydown', focusSearch)
+  }, [searchId])
   const setListQuery = useCallback(
     (next: string) => {
       setSearchInput(next)
@@ -1674,6 +1688,7 @@ export function TransactionsPage() {
                   <Search className="pointer-events-none absolute left-3 top-2.5 size-4 text-muted-foreground" aria-hidden />
                   <Input
                     className="h-9 min-w-0 w-full bg-card pl-9"
+                    id={searchId} aria-keyshortcuts="/" title={t('txViews.search') + ' (/)'}
                     aria-label={t('txViews.search')}
                     placeholder={t('txViews.search')}
                     value={searchInput}
@@ -1685,7 +1700,7 @@ export function TransactionsPage() {
                       setSearchInput(event.currentTarget.value)
                     }}
                     onKeyDown={(event) => {
-                      if (event.key === 'Enter') {
+                      if (event.key === 'Enter' && !searchComposingRef.current && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
                         setListQueryRaw(event.currentTarget.value)
                       }
                     }}

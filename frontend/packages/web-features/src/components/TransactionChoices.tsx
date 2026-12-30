@@ -3,6 +3,7 @@ import { Check, ChevronDown, CircleSlash, Search } from 'lucide-react'
 import type { ReadAccount, ReadCategory, WorkspaceCategory } from '@beecount/api-client'
 import { Input, Label, useT } from '@beecount/ui'
 
+import { composingOrHandled } from '../lib/transactionShortcuts'
 import { AccountIcon } from './AccountIcon'
 import { CategoryIcon } from './CategoryIcon'
 import { CategorySelector } from './CategorySelector'
@@ -122,10 +123,11 @@ export function TransactionAccountGrid({
 }
 
 export function TransactionCategoryGrid({
-  rows, kind, id, name, loading, iconPreviewUrlByFileId, onSelect,
+  rows, kind, id, name, loading, iconPreviewUrlByFileId, onSelect, searchId,
 }: {
   rows: ReadCategory[]
   kind: 'expense' | 'income'
+  searchId?: string
   id?: string
   name: string
   loading: boolean
@@ -179,14 +181,19 @@ export function TransactionCategoryGrid({
       </div>
       <div className="relative">
         <Search size={16} aria-hidden className="absolute left-3 top-3 text-muted-foreground" />
-        <Input type="search" value={search} className="pl-9" disabled={loading}
+        <Input id={searchId} type="search" aria-keyshortcuts="Alt+C" title={t('transactions.editor.findCategory') + ' (Alt+C)'}
+          value={search} className="pl-9" disabled={loading}
           aria-label={t('transactions.editor.findCategory')} placeholder={t('transactions.editor.findCategory')}
           onChange={(e) => setSearch(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !e.nativeEvent.isComposing && matches[0]) {
-              e.preventDefault()
-              choose(matches[0])
+            if (e.key !== 'Enter' || composingOrHandled(e.nativeEvent) || e.altKey || e.shiftKey) return
+            if (e.metaKey || e.ctrlKey) {
+              // A search in progress has not yet selected a category.
+              if (query) e.preventDefault()
+              return
             }
+            e.preventDefault()
+            if (matches[0]) choose(matches[0])
           }} />
       </div>
       <div ref={list} className="max-h-52 overflow-y-auto overscroll-contain p-1 md:max-h-[min(48vh,25rem)]">
