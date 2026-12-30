@@ -329,20 +329,24 @@ def test_version_matches_feed_and_detects_rollback_and_tombstones(api):
     assert _page(api, since=page["cursor"])["reset"]
     with sessions() as db:
         ledger = db.scalar(select(Ledger).where(Ledger.external_id == "main"))
-        for action in ("delete", "upsert"):
+        for action, key, expected in (
+            ("delete", "main", ["work"]),
+            # An ordinary snapshot after the delete is an old client replay.
+            ("upsert", "main", ["work"]),
+            ("upsert", "ledger_snapshot_restore", ["main", "work"]),
+        ):
             db.add(
                 SyncChange(
                     ledger_id=ledger.id,
                     user_id=ledger.user_id,
                     entity_type="ledger_snapshot",
-                    entity_sync_id="main",
+                    entity_sync_id=key,
                     action=action,
                     payload_json={},
                     updated_at=ledger.created_at,
                 )
             )
             db.commit()
-            expected = ["work"] if action == "delete" else ["main", "work"]
             assert [item["ledger_id"] for item in _version(api)["ledgers"]] == expected
 
 

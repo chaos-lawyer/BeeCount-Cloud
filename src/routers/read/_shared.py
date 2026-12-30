@@ -25,9 +25,8 @@ from sqlalchemy.orm import Session
 from ...config import get_settings
 from ...database import get_db
 from ...deps import get_current_user, require_any_scopes, require_scopes
-from ...ledger_access import (
-    get_accessible_ledger_by_external_id,
-)
+from ...ledger_access import get_accessible_ledger_by_external_id
+from ...ledger_lifecycle import deleted_change_id, deleted_ledger_changes
 from ...models import (
     AttachmentFile,
     Ledger,
@@ -118,9 +117,6 @@ def _require_ledger(
         ledger_external_id=ledger_external_id,
     )
     if row is None:
-        raise HTTPException(status_code=404, detail="Ledger not found")
-    ledger_row, _ = row
-    if _is_ledger_deleted(db, ledger_id=ledger_row.id):
         raise HTTPException(status_code=404, detail="Ledger not found")
     return row
 
@@ -248,32 +244,7 @@ def _owner_map_for_ledgers(
 
 
 def _deleted_ledger_ids(db: Session, ledger_ids: list[str]) -> set[str]:
-    """Batch version of _is_ledger_deleted: returns the subset of ledger_ids whose
-    latest ledger_snapshot SyncChange has action='delete'."""
-    if not ledger_ids:
-        return set()
-    latest_subq = (
-        select(
-            SyncChange.ledger_id.label("ledger_id"),
-            func.max(SyncChange.change_id).label("max_cid"),
-        )
-        .where(
-            SyncChange.ledger_id.in_(ledger_ids),
-            SyncChange.entity_type == "ledger_snapshot",
-        )
-        .group_by(SyncChange.ledger_id)
-        .subquery()
-    )
-    rows = db.execute(
-        select(SyncChange.ledger_id).join(
-            latest_subq,
-            and_(
-                SyncChange.ledger_id == latest_subq.c.ledger_id,
-                SyncChange.change_id == latest_subq.c.max_cid,
-            ),
-        ).where(SyncChange.action == "delete")
-    ).scalars().all()
-    return set(rows)
+    return set(deleted_ledger_changes(db, ledger_ids))
 
 
 def _latest_change_ids_by_ledger(db: Session, ledger_ids: list[str]) -> dict[str, int]:
@@ -308,20 +279,7 @@ def _user_scope_change_id(db: Session, user_id: str) -> int:
 
 
 def _is_ledger_deleted(db: Session, *, ledger_id: str) -> bool:
-    """True iff the latest ledger_snapshot sync change for this ledger is a
-    tombstone (``action='delete'``). Used to filter / 404 deleted ledgers in
-    read endpoints without dropping the underlying rows (we keep the audit
-    trail under the soft-delete model)."""
-    latest_action = db.scalar(
-        select(SyncChange.action)
-        .where(
-            SyncChange.ledger_id == ledger_id,
-            SyncChange.entity_type == "ledger_snapshot",
-        )
-        .order_by(SyncChange.change_id.desc())
-        .limit(1)
-    )
-    return latest_action == "delete"
+    return deleted_change_id(db, ledger_id) is not None
 
 
 def _visible_workspace_ledgers(

@@ -190,23 +190,9 @@ async def broadcast_to_user_ledgers(
     去重,但跨设备(用户在 mobile 推,自己 web 同步)需要推。所以推所有 member
     包含 actor 自己,由 client 用 device_id 去重。设置 False 关闭去重。
     """
-    from sqlalchemy import func, select
+    from .ledger_access import list_ledger_members, list_owned_shared_ledgers
 
-    from .models import Ledger, LedgerMember
-
-    # 该用户作为 owner 的 ledger,且 member_count > 1(共享账本)
-    rows = db.execute(
-        select(Ledger.id, Ledger.external_id, func.count(LedgerMember.user_id).label("cnt"))
-        .join(LedgerMember, LedgerMember.ledger_id == Ledger.id)
-        .where(Ledger.user_id == user_id)
-        .group_by(Ledger.id, Ledger.external_id)
-        .having(func.count(LedgerMember.user_id) > 1)
-    ).all()
-    shared_ledger_ids = [(r.id, r.external_id) for r in rows]
-
-    for lid, _ext in shared_ledger_ids:
-        # 推该 ledger 所有非 owner member
-        from .ledger_access import list_ledger_members
+    for lid, _ext in list_owned_shared_ledgers(db, user_id=user_id):
         for member_user_id, role in list_ledger_members(db, ledger_id=lid):
             if role == "owner":
                 continue

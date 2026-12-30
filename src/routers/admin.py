@@ -17,9 +17,8 @@ from ..concurrency import lock_ledger_for_materialize
 from ..config import get_settings
 from ..database import get_db
 from ..deps import get_current_user, require_admin_user, require_any_scopes, require_scopes
-from ..ledger_access import (
-    get_accessible_ledger_by_external_id,
-)
+from ..ledger_access import get_accessible_ledger_by_external_id, get_member_role
+from ..ledger_lifecycle import RESTORE_ID, restore_snapshot
 from ..logging_ring import get_ring_buffer
 from ..models import (
     AttachmentFile,
@@ -910,6 +909,7 @@ def list_backup_artifacts(
             db,
             user_id=current_user.id,
             ledger_external_id=ledger_id,
+            include_deleted=True,  # Owners can still find their backups for an explicit restore.
         )
         if row is None:
             raise HTTPException(status_code=404, detail="Ledger not found")
@@ -989,21 +989,28 @@ async def restore_backup(
     backup = db.scalar(select(BackupSnapshot).where(BackupSnapshot.id == req.snapshot_id))
     if not backup:
         raise HTTPException(status_code=404, detail="Snapshot not found")
-    ledger = db.scalar(select(Ledger).where(Ledger.id == backup.ledger_id))
-    if not ledger:
+    await run_in_threadpool(lock_ledger_for_materialize, db, backup.ledger_id)
+    ledger = db.scalar(select(Ledger).where(Ledger.id == backup.ledger_id).with_for_update())
+    if not ledger or (
+        not current_user.is_admin and (
+            ledger.user_id != current_user.id
+            or get_member_role(db, user_id=current_user.id, ledger_id=ledger.id) != "owner"
+        )
+    ):
         raise HTTPException(status_code=404, detail="Ledger not found")
 
-    # Single-user-per-ledger: only the owner (or an admin) may restore.
-    if ledger.user_id != current_user.id and not current_user.is_admin:
-        raise HTTPException(status_code=404, detail="Ledger not found")
-
-    await run_in_threadpool(lock_ledger_for_materialize, db, ledger.id)
-    payload = json.loads(backup.snapshot_json)
+    try:
+        payload = json.loads(backup.snapshot_json)
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=422, detail="Invalid ledger snapshot") from None
+    restored_snapshot = restore_snapshot(payload, legacy_backup=True)
+    if restored_snapshot is None:
+        raise HTTPException(status_code=422, detail="Invalid ledger snapshot")
     sync_row = SyncChange(
-        user_id=current_user.id,
+        user_id=ledger.user_id,
         ledger_id=backup.ledger_id,
         entity_type="ledger_snapshot",
-        entity_sync_id="ledger_snapshot_restore",
+        entity_sync_id=RESTORE_ID,
         action="upsert",
         payload_json=payload,
         updated_at=datetime.now(timezone.utc),
@@ -1014,23 +1021,13 @@ async def restore_backup(
     db.flush()
     snapshot_cache.invalidate(backup.ledger_id)
     # Projection 整表重建 —— backup 回滚到老版本,不能跑增量 diff,最稳是清零再回填
-    restored_snapshot: dict[str, Any] | None = None
-    content = payload.get("content") if isinstance(payload, dict) else None
-    if isinstance(content, str) and content.strip():
-        try:
-            maybe_snap = json.loads(content)
-            if isinstance(maybe_snap, dict):
-                restored_snapshot = maybe_snap
-        except json.JSONDecodeError:
-            restored_snapshot = None
-    if restored_snapshot is not None:
-        projection.rebuild_from_snapshot(
-            db,
-            ledger_id=backup.ledger_id,
-            user_id=ledger.user_id,
-            snapshot=restored_snapshot,
-            source_change_id=sync_row.change_id,
-        )
+    projection.rebuild_from_snapshot(
+        db,
+        ledger_id=backup.ledger_id,
+        user_id=ledger.user_id,
+        snapshot=restored_snapshot,
+        source_change_id=sync_row.change_id,
+    )
     db.add(
         AuditLog(
             user_id=current_user.id,

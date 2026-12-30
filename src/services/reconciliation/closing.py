@@ -9,7 +9,8 @@ from fastapi import HTTPException
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
-from ...models import BankStatement, Ledger, ReadTxProjection, SyncChange, UserAccountProjection, utcnow
+from ...ledger_lifecycle import visible_ledger
+from ...models import BankStatement, Ledger, ReadTxProjection, UserAccountProjection, utcnow
 from ..financial_details import transfer_debit_column
 from .matching import DAY, instant
 from .plan import digest
@@ -22,10 +23,7 @@ def _balance(db: Session, review: Review, accounts: set[str]) -> tuple[int, list
     # Account balance is user-global, including other owned books. Exclude
     # joined books, deleted books and transactions after the bank's cut-off.
     owner = review.statement.user_id
-    latest = (select(SyncChange.action)
-              .where(SyncChange.ledger_id == Ledger.id, SyncChange.entity_type == "ledger_snapshot")
-              .order_by(SyncChange.change_id.desc()).limit(1).correlate(Ledger).scalar_subquery())
-    owned = select(Ledger.id).where(Ledger.user_id == owner, func.coalesce(latest, "") != "delete")
+    owned = select(Ledger.id).where(Ledger.user_id == owner, visible_ledger())
     balances = sorted((a.sync_id, round((a.initial_balance or 0) * 100)) for a in db.scalars(
         select(UserAccountProjection).where(
             UserAccountProjection.user_id == owner, UserAccountProjection.sync_id.in_(accounts)

@@ -11,9 +11,10 @@ from collections.abc import Iterable
 from typing import TypeAlias
 
 from fastapi import HTTPException
-from sqlalchemy import Select, select
+from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 
+from .ledger_lifecycle import visible_ledger
 from .metrics import metrics
 from .models import Ledger, LedgerMember
 
@@ -37,6 +38,7 @@ def get_accessible_ledger_by_external_id(
     user_id: str,
     ledger_external_id: str,
     roles: set[str] | None = None,
+    include_deleted: bool = False,
 ) -> LedgerRow | None:
     """Return ``(ledger, role)`` if caller is a member; honor ``roles`` filter.
 
@@ -51,6 +53,8 @@ def get_accessible_ledger_by_external_id(
             LedgerMember.user_id == user_id,
         )
     )
+    if not include_deleted:
+        q = q.where(visible_ledger())
     if roles:
         q = q.where(LedgerMember.role.in_(roles))
     row = db.execute(q).one_or_none()
@@ -108,6 +112,16 @@ def list_accessible_ledgers(
     return list(db.scalars(q).all())
 
 
+def membership_query(user_id: str) -> Select[tuple[Ledger, str]]:
+    """Common membership scope, also used by the single-query sync ledger list."""
+    return (
+        select(Ledger, LedgerMember.role)
+        .join(LedgerMember, LedgerMember.ledger_id == Ledger.id)
+        .where(LedgerMember.user_id == user_id)
+        .order_by(Ledger.created_at.desc())
+    )
+
+
 def list_accessible_memberships(
     db: Session,
     *,
@@ -115,16 +129,23 @@ def list_accessible_memberships(
     roles: Iterable[str] | None = None,
 ) -> list[LedgerRow]:
     """List (ledger, role) tuples for ledgers the user can access."""
-    q = (
-        select(Ledger, LedgerMember.role)
-        .join(LedgerMember, LedgerMember.ledger_id == Ledger.id)
-        .where(LedgerMember.user_id == user_id)
-        .order_by(Ledger.created_at.desc())
-    )
+    q = membership_query(user_id)
     role_set = set(roles) if roles else None
     if role_set:
         q = q.where(LedgerMember.role.in_(role_set))
     return [(row[0], row[1]) for row in db.execute(q).all()]
+
+
+def list_owned_shared_ledgers(db: Session, *, user_id: str) -> list[tuple[str, str]]:
+    """WS dictionary updates only go to members of active shared ledgers."""
+    rows = db.execute(
+        select(Ledger.id, Ledger.external_id)
+        .join(LedgerMember, LedgerMember.ledger_id == Ledger.id)
+        .where(Ledger.user_id == user_id, visible_ledger())
+        .group_by(Ledger.id, Ledger.external_id)
+        .having(func.count(LedgerMember.user_id) > 1)
+    )
+    return [(row.id, row.external_id) for row in rows]
 
 
 def get_accessible_ledger_ids(
@@ -138,7 +159,11 @@ def get_accessible_ledger_ids(
     用于 ``Tx.ledger_id.in_(get_accessible_ledger_ids(db, user_id=...))``,
     避免拼大 IN list。
     """
-    q = select(LedgerMember.ledger_id).where(LedgerMember.user_id == user_id)
+    q = (
+        select(LedgerMember.ledger_id)
+        .join(Ledger, Ledger.id == LedgerMember.ledger_id)
+        .where(LedgerMember.user_id == user_id, visible_ledger())
+    )
     role_set = set(roles) if roles else None
     if role_set:
         q = q.where(LedgerMember.role.in_(role_set))
@@ -176,8 +201,6 @@ def list_ledger_members(
 
 def count_ledger_members(db: Session, *, ledger_id: int) -> int:
     """成员数(invite accept 时检查上限用)。"""
-    from sqlalchemy import func
-
     return db.scalar(
         select(func.count()).select_from(LedgerMember).where(
             LedgerMember.ledger_id == ledger_id

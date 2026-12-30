@@ -273,7 +273,7 @@ def download_attachment(
 
     # 权限校验:
     # 1) admin 直接通过(管理后台需求)
-    # 2) 自己上传的(row.user_id == current_user.id) → 通过
+    # 2) 本人上传的 user-global 图标可以直接读。交易附件始终核对账本可见性。
     # 3) row.ledger_id 为 NULL(category_icon / user-global)→ 共享账本场景:
     #    如果 row.user_id 是 caller 同 ledger 的 owner,允许(详见 .docs/shared-ledger
     #    04-server-details.md §3.5)
@@ -285,7 +285,7 @@ def download_attachment(
         from ..ledger_access import get_accessible_ledger_ids
         from ..models import LedgerMember
 
-        if row.user_id == current_user.id:
+        if row.user_id == current_user.id and row.ledger_id is None:
             pass  # 自己上传的,允许
         elif row.ledger_id is None:
             # category_icon / user-global:caller 跟 row.user_id 在同一 ledger
@@ -294,6 +294,7 @@ def download_attachment(
             lm_owner = LedgerMember.__table__.alias("lm_owner")
             shared = db.scalar(
                 select(sa_exists().where(and_(
+                    lm_caller.ledger_id.in_(get_accessible_ledger_ids(db, user_id=current_user.id)),
                     lm_caller.user_id == current_user.id,
                     lm_caller.ledger_id == lm_owner.c.ledger_id,
                     lm_owner.c.user_id == row.user_id,

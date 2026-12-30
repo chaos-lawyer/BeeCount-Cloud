@@ -8,10 +8,12 @@ mobile 按 scope 决定 apply 路径(写主表),不再借车依附任何 ledger�
 """
 from __future__ import annotations
 
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, case, or_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.orm import with_expression
 
+from ...ledger_lifecycle import lifecycle_heads
 from ...schemas import SyncAction
 from ...services.sync_health import observe_server_errors, record_recovery
 from ._recent import recent_rows
@@ -101,7 +103,17 @@ def _pull_for_device(
     recent_limit: int = 0,
 ) -> SyncPullResponse:
     accessible = list_accessible_ledgers(db, user_id=current_user.id)
-    ledger_ids = [lg.id for lg in accessible]
+    # Keep history for audit but replay only the current lifetime to clients.
+    # A deleted ledger only contributes its tombstone, even with historical
+    # snapshot uploads after it. A restore replaces all earlier financial rows.
+    heads = lifecycle_heads(db, [lg.id for lg in accessible])
+    accessible = [lg for lg in accessible if lg.id not in heads or heads[lg.id].action != "delete"]
+    ledger_ids = [lg.id for lg in accessible if lg.id not in heads]
+    deleted = [head.change_id for head in heads.values() if head.action == "delete"]
+    restored = [
+        and_(SyncChange.ledger_id == key, SyncChange.change_id >= head.change_id)
+        for key, head in heads.items() if head.action == "upsert"
+    ]
     # 无任何 ledger 的用户仍可能有 user-scope changes(场景理论上不存在,但
     # 协议上允许),所以不在此处早返。
 
@@ -115,7 +127,7 @@ def _pull_for_device(
     scope_filter = or_(
         and_(
             SyncChange.scope == "ledger",
-            SyncChange.ledger_id.in_(ledger_ids),
+            or_(SyncChange.ledger_id.in_(ledger_ids), SyncChange.change_id.in_(deleted), *restored),
         ),
         and_(
             SyncChange.scope == "user",
@@ -132,6 +144,13 @@ def _pull_for_device(
         .order_by(SyncChange.change_id.asc())
         .limit(limit + 1)
     )
+    if any(lg.user_id != current_user.id for lg in accessible):
+        # Members only need the snapshot marker. Never transfer the owner's private
+        # backup (including opening balances). /sync/full sanitizes the actual data.
+        private_snapshot = and_(SyncChange.entity_type == "ledger_snapshot", Ledger.user_id != current_user.id)
+        query = query.options(with_expression(
+            SyncChange.payload_json, case((private_snapshot, None), else_=SyncChange.payload_json),
+        ))
     excluded_device = device_id if not restoring else None
     if excluded_device:
         # Server-originated restores may have no device. They still belong
@@ -193,7 +212,7 @@ def _change_out(change: SyncChange, ledger_external_id: str | None) -> SyncChang
         entity_type=change.entity_type,
         entity_sync_id=change.entity_sync_id,
         action=cast(SyncAction, change.action),
-        payload=change.payload_json,
+        payload={} if change.entity_type == "ledger_snapshot" and change.action == "delete" else change.payload_json or {},
         updated_at=change.updated_at,
         updated_by_device_id=change.updated_by_device_id,
         scope=change.scope,

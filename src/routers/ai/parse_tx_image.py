@@ -255,7 +255,8 @@ def _load_ledger_context_with_hierarchy(
         ledger_int_ids = [ledger.id]
         ledger_currency = (ledger.currency or fallback_currency).strip().upper()
     else:
-        all_ledgers = db.scalars(select(Ledger).where(Ledger.user_id == user_id)).all()
+        from ...ledger_lifecycle import visible_ledger
+        all_ledgers = db.scalars(select(Ledger).where(Ledger.user_id == user_id, visible_ledger())).all()
         preferences = all_ledgers[0].category_preferences if len(all_ledgers) == 1 else {}
         ledger_int_ids = [l.id for l in all_ledgers]
         ledger_currency = (

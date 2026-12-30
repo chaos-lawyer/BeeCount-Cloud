@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import HTTPException, Query
 from sqlalchemy import false as sa_false
 
+from ...ledger_access import get_accessible_ledger_ids
 from ...money import round_currency_amount
 from ...schemas import ReadBudgetUsageOut
 from ...search_index import tx_text_search_clause
@@ -160,11 +161,7 @@ def get_ledger_stats(
     # 快 N 倍。
     # 共享账本:走 LedgerMember 维度,Editor 也算上 Owner 的账本(否则附件
     # 总数等指标在 Editor 视角里少算)。
-    user_ledger_ids_subq = (
-        select(LedgerMember.ledger_id)
-        .where(LedgerMember.user_id == current_user.id)
-        .scalar_subquery()
-    )
+    user_ledger_ids_subq = get_accessible_ledger_ids(db, user_id=current_user.id)
 
     def _count_distinct_sync(model) -> int:
         return int(db.scalar(

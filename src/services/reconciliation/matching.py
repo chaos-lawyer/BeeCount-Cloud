@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from ...ledger_lifecycle import visible_ledger
 from ...models import (
     BankStatement,
     Ledger,
@@ -63,13 +64,6 @@ def personal_ledgers(db: Session, uid: str, currency: str) -> dict[str, Ledger]:
         .where(LedgerMember.ledger_id == Ledger.id, LedgerMember.user_id != uid)
         .exists()
     )
-    latest = (
-        select(SyncChange.action)
-        .where(SyncChange.ledger_id == Ledger.id, SyncChange.entity_type == "ledger_snapshot")
-        .order_by(SyncChange.change_id.desc())
-        .limit(1)
-        .scalar_subquery()
-    )
     query = (
         select(Ledger)
         .where(
@@ -77,7 +71,7 @@ def personal_ledgers(db: Session, uid: str, currency: str) -> dict[str, Ledger]:
             Ledger.currency == currency,
             owner,
             ~other_members,
-            func.coalesce(latest, "") != "delete",
+            visible_ledger(),
         )
         .order_by(Ledger.created_at)
     )

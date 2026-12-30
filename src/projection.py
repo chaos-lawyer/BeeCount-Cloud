@@ -867,13 +867,12 @@ def rebuild_all(db: Session) -> int:
     """遍历所有 ledger,按各自 latest snapshot 重建 projection。
     返回处理的 ledger 个数。救急脚本 `scripts/rebuild_all_projections.py` 用。
     """
-    from sqlalchemy import func
-
+    from .ledger_lifecycle import visible_ledger
     from .models import SyncChange
 
     count = 0
     ledger_rows = db.execute(
-        select(Ledger.id, Ledger.user_id)
+        select(Ledger.id, Ledger.user_id).where(visible_ledger())
     ).all()
     for ledger_id, user_id in ledger_rows:
         latest = db.scalar(

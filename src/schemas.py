@@ -338,6 +338,7 @@ class SyncFullResponse(BaseModel):
     ledger_id: str
     snapshot: SyncChangeOut | None
     latest_cursor: int
+    deleted_change_id: int | None = None
 
 
 class SyncLedgerOut(BaseModel):
