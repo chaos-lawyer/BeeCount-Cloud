@@ -331,6 +331,7 @@ class SyncPullResponse(BaseModel):
     changes: list[SyncChangeOut]
     server_cursor: int
     has_more: bool
+    recent_changes: list[SyncChangeOut] = Field(default_factory=list, max_length=500)
 
 
 class SyncFullResponse(BaseModel):
