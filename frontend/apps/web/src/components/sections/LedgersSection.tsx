@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
-import { BarChart3, BookOpen, Ellipsis, Image, Pencil, Trash2, TrendingDown, TrendingUp, Upload, UserPlus, Users } from 'lucide-react'
+import { BarChart3, BookOpen, Ellipsis, Image, Pencil, Star, Trash2, TrendingDown, TrendingUp, Upload, UserPlus, Users } from 'lucide-react'
 
 import type { ReadLedger } from '@beecount/api-client'
 import {
@@ -200,7 +200,8 @@ function LedgerCard({ ledger, isActive, roleLabel, onEdit, onDelete, onImport, o
   const t = useT()
   const accent = accentFor(ledger.ledger_name || '?')
   const initial = (ledger.ledger_name || '?').trim().slice(0, 1).toUpperCase()
-  const { icons } = useNavigationPreferences()
+  const { icons, defaultLedgerId, saveDefaultLedger } = useNavigationPreferences()
+  const isDefault = ledger.is_member !== false && defaultLedgerId === ledger.ledger_id
   const icon = icons.get(ledger.ledger_id)
   const owner = ledger.role === 'owner'
   const editLabel = t(owner ? 'ledgers.edit' : 'navigation.ledgerIcon')
@@ -255,6 +256,12 @@ function LedgerCard({ ledger, isActive, roleLabel, onEdit, onDelete, onImport, o
                 </span>
                 <span className="text-muted-foreground">·</span>
                 <span className={`font-medium ${accent.text}`}>{roleLabel}</span>
+                {isDefault && (
+                  <span className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-1.5 py-0.5 font-medium text-primary">
+                    <Star className="size-2.5 fill-current" aria-hidden />
+                    {t('ledgers.default')}
+                  </span>
+                )}
                 {ledger.is_shared ? (
                   <span className="inline-flex items-center gap-0.5 rounded-md bg-primary/15 px-1.5 py-0.5 text-primary">
                     <Users className="h-2.5 w-2.5" />
@@ -277,6 +284,13 @@ function LedgerCard({ ledger, isActive, roleLabel, onEdit, onDelete, onImport, o
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="min-w-36 rounded-xl p-1.5">
+                  {ledger.is_member !== false && (
+                    <DropdownMenuItem className="min-h-9 gap-2 rounded-lg"
+                      onSelect={() => saveDefaultLedger(isDefault ? null : ledger.ledger_id)}>
+                      <Star size={15} aria-hidden className={isDefault ? 'fill-current' : ''} />
+                      {t(isDefault ? 'ledgers.action.clearDefault' : 'ledgers.action.setDefault')}
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuItem onSelect={onManageMembers} className="min-h-9 gap-2 rounded-lg">
                     <Users size={15} aria-hidden />{t('sharedLedger.openManage')}
                   </DropdownMenuItem>

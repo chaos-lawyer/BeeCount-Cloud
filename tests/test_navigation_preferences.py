@@ -59,7 +59,49 @@ def test_icon_merge_reset_and_conditional_import(api):
     assert c.get(PROFILE, headers=phone).json()["appearance"] == after
 
 
+def test_default_ledger_is_per_user_versioned_and_can_be_cleared(api, monkeypatch):
+    client, _, phone, web = api
+    from src.main import app
+
+    events = []
+
+    async def broadcast(uid, message):
+        events.append((uid, message))
+
+    monkeypatch.setattr(app.state.ws_manager, "broadcast_to_user", broadcast)
+
+    def patch(headers, **values):
+        response = client.patch(PROFILE, headers=headers, json=values)
+        assert response.status_code == 200, response.text
+        assert events[-1][0] == response.json()["user_id"]
+        assert events[-1][1]["type"] == "profile_change"
+        return response.json()["appearance"]
+
+    assert not patch(web, appearance={"default_ledger_id": "stale", "default_ledger_id_version": 13})
+    assert patch(phone, default_ledger_id=None) == {"default_ledger_id": None, "default_ledger_id_version": 1}
+    saved = patch(phone, default_ledger_id="trip", ledger_icons={"trip": "gift"})
+    assert saved == {
+        "default_ledger_id": "trip", "default_ledger_id_version": 2,
+        "ledger_icons": {"trip": "gift"}, "ledger_icons_version": 1,
+    }
+    assert client.get(PROFILE, headers=web).json()["appearance"] == saved
+    assert patch(web, default_ledger_id="trip") == saved
+    assert patch(web, appearance={}) == saved
+    assert patch(web, appearance={"default_ledger_id": "stale", "default_ledger_id_version": 99}) == saved
+    assert patch(web, default_ledger_id="home") == {
+        **saved, "default_ledger_id": "home", "default_ledger_id_version": 3,
+    }
+    other = _login(client, "unrelated@example.org", device_id="other", client_type="app")
+    assert not client.get(PROFILE, headers={"Authorization": f"Bearer {other}"}).json()["appearance"]
+    cleared = patch(web, default_ledger_id=None)
+    assert cleared == {**saved, "default_ledger_id": None, "default_ledger_id_version": 4}
+    assert patch(phone, default_ledger_id="trip", initialize_preferences=True) == cleared
+    assert client.get(PROFILE, headers=phone).json()["appearance"] == cleared
+
+
 @pytest.mark.parametrize("payload", [
+    {"default_ledger_id": ""}, {"default_ledger_id": "   "}, {"default_ledger_id": 1},
+    {"default_ledger_id": "\0local:1"}, {"default_ledger_id": "a" * 129},
     {"web_navigation": []}, {"web_navigation": NAV * 2},
     {"web_navigation": [{"key": "admin-users", "visible": True}]},
     {"web_navigation": [{"key": "overview", "visible": "false"}]},

@@ -82,6 +82,8 @@ function setup() {
   return {
     state, server, writes, paths, cycle, connect, read, edit, ledgers,
     syncNow: () => workspace.schedule(0),
+    changed: () => workspace.changed(),
+    removeLedger: (id: string) => workspace.removeLedger(id),
     resolve: (id: string, revision?: number) => workspace.resolve(id, revision),
     restart: () => { workspace.dispose(); workspace = start() },
     stop: () => workspace.dispose(),
@@ -116,6 +118,28 @@ describe('Workspace 本地读取、恢复联网与冲突处理', () => {
     app.server.uid = 'bob'
     await expect(app.read()).rejects.toMatchObject({ name: 'AbortError' })
     await expect(app.edit()).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  it('删除或退出成功后，旧目录请求、断网与重启均不能让账本重新出现', async () => {
+    const visible: ReadLedger[][] = []
+    window.addEventListener('beecount:local-clear', event => visible.push((event as CustomEvent).detail))
+    let finish!: (response: Response) => void
+    const started = new Promise<void>(resolve => {
+      vi.stubGlobal('fetch', () => new Promise<Response>(reply => { finish = reply; resolve() }))
+    })
+    app.changed()
+    const stale = app.ledgers()
+    await started
+    await app.removeLedger('book')
+    expect(visible).toEqual([[]])
+    finish(Response.json([ledger]))
+    await expect(stale).rejects.toMatchObject({ name: 'AbortError' })
+    app.connect(false)
+    expect(await app.ledgers()).toEqual([])
+    await app.removeLedger('book')
+    expect(visible).toHaveLength(1)
+    app.restart()
+    expect(await app.ledgers()).toEqual([])
   })
 
   it('仅更新账本分类也要通知打开的页面，并在断网重启后保留偏好和原账单', async () => {

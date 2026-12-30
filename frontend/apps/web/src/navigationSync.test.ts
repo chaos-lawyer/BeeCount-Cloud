@@ -1,5 +1,6 @@
+import { patchProfileMe } from '@beecount/api-client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { NavigationSync, serializeItems } from './lib/navigationSync'
+import { NavigationSync, resolveActiveLedger, serializeItems, startupDefaultLedger } from './lib/navigationSync'
 import { defaultNavigation, navigationKey } from './lib/topNavigation'
 
 const nav = serializeItems(defaultNavigation().reverse())
@@ -84,5 +85,94 @@ describe('用户导航和账本图标同步', () => {
     expect(sync.next()).toEqual({ ledger_icons: { a: null } })
     sync.receive({ ledger_icons_version: 2, ledger_icons: { a: 'gift', b: 'vip' } })
     expect(sync.view.icons.get('b')).toBe('emoji:🐝')
+  })
+})
+
+describe('个人默认账本', () => {
+  const home = { default_ledger_id: 'home', default_ledger_id_version: 1 }
+  const trip = { default_ledger_id: 'trip', default_ledger_id_version: 2 }
+  const reset = { default_ledger_id: null, default_ledger_id_version: 3 }
+
+  it('离线设置和取消在重启后优先于缓存，旧服务器忽略字段时保留待同步操作', () => {
+    const sync = new NavigationSync('alice')
+    sync.receive(home)
+    sync.edit({ default_ledger_id: 'trip' })
+    sync.persist()
+    expect(startupDefaultLedger('alice', home)).toBe('trip')
+    expect(startupDefaultLedger('bob')).toBeNull()
+    const next = new NavigationSync('alice')
+    expect(next.next()).toEqual({ default_ledger_id: 'trip' })
+    expect(next.acknowledge(next.next()!, {})).toBe(false)
+    expect(next.acknowledge(next.next()!, trip)).toBe(true)
+    next.persist()
+    expect(startupDefaultLedger('alice', home)).toBe('trip')
+    expect(startupDefaultLedger('alice', reset)).toBeNull()
+    next.edit({ default_ledger_id: null })
+    next.persist()
+    expect(startupDefaultLedger('alice', trip)).toBeNull()
+    const reopened = new NavigationSync('alice')
+    expect(reopened.view.defaultLedgerId).toBeNull()
+    expect(reopened.next()).toEqual({ default_ledger_id: null })
+    expect(reopened.acknowledge(reopened.next()!, { default_ledger_id_version: 3 })).toBe(false)
+    expect(reopened.acknowledge(reopened.next()!, reset)).toBe(true)
+    reopened.persist()
+    expect(new NavigationSync('alice').next()).toBeNull()
+    expect(startupDefaultLedger('alice', trip)).toBeNull()
+  })
+
+  it('同账号的延迟回包不覆盖新草稿和其他设备的新版本', () => {
+    const sync = new NavigationSync('alice')
+    sync.edit({ default_ledger_id: 'home' })
+    const sent = sync.next()!
+    sync.edit({ default_ledger_id: 'trip' })
+    expect(sync.acknowledge(sent, home)).toBe(true)
+    expect(sync.view.defaultLedgerId).toBe('trip')
+    sync.receive(reset)
+    expect(sync.acknowledge(sync.next()!, trip)).toBe(true)
+    expect(sync.view.defaultLedgerId).toBeNull()
+    expect(sync.next()).toBeNull()
+    sync.receive(home)
+    expect(sync.view.defaultLedgerId).toBeNull()
+    sync.edit({ ledger_icons: { home: 'gift' } })
+    expect(sync.next()).toEqual({ ledger_icons: { home: 'gift' } })
+  })
+
+  it('同一浏览器的其他标签页可立即读取已确认版本，旧服务不阻塞图标更新', () => {
+    const first = new NavigationSync('alice')
+    const second = new NavigationSync('alice')
+    first.receive(home)
+    first.edit({ default_ledger_id: 'trip' })
+    first.persist()
+    second.loadPending()
+    expect(second.view.defaultLedgerId).toBe('trip')
+    second.edit({ ledger_icons: { home: 'gift' } })
+    expect(second.next(false)).toEqual({ ledger_icons: { home: 'gift' } })
+    expect(first.acknowledge(first.next()!, trip)).toBe(true)
+    first.persist()
+    second.loadPending()
+    expect(second.view.defaultLedgerId).toBe('trip')
+    expect(second.next()).toBeNull()
+  })
+
+  it('外观更新不回写偏好，只有明确的顶层空值才取消默认账本', async () => {
+    const fetch = vi.fn().mockResolvedValue(Response.json({}))
+    vi.stubGlobal('fetch', fetch)
+    await patchProfileMe('test', {
+      default_ledger_id: null, appearance: { ...trip, compact_amount: true },
+    })
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
+      default_ledger_id: null, appearance: { compact_amount: true },
+    })
+  })
+
+  it('手动选择和深链接优先，未指定时回退到上次使用的可访问账本', () => {
+    const rows = [{ ledger_id: 'admin-only', is_member: false }, { ledger_id: 'home' }, { ledger_id: 'trip' }]
+    expect(resolveActiveLedger(rows, 'home', 'trip', 'home')).toBe('home')
+    expect(resolveActiveLedger(rows, null, 'trip', 'home')).toBe('trip')
+    expect(resolveActiveLedger(rows, '', 'removed', 'trip')).toBe('trip')
+    expect(resolveActiveLedger(rows, '', null, 'trip')).toBe('trip')
+    expect(resolveActiveLedger(rows, 'removed', 'home', 'removed')).toBe('home')
+    expect(resolveActiveLedger(rows, '', 'admin-only', '')).toBe('home')
+    expect(resolveActiveLedger([], 'home', 'trip', 'home')).toBe('')
   })
 })

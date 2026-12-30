@@ -129,6 +129,33 @@ export class Replica {
     })
   }
 
+  // 删除或退出的回执先于下一次目录同步生效。只移除对应流水及队列，
+  // 失效跨账本汇总，其他账本的流水与游标应当仍可离线使用。
+  removeLedger(id: string) {
+    return this.run(['data', 'rows', 'outbox'], 'readwrite', async tx => {
+      const data = tx.objectStore('data')
+      const ledgers: ReadLedger[] | undefined = await result(data.get('ledgers'))
+      if (!ledgers?.some(row => row.ledger_id === id)) return false
+      data.put(ledgers.filter(row => row.ledger_id !== id), 'ledgers')
+      data.delete('version')
+      data.delete('cursor:' + id)
+      data.delete('warm:' + id)
+      for (const key of await result(data.getAllKeys())) {
+        if (typeof key !== 'string' || !key.startsWith('/')) continue
+        const [path, query] = key.split('?')
+        const scope = /^\/(?:read\/)?ledgers\/([^/]+)\//.exec(path)?.[1]
+        const ledgerId = scope ? decodeURIComponent(scope) : new URLSearchParams(query).get('ledger_id')
+        if (!ledgerId || ledgerId === id) data.delete(key)
+      }
+      tx.objectStore('rows').delete(IDBKeyRange.bound([id], [id, []]))
+      const outbox = tx.objectStore('outbox')
+      for (const op of await result<Operation[]>(outbox.getAll())) {
+        if (op.ledgerId === id) outbox.delete(op.id)
+      }
+      return true
+    })
+  }
+
   // 撤权时同时清空跨账本汇总、游标和流水，防止通过账户明细读回旧数据。
   clear(discard: boolean, revoked: string[] = []) {
     return this.run(['data', 'rows', 'outbox'], 'readwrite', async tx => {

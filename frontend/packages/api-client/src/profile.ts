@@ -26,7 +26,7 @@ export async function patchProfileMe(
     /** 主题色 hex,例如 `#FF9800`。 */
     theme_primary_color?: string
     /** 外观偏好(header_skin / compact_amount / show_transaction_time)。 */
-    appearance?: Omit<ProfileAppearance, 'account_groups' | keyof NavigationPatch | 'ledger_icons_version' | 'web_navigation_version'>
+    appearance?: Omit<ProfileAppearance, 'account_groups' | keyof NavigationPatch | 'ledger_icons_version' | 'web_navigation_version' | 'default_ledger_id_version'>
     account_groups?: AccountGroups
     /** AI 配置整体替换 —— **整体**替换语义,server 直接覆盖。调用方必须先读
      *  当前 profile.ai_config,merge 后整体推,否则 mobile-only 字段
@@ -41,6 +41,7 @@ export async function patchProfileMe(
   const appearance = payload.appearance && {
     ...payload.appearance, account_groups: undefined, web_navigation: undefined,
     web_navigation_version: undefined, ledger_icons: undefined, ledger_icons_version: undefined,
+    default_ledger_id: undefined, default_ledger_id_version: undefined,
   }
   const profile = await authedPatch<ProfileMe>('/profile/me', token, { ...payload, appearance })
   return {

@@ -136,7 +136,7 @@ def _dump_appearance_json(value: dict | None) -> str | None:
 
 
 def _patched_appearance(saved_json: str | None, req: UserProfilePatchRequest) -> str | None:
-    if all(value is None for value in (
+    if "default_ledger_id" not in req.model_fields_set and all(value is None for value in (
         req.appearance, req.recording_category_sort, req.account_groups, req.web_navigation, req.ledger_icons,
     )):
         return saved_json

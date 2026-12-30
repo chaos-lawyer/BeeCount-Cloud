@@ -1427,7 +1427,7 @@ export function TransactionsPage() {
 
   const onDeleteLedger = async (ledgerId: string) => {
     await deleteLedger(token, ledgerId)
-    await refreshCurrent('overview')
+    void refreshLedgers(ledgerId).catch(handleTopLevelLoadError)
     setSuccessNotice(t('notice.ledgerDeleted'))
   }
 

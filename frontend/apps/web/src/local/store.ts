@@ -55,6 +55,10 @@ export function pollLocalWorkspace() {
   return true
 }
 
+export async function removeLocalLedger(uid: string, id: string) {
+  if (active?.uid === uid) await active.removeLedger(id)
+}
+
 export function syncNow(rebuild = false) { active?.schedule(0, rebuild) }
 export async function discardOperation(id: string) { await active?.resolve(id) }
 export async function resolveOperation(id: string, revision: number) { await active?.resolve(id, revision) }

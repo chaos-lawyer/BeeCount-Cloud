@@ -114,36 +114,65 @@ export class Workspace implements LocalData {
     }
   }
 
-  private purgePages() {
-    this.visibleLedgers = undefined
+  private purgePages(rows?: ReadLedger[]) {
+    this.visibleLedgers = rows
     this.generation++
     this.view.invalidate()
     this.requests.clear()
     clearPersistedUserCache(this.uid)
-    window.dispatchEvent(new Event('beecount:local-clear'))
+    window.dispatchEvent(new CustomEvent('beecount:local-clear', { detail: rows }))
+  }
+
+  async removeLedger(id: string) {
+    this.check()
+    if (this.unavailable) return
+    this.changed()
+    this.generation++
+    this.directory = undefined
+    this.visibleLedgers = this.visibleLedgers?.filter(row => row.ledger_id !== id)
+    await this.ready
+    if (await this.db.removeLedger(id)) {
+      const rows = this.visibleLedgers || await this.db.ledgers()
+      this.check()
+      this.purgePages(rows)
+      this.channel?.postMessage('clear')
+      await this.notify(false)
+    }
   }
 
   private async loadLedgers() {
+    const generation = this.generation
     const list = await this.request<ReadLedger[]>('/read/ledgers')
     const allowed = list.filter(isMember)
     const previous = await this.db.ledgers()
+    if (generation !== this.generation) throw new DOMException('Access changed', 'AbortError')
     const revoked = previous?.filter(row => !allowed.some(l => l.ledger_id === row.ledger_id)) ?? []
     if (revoked.length) {
       await this.db.clear(false, revoked.map(row => row.ledger_id))
-      this.purgePages()
-      this.channel?.postMessage('clear')
+      if (generation !== this.generation) throw new DOMException('Access changed', 'AbortError')
     }
     this.check()
     this.visibleLedgers = list
     await this.db.put('ledgers', allowed)
     await this.db.put('adminView', list.length !== allowed.length)
     this.check()
-    window.dispatchEvent(new CustomEvent('beecount:local-ledgers', { detail: list }))
+    if (generation !== this.generation) throw new DOMException('Access changed', 'AbortError')
+    if (revoked.length) {
+      this.purgePages(list)
+      this.channel?.postMessage('clear')
+    } else {
+      window.dispatchEvent(new CustomEvent('beecount:local-ledgers', { detail: list }))
+    }
     return list
   }
 
   private ledgers() {
-    if (!this.directory) this.directory = this.loadLedgers().finally(() => { this.directory = undefined })
+    if (!this.directory) {
+      const request = this.loadLedgers().finally(() => {
+        if (this.directory === request) this.directory = undefined
+      })
+      this.directory = request
+    }
     return this.directory
   }
 
@@ -180,10 +209,12 @@ export class Workspace implements LocalData {
     try {
       if (path === '/read/ledgers') {
         const local = (navigator.onLine && this.visibleLedgers) || await this.db.ledgers()
+        if (generation !== this.generation) throw new DOMException('Access changed', 'AbortError')
         if (local && (!navigator.onLine || !this.dirty)) return local
         if (navigator.onLine) {
           try { return await this.ledgers() } catch (err) { if (!transient(err)) throw err }
         }
+        if (generation !== this.generation) throw new DOMException('Access changed', 'AbortError')
         return local ?? fallback()
       }
       if (detail) {

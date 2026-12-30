@@ -30,6 +30,7 @@ import { ConfirmDialog } from '@beecount/web-features'
 import { localizeError } from '../i18n/errors'
 
 import { useAuth } from '../context/AuthContext'
+import { useLedgers } from '../context/LedgersContext'
 
 interface Props {
   open: boolean
@@ -56,6 +57,7 @@ export function SharedLedgerManageDialog({
   const t = useT()
   const toast = useToast()
   const { token } = useAuth()
+  const { refreshLedgers } = useLedgers()
   const [members, setMembers] = useState<LedgerMember[]>([])
   const [invites, setInvites] = useState<LedgerInvite[]>([])
   const [loading, setLoading] = useState(false)
@@ -117,9 +119,8 @@ export function SharedLedgerManageDialog({
           isSelfLeave ? t('sharedLedger.left') : t('sharedLedger.removed'),
         )
         if (isSelfLeave) {
-          // 退出后关闭对话框 — LedgersContext 会通过 WS member_change.removed
-          // 自动刷新列表,本账本会从 sidebar 消失。
           onOpenChange(false)
+          void refreshLedgers(ledgerId).catch(notifyError)
         } else {
           await load()
         }
@@ -127,7 +128,7 @@ export function SharedLedgerManageDialog({
         notifyError(err)
       }
     },
-    [token, ledgerId, t, notifyError, notifySuccess, onOpenChange, load],
+    [token, ledgerId, t, notifyError, notifySuccess, onOpenChange, load, refreshLedgers],
   )
 
   const onCreate = useCallback(async () => {
