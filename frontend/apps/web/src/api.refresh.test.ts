@@ -1,14 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   API_BASE, authedGet, authedPost, clearStoredSession, configureHttp,
-  downloadAttachment, getStoredRefreshToken, refreshAuth, streamAsk, uploadProfileAvatar,
+  downloadAttachment, getStoredRefreshToken, login, refreshAuth, streamAsk, uploadProfileAvatar,
 } from '@beecount/api-client'
 
 const refreshKey = `beecount.refresh_token.${API_BASE}`
+const deviceKey = `beecount.web.device_id.${API_BASE}`
 const storage = new Map<string, string>()
 const logout = vi.fn(clearStoredSession)
 const request = vi.fn<typeof fetch>()
 const expired = () => Response.json({ error: { code: 'AUTH_INVALID_TOKEN', message: 'Invalid token' } }, { status: 401 })
+const revoked = () => Response.json({ error: { code: 'DEVICE_REVOKED', message: 'device_revoked' } }, { status: 401 })
 const renewed = () => Response.json({ access_token: 'fresh', refresh_token: 'rotated' })
 const ok = () => Response.json({ ok: true })
 
@@ -21,6 +23,7 @@ function deferred<T>() {
 beforeEach(() => {
   storage.clear()
   storage.set(refreshKey, 'refresh')
+  storage.set(deviceKey, 'web-a')
   vi.stubGlobal('window', { localStorage: {
     getItem: (key: string) => storage.get(key) ?? null,
     setItem: (key: string, value: string) => storage.set(key, value),
@@ -36,6 +39,70 @@ afterEach(() => {
 })
 
 describe('Web 登录续期', () => {
+  it.each([
+    ['原始请求', [revoked]],
+    ['仅返回 detail', [() => Response.json({ detail: 'device_revoked' }, { status: 401 })]],
+    ['续期', [expired, revoked]],
+    ['重放', [expired, renewed, revoked]],
+  ] as const)('%s收到设备撤销立即退出，不再续期或登录', async (_, responses) => {
+    for (const response of responses) request.mockResolvedValueOnce(response())
+    await expect(authedGet('/read', 'old')).rejects.toMatchObject({ status: 401 })
+    expect(request).toHaveBeenCalledTimes(responses.length)
+    expect(logout).toHaveBeenCalledTimes(1)
+    expect(logout).toHaveBeenCalledWith('device_revoked')
+    expect(getStoredRefreshToken()).toBeNull()
+    expect(storage.has(deviceKey)).toBe(false)
+  })
+
+  it('撤销发生在续期中，迟到的续期不能恢复登录或重放写入', async () => {
+    const exchange = deferred<Response>()
+    request.mockResolvedValueOnce(expired()).mockReturnValueOnce(exchange.promise).mockResolvedValueOnce(revoked())
+    const write = authedPost('/write', 'old', {})
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+    await expect(authedGet('/read', 'old')).rejects.toMatchObject({ code: 'DEVICE_REVOKED' })
+    exchange.resolve(renewed())
+    await expect(write).rejects.toMatchObject({ name: 'AbortError' })
+    expect(request).toHaveBeenCalledTimes(3)
+    expect(logout).toHaveBeenCalledTimes(1)
+    expect(getStoredRefreshToken()).toBeNull()
+  })
+
+  it('撤销后手动登录不带旧设备 ID，保存新设备和会话', async () => {
+    request.mockResolvedValueOnce(revoked()).mockResolvedValueOnce(Response.json({
+      device_id: 'web-b', access_token: 'new', refresh_token: 'new-login',
+    }))
+    await expect(authedGet('/read', 'old')).rejects.toMatchObject({ code: 'DEVICE_REVOKED' })
+    await login('u@example.test', 'test')
+    expect(request.mock.calls[1][0]).toBe(`${API_BASE}/auth/login`)
+    expect(JSON.parse(String(request.mock.calls[1][1]?.body))).not.toHaveProperty('device_id')
+    expect(storage.get(deviceKey)).toBe('web-b')
+    expect(getStoredRefreshToken()).toBe('new-login')
+  })
+
+  it.each([expired, revoked])('另一标签同账号重新登录后，旧 401 (%s) 不使用或清除新凭据', async response => {
+    const late = deferred<Response>()
+    request.mockReturnValueOnce(late.promise)
+    const write = authedPost('/write', 'old', {})
+    storage.set(deviceKey, 'web-b')
+    storage.set(refreshKey, 'new-login')
+    late.resolve(response())
+    await expect(write).rejects.toBeDefined()
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(logout).not.toHaveBeenCalled()
+    expect(getStoredRefreshToken()).toBe('new-login')
+  })
+
+  it('旧登录重放时的撤销响应不能踢出新登录', async () => {
+    const late = deferred<Response>()
+    request.mockResolvedValueOnce(expired()).mockResolvedValueOnce(renewed()).mockReturnValueOnce(late.promise)
+    const previous = authedPost('/write', 'old', {})
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(3))
+    configureHttp({ accessToken: 'new', refreshToken: refreshAuth, onLogout: logout })
+    late.resolve(revoked())
+    await expect(previous).rejects.toMatchObject({ code: 'DEVICE_REVOKED' })
+    expect(logout).not.toHaveBeenCalled()
+  })
+
   it('重试保留请求体和幂等键，下一轮使用轮换后的刷新令牌', async () => {
     request.mockResolvedValueOnce(expired()).mockResolvedValueOnce(renewed()).mockResolvedValueOnce(ok())
     await expect(authedPost('/write', 'old', { amount: 20 }, 'key')).resolves.toEqual({ ok: true })

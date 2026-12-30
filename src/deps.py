@@ -8,6 +8,7 @@ from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from .config import get_settings
 from .database import DEVICE_ACTIVITY_AFTER_CLOSE, SessionLocal, get_db
 from .ledger_access import get_accessible_ledger_by_external_id
 from .models import Device, Ledger, PersonalAccessToken, User
@@ -23,6 +24,7 @@ from .security import (
 _BUMP_CACHE: dict[str, datetime] = {}
 _BUMP_LOCK = Lock()
 _BUMP_THRESHOLD = timedelta(seconds=60)
+DEVICE_REVOKED = "device_revoked"
 
 
 def _bump_device_last_seen(device_id: str, user_id: str) -> None:
@@ -37,7 +39,7 @@ def _bump_device_last_seen(device_id: str, user_id: str) -> None:
         with SessionLocal() as session:
             session.execute(
                 update(Device)
-                .where(Device.id == device_id, Device.user_id == user_id)
+                .where(Device.id == device_id, Device.user_id == user_id, Device.revoked_at.is_(None))
                 .values(last_seen_at=now)
             )
             session.commit()
@@ -146,31 +148,34 @@ def get_current_token_payload(token: str = Depends(oauth2_scheme)) -> dict:
     return payload
 
 
+def require_active_device(db: Session, claims: dict) -> User:
+    """Validate the signed device binding in the same query as the user."""
+    user_id = claims.get("sub")
+    device_id = claims.get("device_id")
+    if not user_id or not isinstance(device_id, str) or not device_id:
+        # Pre-binding access tokens must refresh once. Never trust a caller's
+        # X-Device-ID header to identify the authenticated session.
+        raise HTTPException(401, "Invalid token")
+    row = db.execute(
+        select(User, Device.revoked_at)
+        .join(Device, Device.user_id == User.id)
+        .where(User.id == user_id, Device.id == device_id)
+    ).one_or_none()
+    if row is None or row.revoked_at is not None:
+        raise HTTPException(401, DEVICE_REVOKED)
+    if not row.User.is_enabled:
+        raise HTTPException(403, "User disabled")
+    return row.User
+
+
 def get_current_scopes(
     request: Request,
     token: str = Depends(oauth2_scheme),
+    db: Session = Depends(get_db),
 ) -> set[str]:
-    """取 JWT access token 的 scopes。
-
-    **PAT 在这里被显式拒绝** — PAT 是 LLM/MCP 专用,不允许调常规 API。
-    要走 MCP endpoint 请用 `get_mcp_scopes` / `get_mcp_user`。
-    """
-    if looks_like_pat(token):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="PAT can only be used for MCP endpoints",
-        )
-    try:
-        payload = decode_token(token)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token"
-        ) from exc
-    if payload.get("type") != "access":
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token type")
-    request.state.bc_jwt_payload = payload
-    request.state.bc_auth_kind = "jwt"
-    scopes = payload.get("scopes", [])
+    """All ordinary APIs require a device-bound JWT, including scope-only routes."""
+    get_current_user(request, token, db)
+    scopes = request.state.bc_jwt_payload.get("scopes", [])
     if not isinstance(scopes, list):
         return set()
     return {str(scope) for scope in scopes if scope}
@@ -299,31 +304,26 @@ def get_current_user(
     if isinstance(cached, User):
         return cached
 
-    try:
-        payload = decode_token(token)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token"
-        ) from exc
-    if payload.get("type") != "access":
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token type")
-    user_id = payload.get("sub")
-    if not user_id:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
-    user = db.scalar(select(User).where(User.id == user_id))
-    if not user:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
-    if not user.is_enabled:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User disabled")
+    payload = get_current_token_payload(token)
+    if payload.get("client_type") == "mcp_internal":
+        # A signed, short-lived ASGI self-call from an authorized MCP tool.
+        # Neither login nor refresh issues this client type. No device-management
+        # or account routes are available to it, even with app:write scope.
+        prefix = get_settings().api_prefix
+        routes = ("write", "attachments", "ai", "reconciliation")
+        if not any(request.url.path.startswith(f"{prefix}/{name}/") for name in routes):
+            raise HTTPException(403, "Insufficient scope")
+        user = db.scalar(select(User).where(User.id == payload.get("sub"), User.is_enabled.is_(True)))
+        if user is None:
+            raise HTTPException(403, "User disabled")
+    else:
+        user = require_active_device(db, payload)
+        db.info[DEVICE_ACTIVITY_AFTER_CLOSE] = partial(
+            _bump_device_last_seen, payload["device_id"], user.id
+        )
     request.state.bc_user = user
     request.state.bc_auth_kind = "jwt"
-
-    # 每次鉴权请求 bump 对应 device 的 last_seen_at(仅 JWT 路径,PAT 不绑 device)
-    device_id = request.headers.get("X-Device-ID") or request.headers.get("x-device-id")
-    if device_id:
-        db.info[DEVICE_ACTIVITY_AFTER_CLOSE] = partial(
-            _bump_device_last_seen, device_id.strip(), user.id
-        )
+    request.state.bc_jwt_payload = payload
     return user
 
 

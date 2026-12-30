@@ -62,6 +62,7 @@ from ..schemas import (
 )
 from ..services import data_cleanup as data_cleanup_svc
 from ..services.ai.docs_refresh import get_docs_refresh_service
+from ..time_utils import as_utc
 from ..security import SCOPE_APP_WRITE, SCOPE_OPS_WRITE, hash_password, verify_password
 from .. import projection, snapshot_cache
 
@@ -167,13 +168,11 @@ def _load_user_profile_map(db: Session, user_ids: list[str]) -> dict[str, UserPr
     return {row.user_id: row for row in rows}
 
 
-def _to_admin_device_out(device: Device, user_email: str, *, threshold: datetime) -> AdminDeviceOut:
-    last_seen = device.last_seen_at
-    compare_threshold = threshold
-    if last_seen.tzinfo is None and threshold.tzinfo is not None:
-        compare_threshold = threshold.replace(tzinfo=None)
-    elif last_seen.tzinfo is not None and threshold.tzinfo is None:
-        compare_threshold = threshold.replace(tzinfo=timezone.utc)
+def _to_admin_device_out(
+    device: Device, user_email: str, *, threshold: datetime, current_device_id: str,
+) -> AdminDeviceOut:
+    # SQLite drops the timezone on read. All stored timestamps are UTC.
+    last_seen = as_utc(device.last_seen_at)
     return AdminDeviceOut(
         id=device.id,
         name=device.name,
@@ -182,9 +181,10 @@ def _to_admin_device_out(device: Device, user_email: str, *, threshold: datetime
         os_version=device.os_version,
         device_model=device.device_model,
         last_ip=device.last_ip,
-        created_at=device.created_at,
+        created_at=as_utc(device.created_at),
         last_seen_at=last_seen,
-        is_online=last_seen >= compare_threshold and device.revoked_at is None,
+        is_online=last_seen >= as_utc(threshold) and device.revoked_at is None,
+        is_current=device.id == current_device_id,
         user_id=device.user_id,
         user_email=user_email,
     )
@@ -645,6 +645,7 @@ def online_devices(
 
 @router.get("/devices", response_model=AdminDeviceListOut)
 def list_devices(
+    request: Request,
     q: str | None = Query(default=None),
     user_id: str | None = Query(default=None),
     online_only: bool = Query(default=False),
@@ -701,7 +702,13 @@ def list_devices(
     rows = db.execute(data_query).all()
     return AdminDeviceListOut(
         total=total,
-        items=[_to_admin_device_out(device, email, threshold=online_threshold) for device, email in rows],
+        items=[
+            _to_admin_device_out(
+                device, email, threshold=online_threshold,
+                current_device_id=request.state.bc_jwt_payload["device_id"],
+            )
+            for device, email in rows
+        ],
     )
 
 

@@ -1,14 +1,21 @@
+import { Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
 import {
   Badge,
   Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
   useT
 } from '@beecount/ui'
 
 import type { AdminDevice } from '@beecount/api-client'
 
-import { formatIsoDateTime } from '../format'
+import { formatIsoDateTimeLocal } from '../format'
 
 // 根据 platform 选一个图标 + 语义色。
 function deviceIcon(row: AdminDevice): { glyph: string; color: string } {
@@ -39,6 +46,8 @@ function makeTimeAgo(t: TFn) {
 
 type OpsDevicesPanelProps = {
   rows: AdminDevice[]
+  sessionUserId?: string | null
+  onRemove?: (device: AdminDevice) => Promise<boolean>
   onReload: () => void
   recommendedAppVersion?: string | null
 }
@@ -65,7 +74,7 @@ function _isOutdatedMobileApp(
 }
 
 type DeviceRow = AdminDevice & {
-  session_count: number
+  sessions: AdminDevice[]
 }
 
 function _normalizeFingerprintPart(value: string | null): string {
@@ -73,14 +82,14 @@ function _normalizeFingerprintPart(value: string | null): string {
 }
 
 function _deviceFingerprint(row: AdminDevice): string {
-  return [
-    _normalizeFingerprintPart(row.user_id),
+  return JSON.stringify([
+    row.user_id,
     _normalizeFingerprintPart(row.name),
     _normalizeFingerprintPart(row.platform),
     _normalizeFingerprintPart(row.device_model),
     _normalizeFingerprintPart(row.os_version),
     _normalizeFingerprintPart(row.app_version),
-  ].join('|')
+  ])
 }
 
 function _safeTimestamp(value: string): number {
@@ -90,11 +99,14 @@ function _safeTimestamp(value: string): number {
 
 export function OpsDevicesPanel({
   rows,
+  sessionUserId,
+  onRemove,
   onReload,
   recommendedAppVersion,
 }: OpsDevicesPanelProps) {
   const t = useT()
   const timeAgo = useMemo(() => makeTimeAgo(t), [t])
+  const [target, setTarget] = useState<DeviceRow | null>(null)
   const [showAllSessions, setShowAllSessions] = useState(false)
 
   const dedupedRows = useMemo<DeviceRow[]>(() => {
@@ -115,7 +127,7 @@ export function OpsDevicesPanel({
       const primary = bucket[0]
       out.push({
         ...primary,
-        session_count: bucket.length,
+        sessions: bucket,
       })
     }
     out.sort((a, b) => _safeTimestamp(b.last_seen_at) - _safeTimestamp(a.last_seen_at))
@@ -123,7 +135,7 @@ export function OpsDevicesPanel({
   }, [rows])
 
   const visibleRows = useMemo<DeviceRow[]>(
-    () => (showAllSessions ? rows.map((row) => ({ ...row, session_count: 1 })) : dedupedRows),
+    () => (showAllSessions ? rows.map((row) => ({ ...row, sessions: [row] })) : dedupedRows),
     [showAllSessions, rows, dedupedRows]
   )
 
@@ -158,6 +170,9 @@ export function OpsDevicesPanel({
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {visibleRows.map((row) => {
                 const { glyph, color } = deviceIcon(row)
+                const current = row.sessions.some(item => item.is_current)
+                const canRemove = onRemove && sessionUserId && row.user_id === sessionUserId &&
+                  row.sessions.some(item => item.is_current === false)
                 return (
                   <div
                     key={row.id}
@@ -169,7 +184,7 @@ export function OpsDevicesPanel({
                       style={{ background: color, opacity: 0.1 }}
                       aria-hidden
                     />
-                    <div className="relative space-y-3">
+                    <div className="relative flex h-full flex-col gap-3">
                       <div className="flex items-start gap-3">
                         <div
                           className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xl"
@@ -222,19 +237,19 @@ export function OpsDevicesPanel({
                         </div>
                       </div>
 
-                      <div className="space-y-1 text-[11px] text-muted-foreground">
+                      <div className="flex-1 space-y-1 text-[11px] text-muted-foreground">
                         <div className="flex items-center justify-between gap-2">
                           <span>{t('ops.device.header.lastSeen')}</span>
                           <span
                             className="font-medium text-foreground"
-                            title={formatIsoDateTime(row.last_seen_at)}
+                            title={formatIsoDateTimeLocal(row.last_seen_at)}
                           >
                             {timeAgo(row.last_seen_at)}
                           </span>
                         </div>
                         <div className="flex items-center justify-between gap-2">
                           <span>{t('ops.device.header.firstSeen')}</span>
-                          <span title={formatIsoDateTime(row.created_at)}>
+                          <span title={formatIsoDateTimeLocal(row.created_at)}>
                             {timeAgo(row.created_at)}
                           </span>
                         </div>
@@ -244,21 +259,112 @@ export function OpsDevicesPanel({
                             <span className="font-mono text-[10px]">{row.last_ip}</span>
                           </div>
                         ) : null}
-                        {!showAllSessions && row.session_count > 1 ? (
+                        {showAllSessions && (
+                          <div className="flex items-center justify-between gap-2">
+                            <span>ID</span>
+                            <span className="font-mono text-[10px]" title={row.id}>{row.id.slice(-8)}</span>
+                          </div>
+                        )}
+                        {!showAllSessions && row.sessions.length > 1 ? (
                           <div className="flex items-center justify-between gap-2">
                             <span>{t('ops.device.header.sessions')}</span>
                             <Badge variant="secondary" className="text-[10px]">
-                              {t('ops.devices.sessionCount', { count: row.session_count })}
+                              {t('ops.devices.sessionCount', { count: row.sessions.length })}
                             </Badge>
                           </div>
                         ) : null}
                       </div>
+                      {(current || canRemove) && (
+                        <div className="flex min-h-9 flex-wrap items-center gap-1 border-t border-border/60 pt-2">
+                          {current && <Badge variant="secondary">{t('ops.devices.current')}</Badge>}
+                          {canRemove && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="ml-auto h-8 gap-1.5 px-2 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                              onClick={() => setTarget(row)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                              {t(row.sessions.length > 1 ? 'ops.devices.removeSession' : 'ops.devices.remove')}
+                            </Button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
                 )
               })}
         </div>
       )}
+      {target && onRemove && (
+        <RemoveDeviceDialog row={target} onRemove={onRemove} onClose={() => setTarget(null)} />
+      )}
     </div>
+  )
+}
+
+function RemoveDeviceDialog({ row, onRemove, onClose }: {
+  row: DeviceRow
+  onRemove: (device: AdminDevice) => Promise<boolean>
+  onClose: () => void
+}) {
+  const t = useT()
+  const grouped = row.sessions.length > 1
+  const [selectedId, setSelectedId] = useState(grouped ? '' : row.id)
+  const [busy, setBusy] = useState(false)
+  const selected = row.sessions.find(item => item.id === selectedId && item.is_current === false)
+
+  async function confirm() {
+    if (!selected || busy) return
+    setBusy(true)
+    if (await onRemove(selected)) onClose()
+    else setBusy(false)
+  }
+
+  return (
+    <Dialog open onOpenChange={open => { if (!open && !busy) onClose() }}>
+      <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto" showCloseButton={!busy}>
+        <DialogHeader className="pr-5">
+          <DialogTitle className="break-words">
+            {t('ops.devices.confirmRemove', { name: row.name || row.device_model || row.platform || t('ops.device.unknownName') })}
+          </DialogTitle>
+          <DialogDescription>{t('ops.devices.removeHint')}</DialogDescription>
+        </DialogHeader>
+        <fieldset className="min-w-0 space-y-2" disabled={busy}>
+          {grouped && <legend className="text-sm font-medium">{t('ops.devices.chooseSession')}</legend>}
+          <div className="max-h-[40dvh] space-y-2 overflow-y-auto">
+            {row.sessions.map(item => (
+              <label
+                key={item.id}
+                className="flex items-center gap-3 rounded-lg border p-3 text-xs has-[:checked]:border-primary has-[:disabled]:bg-muted/50"
+              >
+                {grouped && (
+                  <input
+                    type="radio"
+                    name="device-session"
+                    disabled={item.is_current !== false}
+                    checked={selectedId === item.id}
+                    onChange={() => setSelectedId(item.id)}
+                  />
+                )}
+                <span className="min-w-0 space-y-1">
+                  <span className="block">{t('ops.device.header.lastSeen')} · {formatIsoDateTimeLocal(item.last_seen_at)}</span>
+                  <span className="block break-all font-mono text-muted-foreground">
+                    {item.last_ip && `${item.last_ip} · `}ID {item.id.slice(-8)}
+                  </span>
+                </span>
+                {item.is_current && <Badge className="shrink-0" variant="secondary">{t('ops.devices.current')}</Badge>}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <DialogFooter>
+          <Button variant="outline" disabled={busy} onClick={onClose}>{t('common.cancel')}</Button>
+          <Button variant="destructive" disabled={!selected || busy} onClick={() => void confirm()}>
+            {t(busy ? 'ops.devices.removing' : 'common.delete')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }

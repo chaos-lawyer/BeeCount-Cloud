@@ -780,6 +780,7 @@ export type TagPayload = {
 }
 
 export type AdminDevice = {
+  is_current?: boolean
   id: string
   name: string
   platform: string

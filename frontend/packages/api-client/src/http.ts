@@ -43,11 +43,12 @@ export interface LocalData {
 
 type HttpSession = {
   local?: LocalData
+  deviceId: string | null
   accessToken?: string
   previousToken?: string
   refreshToken: () => Promise<string>
   onTokenRefreshed?: (token: string) => void
-  onLogout?: (() => void) | null
+  onLogout?: ((reason?: 'device_revoked') => void) | null
   inFlight?: Promise<string>
 }
 
@@ -61,7 +62,7 @@ export function configureHttp(opts: {
   onTokenRefreshed?: HttpSession['onTokenRefreshed']
   onLogout?: HttpSession['onLogout']
 }): void {
-  session = opts.refreshToken ? { ...opts, refreshToken: opts.refreshToken } : undefined
+  session = opts.refreshToken ? { ...opts, deviceId: currentDeviceId(), refreshToken: opts.refreshToken } : undefined
 }
 
 export function localDataFor(token: string) {
@@ -128,20 +129,47 @@ function authHeaders(token: string): Record<string, string> {
   return out
 }
 
+function endSession(auth: HttpSession, reason?: 'device_revoked') {
+  // 另一标签页可能已用同一账号登录到新设备，旧响应不能清除新凭据。
+  if (auth !== session || auth.deviceId !== currentDeviceId()) return
+  session = undefined
+  auth.onLogout?.(reason)
+}
+
+/** 只接受当前连接所用令牌的撤销通知。 */
+export function handleSocketRevocation(token: string) {
+  if (session?.accessToken === token) endSession(session, 'device_revoked')
+}
+
+function isDeviceRevoked(error: ApiError) {
+  return error.status === 401 && (error.code === 'DEVICE_REVOKED' || error.message === 'device_revoked')
+}
+
+async function unauthorized(auth: HttpSession, response: Response) {
+  const error = await extractApiError(response)
+  if (isDeviceRevoked(error)) {
+    endSession(auth, 'device_revoked')
+    throw error
+  }
+  return error
+}
+
 async function doRefresh(auth: HttpSession, expired: string): Promise<string> {
+  if (auth.deviceId !== currentDeviceId()) throw new DOMException('Session changed', 'AbortError')
   let fresh: string
   try {
     fresh = await auth.refreshToken()
   } catch (err) {
     // 只有续期接口明确拒绝凭据（含本地缺失）才能结束本次登录。
     // 在共享 Promise 内处理，多个等待者只触发一次退出。
-    if (session === auth && err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-      session = undefined
-      auth.onLogout?.()
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+      endSession(auth, isDeviceRevoked(err) ? 'device_revoked' : undefined)
     }
     throw err
   }
   if (session !== auth) throw new DOMException('Session changed', 'AbortError')
+  // 旧版会话可能首次续期才获得设备 ID。
+  auth.deviceId ??= currentDeviceId()
   auth.previousToken = expired
   auth.accessToken = fresh
   auth.onTokenRefreshed?.(fresh)
@@ -194,7 +222,7 @@ export async function authedFetch(path: string, token: string, options: RequestO
   const res = await makeRequest(sent)
   if (res.status !== 401 || !auth || !belongsToSession || auth !== session) return res
 
-  const error = await extractApiError(res)
+  const error = await unauthorized(auth, res)
   options.signal?.throwIfAborted()
   // 服务端对过期的访问令牌返回 AUTH_INVALID_TOKEN。兼容没有错误码的 401，
   // 设备无效、二次密码校验失败和权限不足等业务错误直接交给调用方。
@@ -205,7 +233,9 @@ export async function authedFetch(path: string, token: string, options: RequestO
     : await waitForRefresh(auth, sent, options.signal)
   options.signal?.throwIfAborted()
   if (auth !== session) throw new DOMException('Session changed', 'AbortError')
-  return makeRequest(fresh)
+  const retry = await makeRequest(fresh)
+  if (retry.status === 401) throw await unauthorized(auth, retry)
+  return retry
 }
 
 export async function authedGet<T>(

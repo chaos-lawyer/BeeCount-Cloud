@@ -53,7 +53,7 @@ def test_websocket_waiting_for_db_keeps_event_loop_available(one_connection_pool
     app = FastAPI()
     app.state.ws_manager = WSConnectionManager()
     app.include_router(ws.router)
-    token, _ = create_access_token(USER_ID, scopes=[SCOPE_WEB_WRITE], client_type="web")
+    token, _ = create_access_token(USER_ID, device_id=DEVICE_ID, scopes=[SCOPE_WEB_WRITE], client_type="web")
 
     def handshake(client: TestClient):
         with client.websocket_connect("/ws", params={"token": token}) as socket:
@@ -77,7 +77,7 @@ def test_authenticated_device_activity_waits_until_request_session_is_closed(one
     monkeypatch.setattr(deps, "SessionLocal", sessions)
     monkeypatch.setattr(deps, "_BUMP_CACHE", {})
     app = FastAPI()
-    token, _ = create_access_token(USER_ID, scopes=[SCOPE_WEB_READ], client_type="web")
+    token, _ = create_access_token(USER_ID, device_id=DEVICE_ID, scopes=[SCOPE_WEB_READ], client_type="web")
 
     @app.get("/profile")
     def profile(user: User = Depends(deps.get_current_user)):

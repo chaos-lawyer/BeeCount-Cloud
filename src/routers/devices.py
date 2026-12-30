@@ -2,11 +2,13 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
+from ..concurrency import lock_sqlite_writer
 from ..config import get_settings
 from ..database import get_db
 from ..deps import get_current_user, require_any_scopes, require_scopes
@@ -121,31 +123,40 @@ def device_sync_health(
                             failures=[SyncFailureDetail.from_row(row) for row in streaks])
 
 
+def _revoke_device(db: Session, user_id: str, device_id: str) -> None:
+    # Never delete the Device row: sync receipts and diagnostic history reference it.
+    lock_sqlite_writer(db)
+    device = db.scalar(
+        select(Device).where(Device.id == device_id, Device.user_id == user_id).with_for_update()
+    )
+    if device is None:
+        raise HTTPException(404, "Device not found")
+    now = datetime.now(timezone.utc)
+    if device.revoked_at is None:
+        device.revoked_at = now
+    db.execute(
+        update(RefreshToken)
+        .where(
+            RefreshToken.user_id == user_id,
+            RefreshToken.device_id == device_id,
+            RefreshToken.revoked_at.is_(None),
+        )
+        .values(revoked_at=now)
+    )
+    db.commit()
+
+
 @router.post("/{device_id}/revoke")
-def revoke_device(
+async def revoke_device(
     device_id: str,
+    request: Request,
     _scopes: set[str] = Depends(_DEVICE_SCOPE_DEP),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict:
-    device = db.scalar(
-        select(Device).where(Device.id == device_id, Device.user_id == current_user.id)
-    )
-    if not device:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found")
-
-    now = datetime.now(timezone.utc)
-    device.revoked_at = now
-
-    refresh_tokens = db.scalars(
-        select(RefreshToken).where(
-            RefreshToken.user_id == current_user.id,
-            RefreshToken.device_id == device_id,
-            RefreshToken.revoked_at.is_(None),
-        )
-    ).all()
-    for token in refresh_tokens:
-        token.revoked_at = now
-
-    db.commit()
+    if device_id == request.state.bc_jwt_payload["device_id"]:
+        raise HTTPException(409, "current_device")
+    user_id = current_user.id
+    await run_in_threadpool(_revoke_device, db, user_id, device_id)
+    await request.app.state.ws_manager.disconnect_device(user_id, device_id)
     return {"ok": True, "device_id": device_id}

@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from fastapi import WebSocket
 from sqlalchemy.engine import URL
 
+from .deps import DEVICE_REVOKED
 from .metrics import metrics
 from .ws_relay import PAGE_SIZE, WebSocketRelay
 
@@ -16,6 +17,7 @@ logger = logging.getLogger(__name__)
 class WSConnectionManager:
     def __init__(self) -> None:
         self._connections: dict[str, dict[WebSocket, int]] = defaultdict(dict)
+        self._device_ids: dict[WebSocket, str] = {}
         self._relay: WebSocketRelay | None = None
         self._listener: asyncio.Task | None = None
         self._wake: asyncio.Event | None = None
@@ -43,18 +45,36 @@ class WSConnectionManager:
             self._relay = None
         self._wake = None
 
-    async def connect(self, user_id: str, websocket: WebSocket) -> None:
+    async def connect(self, user_id: str, websocket: WebSocket, *, device_id: str | None = None) -> None:
         # Subscribe before accepting the socket so a write during the handshake
         # will be included. A new socket should never receive older queued frames.
         async with self._subscribe:
             cursor = await asyncio.to_thread(self._relay.latest) if self._relay else 0
             await websocket.accept()
             self._connections[user_id][websocket] = cursor
+            if device_id:
+                self._device_ids[websocket] = device_id
             if self._relay and self._listener is None:
                 self._listener = asyncio.create_task(self._listen(cursor))
         metrics.set_gauge("beecount_online_ws_users", float(len(self._connections)))
 
+    async def disconnect_device(self, user_id: str, device_id: str) -> None:
+        async with self._subscribe:
+            sockets = [
+                ws for ws in self._connections.get(user_id, {}) if self._device_ids.get(ws) == device_id
+            ]
+        await asyncio.gather(*(self._close_revoked(user_id, ws) for ws in sockets))
+
+    async def _close_revoked(self, user_id: str, websocket: WebSocket) -> None:
+        try:
+            await asyncio.wait_for(websocket.close(code=4401, reason=DEVICE_REVOKED), timeout=1)
+        except Exception:
+            pass
+        finally:
+            self.disconnect(user_id, websocket)
+
     def disconnect(self, user_id: str, websocket: WebSocket) -> None:
+        self._device_ids.pop(websocket, None)
         if user_id in self._connections:
             self._connections[user_id].pop(websocket, None)
             if not self._connections[user_id]:
@@ -115,7 +135,17 @@ class WSConnectionManager:
             recipients = [ws for ws, since in self._connections.get(user_id, {}).items()
                           if frame_id is None or frame_id > since]
 
+        # Cross-worker revocations must take effect even if the worker missed
+        # a notification. Check all local target devices in one relay-pool query.
+        ids = {self._device_ids[ws] for ws in recipients if ws in self._device_ids}
+        active = await asyncio.to_thread(self._relay.active_devices, user_id, ids) if self._relay and ids else ids
+
         async def send(ws: WebSocket) -> None:
+            if ws not in self._connections.get(user_id, {}):
+                return
+            if ws in self._device_ids and self._device_ids[ws] not in active:
+                await self._close_revoked(user_id, ws)
+                return
             try:
                 await asyncio.wait_for(ws.send_text(message), timeout=3)
             except Exception:

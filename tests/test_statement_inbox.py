@@ -96,7 +96,7 @@ def test_app_credentials_are_bound_to_one_refresh_session(mobile):
         row = db.get(RefreshToken, claims["refresh_id"])
         assert row.token_hash == hash_token(registration["refresh_token"])
         assert int(row.expires_at.replace(tzinfo=timezone.utc).timestamp()) == claims["exp"]
-    sid = _ok(_upload(c, headers=_auth(claims["sub"])))["id"]
+    sid = _ok(_upload(c, headers=_auth(claims["sub"], device_id=registration["device_id"])))["id"]
     check_inbox(c, bearer(reg), sid)
     check_inbox(c, bearer(registration["access_token"]), sid)
     session = _ok(c.post(AUTH + "/login", json=LOGIN))

@@ -36,6 +36,8 @@ _DETAIL_ERROR_CODE_RULES: list[tuple[str, str]] = [
     ("backup metadata must be a json object", "BACKUP_METADATA_INVALID"),
     ("snapshot content is not valid json", "BACKUP_SNAPSHOT_INVALID"),
     ("snapshot content must be a json object", "BACKUP_SNAPSHOT_INVALID"),
+    ("device_revoked", "DEVICE_REVOKED"),
+    ("current_device", "CURRENT_DEVICE"),
     ("invalid device", "DEVICE_INVALID"),
     ("too many requests", "RATE_LIMITED"),
     ("refresh token expired", "AUTH_REFRESH_EXPIRED"),

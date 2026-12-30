@@ -69,9 +69,10 @@ def _mail(rows=ROWS, *, delta=0, year=2031, cards=None):
     return mail.as_bytes()
 
 
-def _auth(user="owner", scopes=(SCOPE_WEB_READ, SCOPE_WEB_WRITE)):
+def _auth(user="owner", scopes=(SCOPE_WEB_READ, SCOPE_WEB_WRITE), *, device_id=None):
     token, _ = create_access_token(
-        user, scopes=list(scopes), client_type="app" if SCOPE_APP_WRITE in scopes else "web"
+        user, scopes=list(scopes), client_type="app" if SCOPE_APP_WRITE in scopes else "web",
+        device_id=device_id or ("phone" if user == "owner" else "other-phone"),
     )
     return {"Authorization": f"Bearer {token}"}
 
@@ -159,6 +160,7 @@ def api():
         db.flush()
         db.add_all([
             Device(id="phone", user_id="owner"),
+            Device(id="other-phone", user_id="other"),
             Ledger(id="L", external_id="mine", user_id="owner"),
             Ledger(id="S", external_id="shared", user_id="owner"),
             Ledger(id="T", external_id="theirs", user_id="other"),
@@ -195,7 +197,7 @@ def api():
     app.include_router(reconciliation.router, prefix=ROOT)
     app.include_router(sync.router, prefix="/api/v1/sync")
     app.dependency_overrides[get_db] = connection
-    app.state.ws_manager = SimpleNamespace(broadcast_to_user=AsyncMock())
+    app.state.ws_manager = SimpleNamespace(broadcast_to_user=AsyncMock(), disconnect_device=AsyncMock())
     with TestClient(app, headers=_auth()) as client:
         yield client, sessions, app.state.ws_manager.broadcast_to_user
     engine.dispose()

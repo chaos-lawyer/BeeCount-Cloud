@@ -5,13 +5,15 @@ from datetime import datetime, timezone
 from threading import Lock
 from uuid import uuid4
 
+import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from ..concurrency import lock_sqlite_writer
 from ..config import get_settings
 from ..database import get_db
-from ..deps import get_current_user
+from ..deps import DEVICE_REVOKED, get_current_user
 from ..models import Device, RefreshToken, User
 from ..schemas import (
     AuthLoginRequest,
@@ -59,6 +61,8 @@ def _upsert_device(
     os_version: str | None = None,
     device_model: str | None = None,
     last_ip: str | None = None,
+    *,
+    allow_reenroll: bool = False,
 ) -> Device:
     now = datetime.now(timezone.utc)
     target_id = device_id or str(uuid4())
@@ -68,7 +72,8 @@ def _upsert_device(
     # 用户的 device_id,切号/注册新账户后传过来)—— 不能直接 insert 同 id 新行,
     # 会撞 UNIQUE。这里检测到 cross-user 冲突就换新 uuid,登录 response 会把
     # 新 device_id 回给客户端覆盖 localStorage,下次登录就一致了。
-    existing_any = db.scalar(select(Device).where(Device.id == target_id))
+    lock_sqlite_writer(db)
+    existing_any = db.scalar(select(Device).where(Device.id == target_id).with_for_update())
     if existing_any is not None and existing_any.user_id != user_id:
         logger.warning(
             "auth.device_id cross-user collision id=%s prev_user=%s new_user=%s "
@@ -78,9 +83,14 @@ def _upsert_device(
         target_id = str(uuid4())
         existing_any = None
 
-    device = existing_any if (
-        existing_any is not None and existing_any.user_id == user_id
-    ) else None
+    # A revoked ID is permanently retired. A fresh password / 2FA login gets a
+    # new device so no earlier token, receipt or socket can be reactivated.
+    if existing_any is not None and existing_any.revoked_at is not None:
+        if not allow_reenroll:
+            raise HTTPException(401, DEVICE_REVOKED)
+        target_id = str(uuid4())
+        existing_any = None
+    device = existing_any
     if device is None:
         device = Device(
             id=target_id,
@@ -106,7 +116,6 @@ def _upsert_device(
         if last_ip is not None:
             device.last_ip = last_ip
         device.last_seen_at = now
-        device.revoked_at = None
 
     return device
 
@@ -144,6 +153,7 @@ def _issue_tokens(
     target_scopes = scopes or _resolve_scopes(client_type)
     access_token, expires_in = create_access_token(
         user.id,
+        device_id=device.id,
         scopes=target_scopes,
         client_type=client_type,
     )
@@ -246,11 +256,19 @@ def login(
     if not user.is_enabled:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User disabled")
 
-    # 已启用 2FA → 不发 token,改发 challenge,客户端走 /auth/2fa/verify
+    interactive = req.client_type == "web" or req.interactive_login
+    # Refuse a saved-password retry before prompting for a second factor.
+    # _upsert_device also rechecks under lock in case revocation races login.
     if user.totp_enabled:
+        if not interactive and req.device_id and db.scalar(
+            select(Device.revoked_at).where(Device.id == req.device_id, Device.user_id == user.id)
+        ):
+            raise HTTPException(401, DEVICE_REVOKED)
         challenge = create_2fa_challenge_token(
             user.id,
             client_type=req.client_type,
+            device_id=req.device_id,
+            interactive_login=interactive,
         )
         logger.info(
             "auth.login.2fa_challenge user=%s client_type=%s",
@@ -272,6 +290,7 @@ def login(
         os_version=req.os_version,
         device_model=req.device_model,
         last_ip=request.client.host if request.client else None,
+        allow_reenroll=interactive,
     )
     token_response = _issue_tokens(db, user, device, client_type=req.client_type)
     db.commit()
@@ -302,6 +321,15 @@ def refresh(
 ) -> AuthTokenResponse:
     try:
         payload = decode_token(req.refresh_token)
+    except jwt.ExpiredSignatureError as exc:
+        # A long-offline phone must not silently log in after being removed.
+        # Only an exact, previously issued refresh token can yield this signal.
+        revoked = db.scalar(
+            select(Device.revoked_at)
+            .join(RefreshToken, RefreshToken.device_id == Device.id)
+            .where(RefreshToken.token_hash == hash_token(req.refresh_token), RefreshToken.user_id == Device.user_id)
+        )
+        raise HTTPException(401, DEVICE_REVOKED if revoked else "Refresh token expired") from exc
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -327,19 +355,19 @@ def refresh(
     token_h = hash_token(req.refresh_token)
     now = datetime.now(timezone.utc)
 
+    # Serialize with revoke before checking the device or rotating a token.
+    # Keep the device -> refresh row lock order on PostgreSQL.
+    lock_sqlite_writer(db)
     token_row = db.scalar(
-        select(RefreshToken).where(
-            RefreshToken.token_hash == token_h,
-            RefreshToken.user_id == user_id,
-            RefreshToken.revoked_at.is_(None),
-            RefreshToken.expires_at > now,
-        )
+        select(RefreshToken).where(RefreshToken.token_hash == token_h, RefreshToken.user_id == user_id)
     )
     if not token_row:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Refresh token expired",
-        )
+        raise HTTPException(401, "Refresh token expired")
+    device = db.scalar(
+        select(Device).where(Device.id == token_row.device_id, Device.user_id == user_id).with_for_update()
+    )
+    if token_row.device_id and (not device or device.revoked_at is not None):
+        raise HTTPException(401, DEVICE_REVOKED)
 
     user = db.scalar(select(User).where(User.id == user_id))
     if not user:
@@ -347,21 +375,22 @@ def refresh(
     if not user.is_enabled:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User disabled")
 
-    device = db.scalar(
-        select(Device).where(
-            Device.id == token_row.device_id,
-            Device.user_id == user.id,
+    rotated = db.execute(
+        update(RefreshToken)
+        .where(
+            RefreshToken.id == token_row.id, RefreshToken.revoked_at.is_(None),
+            RefreshToken.expires_at > now,
         )
+        .values(revoked_at=now)
+        .execution_options(synchronize_session=False)
     )
-    if device and device.revoked_at is not None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Device revoked")
+    if rotated.rowcount != 1:
+        raise HTTPException(401, "Refresh token expired")
+
     if device is None:
+        # Legacy refresh credentials predate device registration.
         device = _upsert_device(
-            db,
-            user.id,
-            token_row.device_id,
-            "Unknown Device",
-            "unknown",
+            db, user.id, None, "Unknown Device", "unknown",
             last_ip=request.client.host if request.client else None,
         )
     else:
@@ -369,7 +398,6 @@ def refresh(
         if request.client:
             device.last_ip = request.client.host
 
-    token_row.revoked_at = now
     token_response = _issue_tokens(
         db,
         user,
