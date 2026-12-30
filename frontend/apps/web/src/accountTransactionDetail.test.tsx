@@ -160,11 +160,14 @@ describe('账户流水日卡', () => {
   })
 
   it('批量报销在卡内保留一行，各成员只计一次', () => {
-    const first = { ...expense, tx_type: 'income' as const, amount: 0.1 }
+    const first = { ...expense, tx_type: 'income' as const, amount: 0.1, exclude_from_stats: true,
+      financial_details: { settlement_kind: 'reimbursement_receipt' as const, original_transaction_id: 'a',
+        reimbursable: false, discount_minor: 0, fee_minor: 0, fee_mode: 'added' as const } }
     const group = { ...first, reimbursement_group: [first, { ...first, id: 'second', amount: 0.2 }] }
     const html = render([group], { showTransactionTime: true })
     expect(html.match(/<li>/g)).toHaveLength(1)
-    expect(headers(html)[0]).toContain('0.30')
+    expect(headers(html)[0]).toMatch(/Reimbursement [^<]*<span[^>]*>0\.30/)
+    expect(headers(html)[0]).not.toContain('text-income')
     expect(html).toContain('00:15:42')
     expect(html).not.toContain('2026-01-01 00:15:42')
   })
@@ -239,21 +242,34 @@ describe('分类和标签详情的日卡与交易操作', () => {
     expect(heading).not.toContain('44.01')
   })
 
+  it('未结清垫付单列，分类按选中部分的折算余额展示，标签按原币展示', () => {
+    const pending = { ...split, exclude_from_stats: true,
+      financial_details: { ...split.financial_details!, reimbursable: true },
+      settlement_totals: { refund_minor: 1000, reimbursement_minor: 2000 } }
+    const html = renderCategory([pending, { ...pending, ledger_id: 'other' }])
+    const [heading] = headers(html)
+    expect(heading).toMatch(/Pending reimbursements [^<]*<span[^>]*>355\.00/)
+    expect(heading).not.toContain('text-expense')
+    expect(html).toContain(dictionaries.en['detail.category.excluded'])
+    expect(headers(renderCategory([pending], true))[0]).not.toContain('Pending reimbursements')
+    expect(headers(renderTag([pending]))[0]).toMatch(/Pending reimbursements \$<span[^>]*>70\.00/)
+  })
+
   it('标签按原币区分跨账本同 ID 流水，旧数据按所属账本补币种，跨页后合并同一天', () => {
-    const other = { ...split, ledger_id: 'other', ledger_name: '其他', currency_code: null, native_amount: null, amount: 7 }
+    const other = { ...split, ledger_id: 'other', ledger_name: '其他', currency_code: null, native_amount: null, amount: 7, settlement_totals: null }
     const html = renderTag([split, other], 3)
-    expect(headers(html)[0]).not.toMatch(/100\.00|7\.00/)
+    expect(headers(html)[0]).not.toMatch(/90\.00|100\.00|7\.00/)
     const props = vi.mocked(TransactionList).mock.lastCall![0]
     props.onLoadMore!()
     expect(common.onLoadMore).toHaveBeenCalledWith('trip', 2)
     props.onSelect!(other)
     expect(dispatchOpenDetailTx).toHaveBeenLastCalledWith(other)
-    const complete = renderTag([split, other, { ...split, id: 'last', amount: 1 }])
+    const complete = renderTag([split, other, { ...split, id: 'last', amount: 1, settlement_totals: null }])
     const headings = headers(complete)
     expect(headings).toHaveLength(1)
-    expect(headings[0]).toContain('101.00')
+    expect(headings[0]).toContain('91.00')
     expect(headings[0]).toContain('7.00')
-    expect(headings[0]).not.toMatch(/108\.00|710\.00/)
+    expect(headings[0]).not.toMatch(/98\.00|101\.00|710\.00/)
     expect(complete).toContain('其他')
   })
 

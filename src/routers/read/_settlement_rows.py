@@ -15,6 +15,7 @@ from ...models import ReadTxProjection as Tx
 from ...read_cache import read_result_cache
 from ...schemas import SettlementOriginalOut, SettlementTotalsOut
 from ...services.financial_details import posted_minor
+from ...services.settlements import settlement_excess_column
 
 Key = tuple[str, str]
 
@@ -89,6 +90,19 @@ def _account_lookup(
         return types.get((owner_by_ledger[ledger_id], sid)) if sid else None
 
     return resolve, account_type
+
+
+def receipt_excess(db: Session, rows: Sequence[Tx]) -> dict[Key, float]:
+    """Use the same ledger-scoped excess as analytics, even for grouped or paged receipts."""
+    receipts = {(r.ledger_id, r.sync_id) for r in rows if r.settlement_origin_id}
+    amounts: dict[Key, float] = {}
+    for keys in _chunks(receipts):
+        query = select(Tx.ledger_id, Tx.sync_id, settlement_excess_column()).where(
+            tuple_(Tx.ledger_id, Tx.sync_id).in_(keys), Tx.settlement_origin_id.is_not(None)
+        )
+        for ledger_id, sync_id, excess in db.execute(query):
+            amounts[ledger_id, sync_id] = excess
+    return amounts
 
 
 def transaction_links(db: Session, rows: Sequence[Tx], owner_by_ledger: dict[str, str]):

@@ -2,6 +2,13 @@ import type { ReadTransaction } from '@beecount/api-client'
 import type { useT } from '@beecount/ui'
 import Decimal from 'decimal.js-light'
 
+// All linked receipts are included, even when the original is on a different day or page.
+export function outstandingMinor(row: ReadTransaction) {
+  const totals = row.settlement_totals
+  return Math.max(0, Math.round(row.amount * 100)
+    - (totals?.refund_minor ?? 0) - (totals?.reimbursement_minor ?? 0))
+}
+
 /** A group reuses the first receipt's ID. All totals must use the members alone. */
 export function reimbursementAmount(rows: ReadTransaction[]): number {
   return rows.reduce((minor, row) => minor + Math.round(row.amount * 100), 0) / 100

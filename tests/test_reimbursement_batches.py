@@ -194,6 +194,32 @@ def test_37_receipts_page_as_one_and_filter_before_grouping(api):
     assert not _page(api, limit=1, offset=1)["items"][0]["reimbursement_group"]
 
 
+def test_group_members_keep_each_receipts_excess_across_read_paths(api):
+    client, web, _ = api
+    for book, amount in (("main", 5), ("work", 7.75)):
+        _add(api, "trip", book=book, amount=amount)
+        _add(api, "meal", book=book, amount=10)
+        _add(api, "trip-paid", "trip", book=book, batch="travel", amount=7.75)
+        _add(api, "meal-paid", "meal", book=book, batch="travel", amount=4.20)
+
+    def excess(rows):
+        return {row["id"]: row["settlement_excess_native"] for row in rows if row["tx_type"] == "income"}
+
+    groups = _page(api, tx_type="income")["items"]
+    assert len(groups) == 2
+    for group in groups:
+        book = group["ledger_id"]
+        expected = {"trip-paid": 2.75 if book == "main" else 0, "meal-paid": 0}
+        assert excess(group["reimbursement_group"]) == expected
+        assert group["settlement_excess_native"] == expected[group["id"]]
+        plain = _page(api, ledger_id=book, group_reimbursements=False)["items"]
+        assert excess(plain) == expected
+        path = f"/api/v1/read/ledgers/{book}/"
+        assert excess(client.get(path + "transactions", headers=web).json()) == expected
+        replica = client.get(path + "local-changes", headers={**web, "X-Device-ID": "browser"})
+        assert excess(replica.json()["items"]) == expected
+
+
 def test_historical_inference_and_explicit_batches_never_mix_ledgers_accounts_or_refunds(api):
     for book in ("main", "work"):
         for key in ("a", "b"):

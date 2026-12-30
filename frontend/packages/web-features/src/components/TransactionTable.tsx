@@ -11,7 +11,7 @@ import { pendingReimbursement, TransactionAccount, transactionAmountClass } from
 import { canCopyTransaction } from '../lib/transactionEditor'
 import { useDayHeading } from './TransactionDayCards'
 import { rowTimestamp } from './TransactionDateButton'
-import { transactionDays } from '../lib/transactionDays'
+import { transactionDays, type TransactionDayOptions } from '../lib/transactionDays'
 import { CreatorEditorChip } from './TransactionRow'
 
 export type AmountOrder = 'none' | 'ascending' | 'descending'
@@ -23,7 +23,7 @@ export interface TableView {
   onToggleAll?: () => void
   selectionDisabled?: boolean
   /** The first and last dates may continue off the loaded page. */
-  dayRange?: { previous: boolean; next: boolean }
+  dayRange?: TransactionDayOptions['dayRange']
 }
 
 interface Props extends TableView {

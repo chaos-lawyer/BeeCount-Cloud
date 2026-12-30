@@ -22,7 +22,7 @@ from ...services.settlements import (
     settled_expense_column,
     settlement_summary,
 )
-from ._settlement_rows import transaction_links
+from ._settlement_rows import receipt_excess, transaction_links
 from ._shared import *  # noqa: F401,F403 — imports + helpers + router
 
 
@@ -369,6 +369,7 @@ def list_transactions(
     rows = db.scalars(query).all()
 
     origins, settlement_totals, account_name, account_type = transaction_links(db, rows, {ledger.id: ledger.user_id})
+    excess_by_id = receipt_excess(db, rows)
     results: list[ReadTransactionOut] = []
     for row in rows:
         tag_ids: list[str] = []
@@ -393,6 +394,7 @@ def list_transactions(
                 revision=row.source_change_id,
                 settlement_original=origins.get((row.ledger_id, row.settlement_origin_id)),
                 settlement_totals=settlement_totals.get((row.ledger_id, row.sync_id)),
+                settlement_excess_native=excess_by_id.get((row.ledger_id, row.sync_id)),
                 tx_index=row.tx_index,
                 tx_type=row.tx_type,
                 amount=row.amount,

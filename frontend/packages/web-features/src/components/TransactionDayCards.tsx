@@ -23,6 +23,37 @@ function civilDate(date: Date) {
   return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())
 }
 
+const dayLabels = {
+  expense: 'calendar.expense',
+  advance: 'txViews.pending',
+  income: 'calendar.income',
+  reimbursement_receipt: 'settlementView.receipt',
+} as const
+
+export function TransactionDayAmounts({ rows, options, ledgerCurrencyFor, reimbursementsOnly }: {
+  rows: ReadTransaction[]
+  options: TransactionDayOptions
+  ledgerCurrencyFor?: Props['ledgerCurrencyFor']
+  reimbursementsOnly?: boolean
+}) {
+  const { t, locale } = useLocale()
+  const totals = transactionDayTotals(rows, options, ledgerCurrencyFor)
+  const kinds = reimbursementsOnly ? ['advance', 'reimbursement_receipt'] as const
+    : ['expense', 'advance', 'income', 'reimbursement_receipt'] as const
+  const items = [...totals].flatMap(([code, values]) => kinds.filter(kind => values[kind] !== 0).map(kind => (
+    <span key={code + kind} className={`min-w-0 break-words ${TRANSACTION_AMOUNT_CLASS[kind]}`}>
+      {t(dayLabels[kind])} {code && currencySymbol(code, locale)}
+      <Amount value={values[kind] / 100} size="sm" compact={false} tone="inherit" />
+    </span>
+  )))
+  if (!items.length) return null
+  return (
+    <div className={`flex min-w-0 flex-wrap gap-x-2 gap-y-1 text-xs ${reimbursementsOnly ? 'mt-2' : 'ml-auto justify-end'}`}>
+      {items}
+    </div>
+  )
+}
+
 /** Share date labels and per-currency subtotals between tables and detail cards. */
 export function useDayHeading(onAddForDate?: Props['onAddForDate']) {
   const { t, locale } = useLocale()
@@ -37,7 +68,6 @@ export function useDayHeading(onAddForDate?: Props['onAddForDate']) {
     const distance = (civilDate(day) - civilDate(now)) / 86_400_000
     const label = !key ? t('common.unknown') : Math.abs(distance) <= 2
       ? relative.format(distance, 'day') : weekday.format(day)
-    const totals = showTotals ? transactionDayTotals(rows, options, ledgerCurrencyFor) : null
     return <>
       <h3 className="text-sm font-semibold">
         <TransactionDateButton showPlus day={key} onAddForDate={onAddForDate} className="flex min-h-7 items-baseline gap-1.5 py-1">
@@ -47,18 +77,7 @@ export function useDayHeading(onAddForDate?: Props['onAddForDate']) {
           </time>}
         </TransactionDateButton>
       </h3>
-      {totals && totals.size > 0 && (
-        <div className="ml-auto flex min-w-0 flex-wrap justify-end gap-x-2 gap-y-1 text-xs text-muted-foreground">
-          {[...totals].map(([code, values]) => (['expense', 'income'] as const).map((kind) => (
-            values[kind] !== 0 && (
-              <span key={code + kind} className={`min-w-0 break-words ${TRANSACTION_AMOUNT_CLASS[kind]}`}>
-                {t('calendar.' + kind)} {code && currencySymbol(code, locale)}
-                <Amount value={values[kind] / 100} size="sm" compact={false} tone="inherit" />
-              </span>
-            )
-          )))}
-        </div>
-      )}
+      {showTotals && <TransactionDayAmounts rows={rows} options={options} ledgerCurrencyFor={ledgerCurrencyFor} />}
     </>
   }
 }
@@ -69,13 +88,14 @@ export function TransactionDayCards({ items, options, ledgerCurrencyFor, hideAmo
   return (
     <div className="space-y-3 p-2.5 sm:p-4">
       {days.map(([key, rows], index) => {
-        // A page boundary can fall in the middle of a day. Wait for its last row.
-        const complete = !hasMore || index < days.length - 1
+        // A page boundary may cut either edge. Detail dialogs only append older rows.
+        const partial = (index === 0 && options.dayRange?.previous) ||
+          (index === days.length - 1 && (hasMore || options.dayRange?.next))
         return (
           <section key={key} data-transaction-day={key}
             className="overflow-hidden rounded-[14px] bg-card">
             <header className="flex min-h-11 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border/70 px-3 py-2 sm:px-4">
-              {heading(key, rows, options, !hideAmounts && complete, ledgerCurrencyFor)}
+              {heading(key, rows, options, !hideAmounts && !partial, ledgerCurrencyFor)}
             </header>
             {renderRows(rows)}
           </section>

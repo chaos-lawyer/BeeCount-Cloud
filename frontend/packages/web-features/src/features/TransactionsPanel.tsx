@@ -101,8 +101,8 @@ type TransactionsPanelProps = {
    *  让全局 edit 容器(GlobalEditTxDialog)能复用 panel 内置的所有字段渲染 +
    *  picker 联动逻辑,不必从头实现。 */
   dialogOnlyMode?: boolean
-  /** 批量选择模式 —— 透传到 TransactionList。 */
-  tableCurrency?: string
+  /** 流水所在账本的本位币，可能与弹窗当前编辑的账本不同。 */
+  transactionCurrency?: string
   tableView?: TableView
   hideAmounts?: boolean
   embedded?: boolean
@@ -295,7 +295,7 @@ export function TransactionsPanel({
   onSelect,
   onAddForDate,
   dialogOnlyMode,
-  tableCurrency,
+  transactionCurrency,
   tableView,
   hideAmounts,
   embedded,
@@ -330,6 +330,7 @@ export function TransactionsPanel({
     modes.current = {}
   }, [open, form.editingId, writeLedgerId])
 
+  const dayRange = { previous: page > 1, next: page * pageSize < total }
   const isTransfer = form.tx_type === 'transfer'
   const linkedReceipt = form.financial_details?.settlement_kind
   // 非转账允许不选账户（与 mobile 保持一致，tx.accountId 本来就是 nullable）；
@@ -430,10 +431,10 @@ export function TransactionsPanel({
           不渲染列表 / 分页。 */}
       {dialogOnlyMode ? null : (
         <div className={embedded ? undefined : "rounded-xl border border-border/50 bg-card"}>
-          {tableCurrency && rows.length > 0 ? (
-            <TransactionTable {...tableView} rows={rows} currency={tableCurrency} categories={categories}
+          {tableView && transactionCurrency && rows.length > 0 ? (
+            <TransactionTable {...tableView} rows={rows} currency={transactionCurrency} categories={categories}
               onAddForDate={onAddForDate}
-              dayRange={{ previous: page > 1, next: page * pageSize < total }}
+              dayRange={dayRange}
               actions={{
                 canManage: row => canWrite && !tableView?.selectionDisabled && ledgerOptions.some(option => option.ledger_id === row.ledger_id),
                 edit: onEdit,
@@ -453,6 +454,7 @@ export function TransactionsPanel({
             loading={loadingRows}
             hideAmounts={hideAmounts}
             items={rows}
+            dayCards={transactionCurrency ? { currency: transactionCurrency, dayRange } : undefined}
             tags={tags}
             categories={categories}
             iconPreviewUrlByFileId={iconPreviewUrlByFileId}

@@ -1840,14 +1840,14 @@ export function TransactionsPage() {
                 embedded
                 loadingRows={!scopeReady && !transactions.length && failedScope !== txReadScope}
                 hideAmounts={hideAmounts}
-                tableCurrency={view.table ? selectionCurrency : undefined}
-                tableView={{
+                transactionCurrency={selectedLedger ? selectionCurrency : undefined}
+                tableView={view.table ? {
                   dense: view.dense,
                   order: view.order,
                   onSort: view.toggleOrder,
                   selectionDisabled: !scopeReady || batchSaving,
                   onToggleAll: () => selectRows(transactions, allVisibleSelected),
-                }}
+                } : undefined}
                 baseCurrency={txWriteLedgerCurrency}
                 currencyRates={txCurrencyRates}
                 noteDisplayMode={profileMe?.appearance?.note_display_mode ?? 'category'}

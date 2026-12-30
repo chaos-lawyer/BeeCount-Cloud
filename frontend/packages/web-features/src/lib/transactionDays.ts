@@ -1,4 +1,5 @@
 import type { ReadTransaction } from '@beecount/api-client'
+import { outstandingMinor } from './transactionSettlements'
 import { isoToDatetimeLocal } from './transactionTime'
 
 /** Keep the API's ordering within a day, including a day split across multiple pages. */
@@ -15,8 +16,24 @@ export function transactionDays(items: readonly ReadTransaction[]) {
 
 export interface TransactionDayOptions {
   currency: string | null
+  /** Paged lists may have an incomplete day at either end of the loaded range. */
+  dayRange?: { previous: boolean; next: boolean }
   /** An optional filtered net posting in the reporting currency. Null excludes the row. */
-  postingFor?: (tx: ReadTransaction) => { amount: number } | null
+  postingFor?: (tx: ReadTransaction, includePending: boolean) => { amount: number } | null
+}
+
+type DayAmounts = {
+  expense: number
+  advance: number
+  income: number
+  reimbursement_receipt: number
+}
+
+/** Excess is projected in ledger currency. Recover the receipt's cents at its own historic rate. */
+function receiptExcessMinor(tx: ReadTransaction, amountMinor: number) {
+  const native = tx.native_amount ?? tx.amount
+  const excess = tx.settlement_excess_native ?? 0
+  return native > 0 && excess > 0 ? Math.min(amountMinor, Math.round(amountMinor * excess / native)) : 0
 }
 
 export function transactionDayTotals(
@@ -24,20 +41,35 @@ export function transactionDayTotals(
   { currency, postingFor }: TransactionDayOptions,
   ledgerCurrencyFor?: (row: ReadTransaction) => string | undefined,
 ) {
-  const totals = new Map<string, { income: number; expense: number }>()
+  const totals = new Map<string, DayAmounts>()
   for (const row of rows) {
     // A reimbursement group reuses its first member's ID and amount.
-    for (const tx of row.reimbursement_group?.length ? row.reimbursement_group : [row]) {
+    const members = row.reimbursement_group
+    for (const tx of members?.length ? members : [row]) {
       if (tx.tx_type === 'transfer') continue
-      // Category postings apply their own exclusions, including settlement excess.
-      // Account and tag details keep original currencies separate.
-      const posting = postingFor?.(tx)
-      if (postingFor ? !posting : tx.exclude_from_stats) continue
+      const details = tx.financial_details
+      const advance = tx.tx_type === 'expense' && !!details?.reimbursable && !details.reimbursement_closed
+      const receipt = details?.settlement_kind ?? (members?.length ? 'reimbursement_receipt' : undefined)
+      // Pending balances are independent of spending. Linked receipts are excluded from ordinary
+      // income by construction, except for any excess already attributed to this receipt.
+      const posting = postingFor?.(tx, advance)
+      if (postingFor && !posting) continue
+      if (!posting && !advance && !receipt && tx.exclude_from_stats) continue
       const code = (posting ? currency : tx.currency_code || ledgerCurrencyFor?.(tx) || currency)
         ?.toUpperCase() ?? ''
-      const total = totals.get(code) ?? { income: 0, expense: 0 }
-      // Keep proportional FX refunds at full precision through aggregation, like category KPIs.
-      total[tx.tx_type] += posting ? posting.amount * 100 : Math.round(tx.amount * 100)
+      const total = totals.get(code) ?? { income: 0, expense: 0, advance: 0, reimbursement_receipt: 0 }
+      if (posting) {
+        // Category postings already apply split, exclusion, settlement and currency rules.
+        // Keep proportional FX refunds at full precision until the final display.
+        total[advance ? 'advance' : tx.tx_type] += posting.amount * 100
+      } else if (tx.tx_type === 'expense') {
+        total[advance ? 'advance' : 'expense'] += outstandingMinor(tx)
+      } else {
+        const minor = Math.round(tx.amount * 100)
+        const income = receipt ? receiptExcessMinor(tx, minor) : minor
+        total.income += income
+        if (receipt === 'reimbursement_receipt') total.reimbursement_receipt += minor - income
+      }
       totals.set(code, total)
     }
   }

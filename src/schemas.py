@@ -577,6 +577,8 @@ class SettlementTotalsOut(BaseModel):
 class ReadTransactionOut(BaseModel):
     settlement_original: SettlementOriginalOut | None = None
     settlement_totals: SettlementTotalsOut | None = None
+    # Ledger-currency excess belongs to each receipt, including members of a display group.
+    settlement_excess_native: float | None = None
     revision: int
     financial_details: FinancialDetails | None = None
     id: str
@@ -735,7 +737,6 @@ class ReadBudgetUsageOut(BaseModel):
 
 
 class WorkspaceTransactionOut(ReadTransactionOut):
-    settlement_excess_native: float | None = None
     # Only the presentation endpoint populates groups. Member rows never nest.
     reimbursement_group: list[ReadTransactionOut] | None = None
 

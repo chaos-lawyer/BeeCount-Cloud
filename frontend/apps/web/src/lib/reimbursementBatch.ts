@@ -1,12 +1,8 @@
 import type { ReadTransaction, ReimbursementBatch } from '@beecount/api-client'
+import { outstandingMinor } from '@beecount/web-features'
 
+export { outstandingMinor }
 export const maxBatchSize = 500
-
-export function outstandingMinor(row: ReadTransaction) {
-  const totals = row.settlement_totals
-  return Math.max(0, Math.round(row.amount * 100)
-    - (totals?.refund_minor ?? 0) - (totals?.reimbursement_minor ?? 0))
-}
 
 export function makeAllocations(rows: ReadTransaction[], amounts: Map<string, string>) {
   const allocations: ReimbursementBatch['allocations'] = []
