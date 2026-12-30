@@ -208,8 +208,14 @@ export async function authedFetch(path: string, token: string, options: RequestO
   return makeRequest(fresh)
 }
 
-export async function authedGet<T>(path: string, token: string, signal?: AbortSignal): Promise<T> {
-  const network = async () => parseResponse<T>(await authedFetch(path, token, { signal, cache: 'no-store' }))
+export async function authedGet<T>(
+  path: string,
+  token: string,
+  signal?: AbortSignal,
+  cacheMode: RequestCache = 'no-store'
+): Promise<T> {
+  // 默认 no-store 保护敏感接口;带强一致 ETag 的只读聚合端点可显式传 'no-cache' 启用 304。
+  const network = async () => parseResponse<T>(await authedFetch(path, token, { signal, cache: cacheMode }))
   const local = localDataFor(token)
   return local ? local.read(path, network, signal) as Promise<T> : network()
 }

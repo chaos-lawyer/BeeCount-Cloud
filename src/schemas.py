@@ -92,6 +92,7 @@ class UserProfileOut(BaseModel):
     ai_config: dict | None = None
     # 用户主币种,ISO 4217 大写代码(如 CNY / USD / JPY)。None = 未设置。
     primary_currency: str | None = None
+    is_admin: bool = False
 
 
 class UserProfilePatchRequest(NavigationPatch):
@@ -743,6 +744,7 @@ class WorkspaceTransactionPageOut(BaseModel):
     total: int
     limit: int
     offset: int
+    next_cursor: str | None = None
 
 
 class WorkspaceAccountOut(ReadAccountOut):

@@ -6,12 +6,14 @@ projection 做聚合(tx 计数 / balance / category 排行等)。
 去重 / 跨账本 dedup / owner 信息回填的逻辑也在这里。"""
 from __future__ import annotations
 
+import hashlib
 import statistics as _stats
 
+from fastapi import Request, Response
 from typing import Literal
 
 from pydantic import BaseModel
-from sqlalchemy import false as sa_false
+from sqlalchemy import exists, false as sa_false, text as sa_text
 
 from ._settlement_rows import transaction_page
 from ._workspace_rows import workspace_transaction_items
@@ -20,9 +22,43 @@ from ._category_hierarchy import (
     workspace_category_filter_clause,
     load_owner_hierarchies,
 )
-from ...models import ExchangeRateCache, UserExchangeRateProjection
+from ...models import ExchangeRateCache, ReadTxTag, UserExchangeRateProjection
 from ...money import round_currency_amount
+from ...read_cache import read_result_cache
+from ...search_index import tx_text_search_clause
 from ...services.financial_details import allocated_amounts, transfer_debit, transfer_debit_column
+
+
+def _make_etag(parts: tuple[Any, ...]) -> str:
+    raw = repr(parts).encode("utf-8")
+    return f'W/"{hashlib.sha256(raw).hexdigest()[:24]}"'
+
+
+def _check_etag(request: Request | None, response: Response | None, etag: str) -> Response | None:
+    if response is not None:
+        response.headers["ETag"] = etag
+        response.headers["Cache-Control"] = "private, no-cache"
+    if request is not None:
+        inm = (request.headers.get("if-none-match") or "").strip()
+        if inm and (inm == etag or inm == "*"):
+            return Response(
+                status_code=304,
+                headers={"ETag": etag, "Cache-Control": "private, no-cache"},
+            )
+    return None
+
+
+class WorkspaceOverviewOut(BaseModel):
+    year_expense: WorkspaceAnalyticsOut
+    year_income: WorkspaceAnalyticsOut
+    month_expense: WorkspaceAnalyticsOut
+    all_expense: WorkspaceAnalyticsOut
+    ledger_counts: WorkspaceLedgerCountsOut
+    accounts: list[WorkspaceAccountOut]
+    tags: list[WorkspaceTagOut]
+    categories: list[WorkspaceCategoryOut]
+    budgets: list[ReadBudgetOut]
+    budget_usage: ReadBudgetUsageOut | None = None
 
 # ---------------------------------------------------------------------------
 # 净值历史 — 响应 schema
@@ -90,11 +126,16 @@ def _filter_transactions(
     # tx 自身 sync_id 过滤(单条精确查找)
     if tx_sync_id:
         query = query.where(ReadTxProjection.sync_id == tx_sync_id)
-    # Tag 精确过滤:用 tag_sync_ids_json LIKE 含引号形式 `"<sync_id>"`,确保是 JSON
-    # 数组里那个 id(而不是 note/tags_csv 里的字符串误匹配)。前端标签弹窗走这个参数。
+    # Tag 精确过滤:优先走 read_tx_tag 关系表复合索引 (ledger_id, tag_sync_id, tx_sync_id)。
     if tag_sync_id:
         query = query.where(
-            ReadTxProjection.tag_sync_ids_json.like(f'%"{tag_sync_id}"%')
+            exists(
+                select(1).where(
+                    ReadTxTag.ledger_id == ReadTxProjection.ledger_id,
+                    ReadTxTag.tx_sync_id == ReadTxProjection.sync_id,
+                    ReadTxTag.tag_sync_id == tag_sync_id,
+                )
+            )
         )
     if category_sync_id:
         query = query.where(workspace_category_filter_clause(
@@ -108,15 +149,7 @@ def _filter_transactions(
             ReadTxProjection.to_account_sync_id == account_sync_id,
         ))
     if q:
-        pattern = f"%{q}%"
-        query = query.where(or_(
-            ReadTxProjection.note.ilike(pattern),
-            ReadTxProjection.category_name.ilike(pattern),
-            ReadTxProjection.account_name.ilike(pattern),
-            ReadTxProjection.from_account_name.ilike(pattern),
-            ReadTxProjection.to_account_name.ilike(pattern),
-            ReadTxProjection.tags_csv.ilike(pattern),
-        ))
+        query = query.where(tx_text_search_clause(db, q))
     # 金额范围 — 跟 mobile search_page 对齐,按 abs(amount) 过滤(expense 是
     # 正值存储,但用户视觉上看到的也是正数,直接比较 amount 即可。如果未来
     # 改成 signed 存储再调整)。
@@ -155,6 +188,7 @@ def list_workspace_transactions(
     date_to: datetime | None = Query(default=None, description="happened_at < date_to(独占,前端传当天 23:59:59 即可包含整天)"),
     limit: int = Query(default=20, ge=1, le=2000),
     offset: int = Query(default=0, ge=0),
+    cursor: str | None = Query(default=None, description="游标分页 token(来自上一页 next_cursor),传此项可走索引跳过 OFFSET 扫描"),
     _scopes: set[str] = Depends(_READ_SCOPE_DEP),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -173,10 +207,8 @@ def list_workspace_transactions(
     ledger_meta: dict[str, tuple[str, str]] = {
         l.id: (l.external_id, _resolve_ledger_name(db, ledger=l)) for l in ledgers
     }
-    # 各账本的最新 change_id —— 客户端比对用
-    change_id_by_ledger: dict[str, int] = {}
-    for l in ledgers:
-        change_id_by_ledger[l.id] = _get_latest_change_id(db, ledger_id=l.id)
+    # 各账本的最新 change_id —— 客户端比对用(单次批量查询)
+    change_id_by_ledger = _latest_change_ids_by_ledger(db, ledger_internal_ids)
 
     owner_map = _owner_map_for_ledgers(db, ledgers)
 
@@ -190,8 +222,37 @@ def list_workspace_transactions(
         date_from=date_from, date_to=date_to, review=review, offset=review_offset,
     )
 
-    rows, total, visible_count, groups = transaction_page(
-        db, query, grouped=group_reimbursements, offset=offset, limit=limit
+    total_cache_key = (
+        "workspace_tx_total", review, review_offset,
+        tuple((l.id, l.month_start_day, _analytics_range(
+            scope="month", period=None, tz_offset_minutes=review_offset,
+            month_start_day=(l.month_start_day or 1) if review == "unattached_card" else 1,
+        )[2]) for l in ledgers) if review else (),
+        id(db.get_bind()),
+        tuple(sorted(change_id_by_ledger.items())),
+        tx_type or "",
+        account_name or "",
+        tx_sync_id or "",
+        tag_sync_id or "",
+        category_sync_id or "",
+        include_children,
+        direct_only,
+        account_sync_id or "",
+        q or "",
+        amount_min,
+        amount_max,
+        date_from.isoformat() if date_from is not None else "",
+        date_to.isoformat() if date_to is not None else "",
+        group_reimbursements,
+    )
+    rows, total, visible_count, groups, next_cursor = transaction_page(
+        db,
+        query,
+        grouped=group_reimbursements,
+        offset=offset,
+        limit=limit,
+        cursor=cursor,
+        total_cache_key=total_cache_key,
     )
 
     out_items = workspace_transaction_items(
@@ -207,6 +268,7 @@ def list_workspace_transactions(
         total=total,
         limit=limit,
         offset=offset,
+        next_cursor=next_cursor,
     )
 
 
@@ -523,8 +585,6 @@ def list_workspace_accounts(
     if not ledgers:
         return []
     ledger_internal_ids = [l.id for l in ledgers]
-    ledger_meta = {l.id: (l.external_id, _resolve_ledger_name(db, ledger=l)) for l in ledgers}
-    change_id_by_ledger = {l.id: _get_latest_change_id(db, ledger_id=l.id) for l in ledgers}
 
     # account 是 **user-global** 实体(Flutter 侧 Accounts 表没 ledger_id),但
     # projection 历史上 per-ledger 重复存(snapshot 每 ledger 各一份)。所以 tx
@@ -685,8 +745,6 @@ def list_workspace_categories(
     )
     if not ledgers:
         return []
-    ledger_meta = {l.id: (l.external_id, _resolve_ledger_name(db, ledger=l)) for l in ledgers}
-    change_id_by_ledger = {l.id: _get_latest_change_id(db, ledger_id=l.id) for l in ledgers}
 
     # user-global 重构:category 是 per-user 表。target_user 跟 accounts 一致。
     target_user_id = user_id if (is_admin and user_id) else current_user.id
@@ -833,45 +891,72 @@ def list_workspace_tags(
         for e in all_tags
         if e.name and e.id
     }
-    # 账本维度口径:折本位币(native ?? amount)+ 排除「不计收支」标记笔,
-    # 与 analytics / _projection_totals / App getTagStats 一致(审查发现:
-    # 此前此处两个口径都缺,多币种/标记场景下标签合计与分析页对不上)。
-    tx_rows = db.execute(
-        select(
-            ReadTxProjection.tx_type,
-            func.coalesce(ReadTxProjection.native_amount, ReadTxProjection.amount),
-            ReadTxProjection.tag_sync_ids_json,
-            ReadTxProjection.tags_csv,
-        ).where(
-            ReadTxProjection.ledger_id.in_(ledger_internal_ids),
-            ReadTxProjection.exclude_from_stats == sa_false(),
-        )
-    ).all()
-    for tx_type_val, amount, tag_ids_json, tags_csv in tx_rows:
-        matched_ids: set[str] = set()
-        if tag_ids_json:
-            try:
-                raw_tag_ids = json.loads(tag_ids_json)
-                if isinstance(raw_tag_ids, list):
-                    for tid in raw_tag_ids:
-                        tid_s = str(tid).strip()
-                        if tid_s and tid_s in tag_id_to_stats:
-                            matched_ids.add(tid_s)
-            except json.JSONDecodeError:
-                pass
-        if not matched_ids and tags_csv:
+    # 1) 优先通过 read_tx_tag 关系表在 SQL 层按 tag_sync_id GROUP BY 聚合,避免把无标签交易拉回 Python。
+    from sqlalchemy import case as sa_case
+
+    if ledger_internal_ids and tag_id_to_stats:
+        native_amt = func.coalesce(ReadTxProjection.native_amount, ReadTxProjection.amount)
+        grouped_tag_rows = db.execute(
+            select(
+                ReadTxTag.tag_sync_id,
+                func.count(),
+                func.coalesce(
+                    func.sum(sa_case((ReadTxProjection.tx_type == "expense", native_amt), else_=0.0)),
+                    0.0,
+                ),
+                func.coalesce(
+                    func.sum(sa_case((ReadTxProjection.tx_type == "income", native_amt), else_=0.0)),
+                    0.0,
+                ),
+            )
+            .join(
+                ReadTxProjection,
+                and_(
+                    ReadTxTag.ledger_id == ReadTxProjection.ledger_id,
+                    ReadTxTag.tx_sync_id == ReadTxProjection.sync_id,
+                ),
+            )
+            .where(
+                ReadTxTag.ledger_id.in_(ledger_internal_ids),
+                ReadTxProjection.exclude_from_stats == sa_false(),
+            )
+            .group_by(ReadTxTag.tag_sync_id)
+        ).all()
+        for tid, cnt, exp_sum, inc_sum in grouped_tag_rows:
+            slot = tag_id_to_stats.get(tid)
+            if slot is not None:
+                slot["count"] += float(cnt or 0)
+                slot["expense"] += float(exp_sum or 0.0)
+                slot["income"] += float(inc_sum or 0.0)
+
+        # 2) 仅对无 tag_sync_ids_json 的历史纯 CSV 标签行做小范围兼容补算。
+        legacy_rows = db.execute(
+            select(
+                ReadTxProjection.tx_type,
+                native_amt,
+                ReadTxProjection.tags_csv,
+            ).where(
+                ReadTxProjection.ledger_id.in_(ledger_internal_ids),
+                ReadTxProjection.exclude_from_stats == sa_false(),
+                ReadTxProjection.tag_sync_ids_json.is_(None),
+                ReadTxProjection.tags_csv.is_not(None),
+                ReadTxProjection.tags_csv != "",
+            )
+        ).all()
+        for tx_type_val, amount, tags_csv in legacy_rows:
+            matched_ids: set[str] = set()
             for part in str(tags_csv).split(","):
                 key = part.strip().lower()
                 if key and key in tag_name_to_id:
                     matched_ids.add(tag_name_to_id[key])
-        amt = float(amount or 0.0)
-        for tid in matched_ids:
-            slot = tag_id_to_stats[tid]
-            slot["count"] += 1.0
-            if tx_type_val == "expense":
-                slot["expense"] += amt
-            elif tx_type_val == "income":
-                slot["income"] += amt
+            amt = float(amount or 0.0)
+            for tid in matched_ids:
+                slot = tag_id_to_stats[tid]
+                slot["count"] += 1.0
+                if tx_type_val == "expense":
+                    slot["expense"] += amt
+                elif tx_type_val == "income":
+                    slot["income"] += amt
     for e in all_tags:
         if e.id and e.id in tag_id_to_stats:
             s = tag_id_to_stats[e.id]
@@ -890,7 +975,9 @@ def workspace_ledger_counts(
     _scopes: set[str] = Depends(_READ_SCOPE_DEP),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-) -> WorkspaceLedgerCountsOut:
+    request: Request = None,  # type: ignore[assignment]
+    response: Response = None,  # type: ignore[assignment]
+) -> WorkspaceLedgerCountsOut | Response:
     """账本级全量记账统计：对齐 mobile `getCountsForLedger` (SQL:
     `COUNT(*) + julianday(now) - julianday(MIN(happened_at))`)。不限时间范围。
     首页 Hero 用来展示"记账笔数 / 记账天数"，与 analytics 的 scope=year 脱钩。"""
@@ -905,39 +992,47 @@ def workspace_ledger_counts(
             tx_count=0, days_since_first_tx=0, distinct_days=0, first_tx_at=None,
         )
 
-    # COUNT + MIN 一次 SQL 完事
-    row = db.execute(
-        select(
-            func.count(),
-            func.min(ReadTxProjection.happened_at),
-        ).where(ReadTxProjection.ledger_id.in_(ledger_internal_ids))
-    ).one()
-    tx_count = int(row[0] or 0)
-    first_at = _to_utc(row[1]) if row[1] else None
+    now_utc = datetime.now(timezone.utc)
+    today_utc = now_utc.date()
+    ledger_versions = tuple(sorted(_latest_change_ids_by_ledger(db, ledger_internal_ids).items()))
+    cache_key = ("ledger_counts", id(db.get_bind()), today_utc.isoformat(), ledger_versions)
+    etag = _make_etag(cache_key)
+    not_modified = _check_etag(request, response, etag)
+    if not_modified is not None:
+        return not_modified
 
-    # distinct days:需要扫 happened_at 列一次(投不出 SQL 抽象,直接 Python)
-    day_set: set[str] = set()
-    if tx_count > 0:
-        for (ts,) in db.execute(
-            select(ReadTxProjection.happened_at)
-            .where(ReadTxProjection.ledger_id.in_(ledger_internal_ids))
-        ).all():
-            if ts:
-                day_set.add(_to_utc(ts).strftime("%Y-%m-%d"))
+    def _compute() -> WorkspaceLedgerCountsOut:
+        # COUNT + MIN + COUNT(DISTINCT date) 一次 SQL 完事,不再把全历史时间戳拉回 Python。
+        is_pg = db.get_bind().dialect.name == "postgresql"
+        day_expr = (
+            func.date(func.timezone("UTC", ReadTxProjection.happened_at))
+            if is_pg
+            else func.substr(ReadTxProjection.happened_at, 1, 10)
+        )
+        row = db.execute(
+            select(
+                func.count(),
+                func.min(ReadTxProjection.happened_at),
+                func.count(func.distinct(day_expr)),
+            ).where(ReadTxProjection.ledger_id.in_(ledger_internal_ids))
+        ).one()
+        tx_count = int(row[0] or 0)
+        first_at = _to_utc(row[1]) if row[1] else None
+        distinct_days = int(row[2] or 0)
 
-    days_since_first_tx = 0
-    if first_at is not None:
-        now_utc = datetime.now(timezone.utc)
-        first_day = first_at.astimezone(timezone.utc).date()
-        today_utc = now_utc.date()
-        days_since_first_tx = (today_utc - first_day).days + 1
+        days_since_first_tx = 0
+        if first_at is not None:
+            first_day = first_at.astimezone(timezone.utc).date()
+            days_since_first_tx = (today_utc - first_day).days + 1
 
-    return WorkspaceLedgerCountsOut(
-        tx_count=tx_count,
-        days_since_first_tx=days_since_first_tx,
-        distinct_days=len(day_set),
-        first_tx_at=first_at,
-    )
+        return WorkspaceLedgerCountsOut(
+            tx_count=tx_count,
+            days_since_first_tx=days_since_first_tx,
+            distinct_days=distinct_days,
+            first_tx_at=first_at,
+        )
+
+    return read_result_cache.get_or_compute(cache_key, _compute)
 
 
 @router.get("/workspace/analytics", response_model=WorkspaceAnalyticsOut)
@@ -952,7 +1047,9 @@ def workspace_analytics(
     _scopes: set[str] = Depends(_READ_SCOPE_DEP),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-) -> WorkspaceAnalyticsOut:
+    request: Request = None,  # type: ignore[assignment]
+    response: Response = None,  # type: ignore[assignment]
+) -> WorkspaceAnalyticsOut | Response:
     is_admin = _is_admin(current_user)
     ledgers = _visible_workspace_ledgers(
         db, current_user=current_user, is_admin=is_admin,
@@ -970,6 +1067,32 @@ def workspace_analytics(
         month_start_day=month_start_day,
     )
     ledger_internal_ids = [l.id for l in ledgers]
+    if ledger_internal_ids:
+        ledger_versions = tuple(sorted(_latest_change_ids_by_ledger(db, ledger_internal_ids).items()))
+        owner_cat_versions = tuple(
+            sorted((uid, _user_scope_change_id(db, uid)) for uid in {l.user_id for l in ledgers})
+        )
+        analytics_cache_key = (
+            "workspace_analytics",
+            id(db.get_bind()),
+            scope,
+            metric,
+            normalized_period,
+            tz_offset_minutes,
+            natural_month,
+            month_start_day,
+            ledger_versions,
+            owner_cat_versions,
+        )
+        etag = _make_etag(analytics_cache_key)
+        not_modified = _check_etag(request, response, etag)
+        if not_modified is not None:
+            return not_modified
+        cached = read_result_cache.get(analytics_cache_key)
+        if cached is not None:
+            return cached
+    else:
+        analytics_cache_key = None
 
     transaction_count = 0
     income_total = 0.0
@@ -1200,7 +1323,7 @@ def workspace_analytics(
     if scope == "year":
         anomaly_months = _compute_anomaly_months(series, category_by_bucket)
 
-    return WorkspaceAnalyticsOut(
+    result = WorkspaceAnalyticsOut(
         summary=WorkspaceAnalyticsSummaryOut(
             transaction_count=transaction_count,
             recorded_days=len(recorded_days),
@@ -1223,6 +1346,9 @@ def workspace_analytics(
             end_at=end_at - timedelta(seconds=1) if end_at is not None else None,
         ),
     )
+    if analytics_cache_key is not None:
+        read_result_cache.set(analytics_cache_key, result)
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -1419,33 +1545,111 @@ def workspace_net_worth_history(
             if r > 0:
                 rates_to_base[ov.quote_currency.upper()] = r
 
-    txs = db.execute(
-        select(
-            ReadTxProjection.tx_type,
-            ReadTxProjection.amount,
-            ReadTxProjection.happened_at,
-            ReadTxProjection.account_sync_id,
-            ReadTxProjection.from_account_sync_id,
-            ReadTxProjection.to_account_sync_id,
-            ReadTxProjection.financial_details,
+    # 在 SQL 层按 (year_month, account_sync_id) 聚合每月净变动额,避免拉取全历史数万笔明细进 Python。
+    from sqlalchemy import case as sa_case
+
+    is_pg = db.get_bind().dialect.name == "postgresql"
+    if is_pg:
+        ym_expr = func.to_char(
+            ReadTxProjection.happened_at + sa_text(f"INTERVAL '{int(tz_offset_minutes)} minutes'"),
+            "YYYY-MM",
         )
-        .where(ReadTxProjection.ledger_id.in_(ledger_internal_ids))
-        .order_by(ReadTxProjection.happened_at.asc())
+    else:
+        sign = "+" if tz_offset_minutes >= 0 else ""
+        ym_expr = func.strftime(
+            "%Y-%m",
+            func.datetime(ReadTxProjection.happened_at, f"{sign}{int(tz_offset_minutes)} minutes"),
+        )
+
+    monthly_deltas: dict[str, dict[str, float]] = {}
+
+    def _add_delta(ym: str | None, acc_id: str | None, delta: float) -> None:
+        if not ym or not acc_id or acc_id not in init_by_acc:
+            return
+        bucket_map = monthly_deltas.setdefault(ym, {})
+        bucket_map[acc_id] = bucket_map.get(acc_id, 0.0) + delta
+
+    # 1) income / expense 月度净变动
+    main_monthly = db.execute(
+        select(
+            ym_expr.label("ym"),
+            ReadTxProjection.account_sync_id,
+            func.coalesce(
+                func.sum(
+                    sa_case(
+                        (ReadTxProjection.tx_type == "income", ReadTxProjection.amount),
+                        (ReadTxProjection.tx_type == "expense", -ReadTxProjection.amount),
+                        else_=0.0,
+                    )
+                ),
+                0.0,
+            ),
+        )
+        .where(
+            ReadTxProjection.ledger_id.in_(ledger_internal_ids),
+            ReadTxProjection.happened_at.is_not(None),
+            ReadTxProjection.tx_type.in_(("income", "expense")),
+            ReadTxProjection.account_sync_id.is_not(None),
+        )
+        .group_by(ym_expr, ReadTxProjection.account_sync_id)
     ).all()
+    for ym, acc_id, delta in main_monthly:
+        _add_delta(ym, acc_id, float(delta or 0.0))
+
+    # 2) transfer 转出账户(含手续费)月度扣减
+    from_acc_expr = func.coalesce(ReadTxProjection.from_account_sync_id, ReadTxProjection.account_sync_id)
+    transfer_out_monthly = db.execute(
+        select(
+            ym_expr.label("ym"),
+            from_acc_expr.label("acc_id"),
+            func.coalesce(
+                func.sum(transfer_debit_column(ReadTxProjection.amount, ReadTxProjection.financial_details)),
+                0.0,
+            ),
+        )
+        .where(
+            ReadTxProjection.ledger_id.in_(ledger_internal_ids),
+            ReadTxProjection.happened_at.is_not(None),
+            ReadTxProjection.tx_type == "transfer",
+            from_acc_expr.is_not(None),
+        )
+        .group_by(ym_expr, from_acc_expr)
+    ).all()
+    for ym, acc_id, debit in transfer_out_monthly:
+        _add_delta(ym, acc_id, -float(debit or 0.0))
+
+    # 3) transfer 转入账户月度增加
+    transfer_in_monthly = db.execute(
+        select(
+            ym_expr.label("ym"),
+            ReadTxProjection.to_account_sync_id,
+            func.coalesce(func.sum(ReadTxProjection.amount), 0.0),
+        )
+        .where(
+            ReadTxProjection.ledger_id.in_(ledger_internal_ids),
+            ReadTxProjection.happened_at.is_not(None),
+            ReadTxProjection.tx_type == "transfer",
+            ReadTxProjection.to_account_sync_id.is_not(None),
+        )
+        .group_by(ym_expr, ReadTxProjection.to_account_sync_id)
+    ).all()
+    for ym, acc_id, credit in transfer_in_monthly:
+        _add_delta(ym, acc_id, float(credit or 0.0))
+
+    # 把存在交易(即便未命中资产账户)的起止月也纳入序列,与原逻辑保持一致。
+    first_tx_ym_row = db.execute(
+        select(func.min(ym_expr), func.max(ym_expr)).where(
+            ReadTxProjection.ledger_id.in_(ledger_internal_ids),
+            ReadTxProjection.happened_at.is_not(None),
+        )
+    ).one()
+    min_ym, max_ym = first_tx_ym_row[0], first_tx_ym_row[1]
+    if min_ym:
+        monthly_deltas.setdefault(min_ym, {})
+    if max_ym:
+        monthly_deltas.setdefault(max_ym, {})
 
     bal = dict(init_by_acc)
-
-    def _apply(tx_type, amt, acc, from_acc, to_acc, financial_details):
-        if tx_type == "income" and acc in bal:
-            bal[acc] += amt
-        elif tx_type == "expense" and acc in bal:
-            bal[acc] -= amt
-        elif tx_type == "transfer":
-            fa, ta = from_acc or acc, to_acc
-            if fa in bal:
-                bal[fa] -= transfer_debit(amt, financial_details)
-            if ta in bal:
-                bal[ta] += amt
 
     def _net():
         # 折算到主币种:各账户余额 × 该币种汇率;缺汇率(或无 base)的账户整条剔除,
@@ -1466,27 +1670,12 @@ def workspace_net_worth_history(
         return assets, liab
 
     series: list[NetWorthHistorySeriesItemOut] = []
-    last_bucket: str | None = None
-    for tx in txs:
-        if tx.happened_at is None:
-            continue
-        ha = _to_utc(tx.happened_at)
-        bucket = (ha + timedelta(minutes=tz_offset_minutes)).strftime("%Y-%m")
-        if last_bucket is not None and bucket != last_bucket:
-            a, l = _net()
-            series.append(NetWorthHistorySeriesItemOut(
-                bucket=last_bucket, net_worth=a + l, assets=a, liabilities=l,
-            ))
-        _apply(
-            tx.tx_type, float(tx.amount or 0.0),
-            tx.account_sync_id, tx.from_account_sync_id, tx.to_account_sync_id,
-            tx.financial_details,
-        )
-        last_bucket = bucket
-    if last_bucket is not None:
+    for ym in sorted(monthly_deltas.keys()):
+        for acc_id, delta in monthly_deltas[ym].items():
+            bal[acc_id] += delta
         a, l = _net()
         series.append(NetWorthHistorySeriesItemOut(
-            bucket=last_bucket, net_worth=a + l, assets=a, liabilities=l,
+            bucket=ym, net_worth=a + l, assets=a, liabilities=l,
         ))
     if not series and init_by_acc:
         a, l = _net()
@@ -1525,3 +1714,174 @@ def workspace_net_worth_history(
         series = filled
 
     return NetWorthHistoryOut(series=series, multi_currency=multi_currency)
+
+
+@router.get("/workspace/overview", response_model=WorkspaceOverviewOut)
+def workspace_overview(
+    request: Request,
+    response: Response,
+    ledger_id: str | None = Query(default=None),
+    period: str | None = Query(default=None),
+    tz_offset_minutes: int = Query(default=0, ge=-720, le=840),
+    time_zone: str | None = Query(default=None, max_length=100),
+    include_recurring: bool = Query(default=False),
+    _scopes: set[str] = Depends(_READ_SCOPE_DEP),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> WorkspaceOverviewOut | Response:
+    """首页聚合读端点:将 /app/overview 的 11 个并发读请求合并为 1 次 HTTP 调用，
+    并按 latest_change_id + UTC 日期输出强一致 ETag / 304 与进程内 LRU 缓存。"""
+    from .ledgers import list_budgets, list_budgets_usage
+
+    is_admin = _is_admin(current_user)
+    ledgers = _visible_workspace_ledgers(
+        db, current_user=current_user, is_admin=is_admin, ledger_id=ledger_id,
+    )
+    ledger_internal_ids = [l.id for l in ledgers]
+    user_ledgers = _visible_workspace_ledgers(
+        db, current_user=current_user, is_admin=is_admin, ledger_id=None,
+    )
+    personal_ledger_ids = [lg.id for lg in user_ledgers if lg.user_id == current_user.id]
+    all_version_ids = sorted(set(ledger_internal_ids) | set(personal_ledger_ids))
+    ledger_versions = tuple(sorted(_latest_change_ids_by_ledger(db, all_version_ids).items()))
+    owner_uids = sorted({current_user.id, *(l.user_id for l in ledgers)})
+    user_versions = tuple((uid, _user_scope_change_id(db, uid)) for uid in owner_uids)
+    today_utc = datetime.now(timezone.utc).date().isoformat()
+    cache_key = (
+        "workspace_overview",
+        id(db.get_bind()),
+        current_user.id,
+        ledger_id or "",
+        period or "",
+        tz_offset_minutes,
+        time_zone or "",
+        include_recurring,
+        today_utc,
+        ledger_versions,
+        user_versions,
+    )
+    etag = _make_etag(cache_key)
+    not_modified = _check_etag(request, response, etag)
+    if not_modified is not None:
+        return not_modified
+
+    def _compute() -> WorkspaceOverviewOut:
+        year_expense = workspace_analytics(
+            request=None, response=None,  # type: ignore[arg-type]
+            scope="year", metric="expense", period=None,
+            ledger_id=ledger_id, user_id=None,
+            tz_offset_minutes=tz_offset_minutes, natural_month=False,
+            _scopes=_scopes, current_user=current_user, db=db,
+        )
+        year_income = workspace_analytics(
+            request=None, response=None,  # type: ignore[arg-type]
+            scope="year", metric="income", period=None,
+            ledger_id=ledger_id, user_id=None,
+            tz_offset_minutes=tz_offset_minutes, natural_month=False,
+            _scopes=_scopes, current_user=current_user, db=db,
+        )
+        month_expense = workspace_analytics(
+            request=None, response=None,  # type: ignore[arg-type]
+            scope="month", metric="expense", period=period,
+            ledger_id=ledger_id, user_id=None,
+            tz_offset_minutes=tz_offset_minutes, natural_month=False,
+            _scopes=_scopes, current_user=current_user, db=db,
+        )
+        all_expense = workspace_analytics(
+            request=None, response=None,  # type: ignore[arg-type]
+            scope="all", metric="expense", period=None,
+            ledger_id=ledger_id, user_id=None,
+            tz_offset_minutes=tz_offset_minutes, natural_month=False,
+            _scopes=_scopes, current_user=current_user, db=db,
+        )
+        counts = workspace_ledger_counts(
+            request=None, response=None,  # type: ignore[arg-type]
+            ledger_id=ledger_id, user_id=None,
+            _scopes=_scopes, current_user=current_user, db=db,
+        )
+
+        merged_accounts: list[WorkspaceAccountOut] = []
+        tags: list[WorkspaceTagOut] = []
+        categories: list[WorkspaceCategoryOut] = []
+        budgets: list[ReadBudgetOut] = []
+        budget_usage: ReadBudgetUsageOut | None = None
+
+        if ledger_id and ledgers:
+            ledger_accounts = list_workspace_accounts(
+                ledger_id=ledger_id, user_id=None, q=None, limit=500, offset=0,
+                _scopes=_scopes, current_user=current_user, db=db,
+            )
+            global_accounts = list_workspace_accounts(
+                ledger_id=None, user_id=None, q=None, limit=500, offset=0,
+                _scopes=_scopes, current_user=current_user, db=db,
+            )
+            global_by_id = {a.id: a for a in global_accounts}
+            for row in ledger_accounts:
+                full = global_by_id.get(row.id)
+                if full is not None:
+                    merged_accounts.append(
+                        row.model_copy(update={"balance": full.balance, "currency": full.currency})
+                    )
+            tags = list_workspace_tags(
+                ledger_id=ledger_id, user_id=None, q=None, limit=500, offset=0,
+                _scopes=_scopes, current_user=current_user, db=db,
+            )
+            target_ledger = ledgers[0]
+            if target_ledger.user_id == current_user.id:
+                categories = list_workspace_categories(
+                    ledger_id=ledger_id, user_id=None, q=None, limit=500, offset=0,
+                    _scopes=_scopes, current_user=current_user, db=db,
+                )
+            else:
+                # 共享账本:直接返回 Owner 的分类视图,免去前端再额外请求 shared-resources。
+                owner_cats = db.scalars(
+                    select(UserCategoryProjection)
+                    .where(UserCategoryProjection.user_id == target_ledger.user_id)
+                    .order_by(UserCategoryProjection.sort_order.asc(), UserCategoryProjection.name.asc())
+                ).all()
+                categories = [
+                    WorkspaceCategoryOut(
+                        id=c.sync_id,
+                        name=(c.name or "").strip() or c.sync_id,
+                        kind=c.kind,
+                        level=c.level,
+                        sort_order=c.sort_order,
+                        icon=c.icon,
+                        icon_type=c.icon_type,
+                        custom_icon_path=c.custom_icon_path,
+                        icon_cloud_file_id=c.icon_cloud_file_id,
+                        icon_cloud_sha256=c.icon_cloud_sha256,
+                        parent_name=c.parent_name,
+                        parent_sync_id=c.parent_sync_id,
+                        last_change_id=c.source_change_id or 0,
+                        ledger_id=target_ledger.external_id,
+                        ledger_name="",
+                    )
+                    for c in owner_cats
+                ]
+            budgets = list_budgets(
+                ledger_external_id=ledger_id,
+                _scopes=_scopes, current_user=current_user, db=db,
+            )
+            budget_usage = list_budgets_usage(
+                ledger_external_id=ledger_id,
+                include_recurring=include_recurring,
+                tz_offset_minutes=tz_offset_minutes,
+                time_zone=time_zone,
+                _scopes=_scopes, current_user=current_user, db=db,
+            )
+
+        return WorkspaceOverviewOut(
+            year_expense=cast("WorkspaceAnalyticsOut", year_expense),
+            year_income=cast("WorkspaceAnalyticsOut", year_income),
+            month_expense=cast("WorkspaceAnalyticsOut", month_expense),
+            all_expense=cast("WorkspaceAnalyticsOut", all_expense),
+            ledger_counts=cast("WorkspaceLedgerCountsOut", counts),
+            accounts=merged_accounts,
+            tags=tags,
+            categories=categories,
+            budgets=budgets,
+            budget_usage=budget_usage,
+        )
+
+    return read_result_cache.get_or_compute(cache_key, _compute)

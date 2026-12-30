@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Command } from 'cmdk'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -120,6 +120,33 @@ export function CommandPalette({ open, onClose, onOpenAnnualReport }: CommandPal
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<SearchResults>(EMPTY_RESULTS)
   const [searching, setSearching] = useState(false)
+  // 打开面板时一次性拉取分类/账户/标签字典到内存，按键搜索时 0ms 本地过滤，
+  // 仅向后端发 1 个交易搜索请求(从 4 请求降至 1 请求)。
+  const dictCacheRef = useRef<{
+    ledgerId: string | null
+    categories: WorkspaceCategory[]
+    accounts: WorkspaceAccount[]
+    tags: WorkspaceTag[]
+  } | null>(null)
+  useEffect(() => {
+    if (!open || !token) return
+    if (dictCacheRef.current && dictCacheRef.current.ledgerId === (activeLedgerId || null)) return
+    const controller = new AbortController()
+    void Promise.allSettled([
+      fetchWorkspaceCategories(token, { limit: 500, ledgerId: activeLedgerId || undefined, signal: controller.signal }),
+      fetchWorkspaceAccounts(token, { limit: 500, ledgerId: activeLedgerId || undefined, signal: controller.signal }),
+      fetchWorkspaceTags(token, { limit: 500, ledgerId: activeLedgerId || undefined, signal: controller.signal }),
+    ]).then(([c, a, tg]) => {
+      if (controller.signal.aborted) return
+      dictCacheRef.current = {
+        ledgerId: activeLedgerId || null,
+        categories: c.status === 'fulfilled' ? c.value : [],
+        accounts: a.status === 'fulfilled' ? a.value : [],
+        tags: tg.status === 'fulfilled' ? tg.value : [],
+      }
+    })
+    return () => controller.abort()
+  }, [open, token, activeLedgerId])
   // cmdk 受控 value —— 用来钉默认高亮(回车命中)的项。仅在「粘贴」场景下
   // 主动设置成 AI 记账;其它情况留空,cmdk 自动选第一项(=「搜索交易」)。
   const [activeValue, setActiveValue] = useState<string>('')
@@ -144,7 +171,7 @@ export function CommandPalette({ open, onClose, onOpenAnnualReport }: CommandPal
     if (!query) setPastedText(false)
   }, [query])
 
-  // debounce 搜索
+  // debounce 搜索 + 本地字典 0ms 过滤 + AbortController 取消过期交易请求
   const trimmedQuery = query.trim()
   useEffect(() => {
     if (!open) return
@@ -153,14 +180,31 @@ export function CommandPalette({ open, onClose, onOpenAnnualReport }: CommandPal
       setSearching(false)
       return
     }
+    const lower = trimmedQuery.toLowerCase()
+    const cachedDict = dictCacheRef.current
+    const localMatches = cachedDict
+      ? {
+          categories: cachedDict.categories.filter((c) => (c.name || '').toLowerCase().includes(lower)).slice(0, 4),
+          accounts: cachedDict.accounts.filter((a) => (a.name || '').toLowerCase().includes(lower)).slice(0, 4),
+          tags: cachedDict.tags.filter((tg) => (tg.name || '').toLowerCase().includes(lower)).slice(0, 4),
+        }
+      : null
+    if (localMatches) {
+      setResults((prev) => ({ ...prev, ...localMatches }))
+    }
     setSearching(true)
+    const controller = new AbortController()
     const handler = setTimeout(() => {
-      void runSearch(token, activeLedgerId, trimmedQuery).then((r) => {
-        setResults(r)
+      void runSearch(token, activeLedgerId, trimmedQuery, controller.signal, Boolean(localMatches)).then((r) => {
+        if (controller.signal.aborted) return
+        setResults((prev) => (localMatches ? { ...prev, ...localMatches, transactions: r.transactions } : r))
         setSearching(false)
       })
-    }, 250)
-    return () => clearTimeout(handler)
+    }, 180)
+    return () => {
+      clearTimeout(handler)
+      controller.abort()
+    }
   }, [trimmedQuery, open, token, activeLedgerId])
 
   const goto = useCallback(
@@ -749,13 +793,29 @@ async function runSearch(
   token: string,
   ledgerId: string | null,
   q: string,
+  signal?: AbortSignal,
+  txOnly = false,
 ): Promise<SearchResults> {
+  if (txOnly) {
+    try {
+      const txPage = await fetchWorkspaceTransactions(token, {
+        q,
+        groupReimbursements: true,
+        limit: 5,
+        ledgerId: ledgerId || undefined,
+        signal,
+      })
+      return { transactions: txPage.items, categories: [], accounts: [], tags: [] }
+    } catch {
+      return EMPTY_RESULTS
+    }
+  }
   // allSettled:任意一个失败不阻塞其它结果
   const results = await Promise.allSettled([
-    fetchWorkspaceTransactions(token, { q, groupReimbursements: true, limit: 5, ledgerId: ledgerId || undefined }),
-    fetchWorkspaceCategories(token, { q, limit: 4, ledgerId: ledgerId || undefined }),
-    fetchWorkspaceAccounts(token, { q, limit: 4, ledgerId: ledgerId || undefined }),
-    fetchWorkspaceTags(token, { q, limit: 4, ledgerId: ledgerId || undefined }),
+    fetchWorkspaceTransactions(token, { q, groupReimbursements: true, limit: 5, ledgerId: ledgerId || undefined, signal }),
+    fetchWorkspaceCategories(token, { q, limit: 4, ledgerId: ledgerId || undefined, signal }),
+    fetchWorkspaceAccounts(token, { q, limit: 4, ledgerId: ledgerId || undefined, signal }),
+    fetchWorkspaceTags(token, { q, limit: 4, ledgerId: ledgerId || undefined, signal }),
   ])
   return {
     transactions: results[0].status === 'fulfilled' ? results[0].value.items : [],

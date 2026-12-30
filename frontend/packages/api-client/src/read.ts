@@ -195,6 +195,7 @@ export async function fetchWorkspaceTransactions(
     dateTo?: string
     limit?: number
     offset?: number
+    signal?: AbortSignal
   }
 ): Promise<WorkspaceTransactionPage> {
   const query = new URLSearchParams()
@@ -223,7 +224,8 @@ export async function fetchWorkspaceTransactions(
   const suffix = query.toString() ? `?${query.toString()}` : ''
   const response = await authedGet<WorkspaceTransactionPage | WorkspaceTransaction[]>(
     `/read/workspace/transactions${suffix}`,
-    token
+    token,
+    options?.signal
   )
 
   // Backward compatibility: older backend returned array directly.
@@ -251,7 +253,7 @@ export async function fetchWorkspaceTransactions(
 
 export async function fetchWorkspaceAccounts(
   token: string,
-  options?: { ledgerId?: string; userId?: string; q?: string; limit?: number; offset?: number }
+  options?: { ledgerId?: string; userId?: string; q?: string; limit?: number; offset?: number; signal?: AbortSignal }
 ): Promise<WorkspaceAccount[]> {
   const query = new URLSearchParams()
   if (options?.ledgerId) query.set('ledger_id', options.ledgerId)
@@ -260,12 +262,12 @@ export async function fetchWorkspaceAccounts(
   if (typeof options?.limit === 'number') query.set('limit', `${options.limit}`)
   if (typeof options?.offset === 'number') query.set('offset', `${options.offset}`)
   const suffix = query.toString() ? `?${query.toString()}` : ''
-  return authedGet<WorkspaceAccount[]>(`/read/workspace/accounts${suffix}`, token)
+  return authedGet<WorkspaceAccount[]>(`/read/workspace/accounts${suffix}`, token, options?.signal)
 }
 
 export async function fetchWorkspaceCategories(
   token: string,
-  options?: { ledgerId?: string; userId?: string; q?: string; limit?: number; offset?: number }
+  options?: { ledgerId?: string; userId?: string; q?: string; limit?: number; offset?: number; signal?: AbortSignal }
 ): Promise<WorkspaceCategory[]> {
   const query = new URLSearchParams()
   if (options?.ledgerId) query.set('ledger_id', options.ledgerId)
@@ -274,12 +276,12 @@ export async function fetchWorkspaceCategories(
   if (typeof options?.limit === 'number') query.set('limit', `${options.limit}`)
   if (typeof options?.offset === 'number') query.set('offset', `${options.offset}`)
   const suffix = query.toString() ? `?${query.toString()}` : ''
-  return authedGet<WorkspaceCategory[]>(`/read/workspace/categories${suffix}`, token)
+  return authedGet<WorkspaceCategory[]>(`/read/workspace/categories${suffix}`, token, options?.signal)
 }
 
 export async function fetchWorkspaceTags(
   token: string,
-  options?: { ledgerId?: string; userId?: string; q?: string; limit?: number; offset?: number }
+  options?: { ledgerId?: string; userId?: string; q?: string; limit?: number; offset?: number; signal?: AbortSignal }
 ): Promise<WorkspaceTag[]> {
   const query = new URLSearchParams()
   if (options?.ledgerId) query.set('ledger_id', options.ledgerId)
@@ -288,7 +290,7 @@ export async function fetchWorkspaceTags(
   if (typeof options?.limit === 'number') query.set('limit', `${options.limit}`)
   if (typeof options?.offset === 'number') query.set('offset', `${options.offset}`)
   const suffix = query.toString() ? `?${query.toString()}` : ''
-  return authedGet<WorkspaceTag[]>(`/read/workspace/tags${suffix}`, token)
+  return authedGet<WorkspaceTag[]>(`/read/workspace/tags${suffix}`, token, options?.signal)
 }
 
 /**
@@ -341,7 +343,9 @@ export async function fetchWorkspaceLedgerCounts(
   const suffix = query.toString() ? `?${query.toString()}` : ''
   return authedGet<WorkspaceLedgerCounts>(
     `/read/workspace/ledger-counts${suffix}`,
-    token, options?.signal
+    token,
+    options?.signal,
+    'no-cache'
   )
 }
 
@@ -366,7 +370,48 @@ export async function fetchWorkspaceAnalytics(
   if (typeof options?.tzOffsetMinutes === 'number') query.set('tz_offset_minutes', `${options.tzOffsetMinutes}`)
   if (options?.naturalMonth) query.set('natural_month', 'true')
   const suffix = query.toString() ? `?${query.toString()}` : ''
-  return authedGet<WorkspaceAnalytics>(`/read/workspace/analytics${suffix}`, token)
+  return authedGet<WorkspaceAnalytics>(`/read/workspace/analytics${suffix}`, token, undefined, 'no-cache')
+}
+
+export type WorkspaceOverview = {
+  year_expense: WorkspaceAnalytics
+  year_income: WorkspaceAnalytics
+  month_expense: WorkspaceAnalytics
+  all_expense: WorkspaceAnalytics
+  ledger_counts: WorkspaceLedgerCounts
+  accounts: WorkspaceAccount[]
+  tags: WorkspaceTag[]
+  categories: WorkspaceCategory[]
+  budgets: ReadBudget[]
+  budget_usage?: ReadBudgetUsage | null
+}
+
+export async function fetchWorkspaceOverview(
+  token: string,
+  options?: {
+    ledgerId?: string
+    period?: string
+    tzOffsetMinutes?: number
+    timeZone?: string
+    includeRecurring?: boolean
+    signal?: AbortSignal
+  }
+): Promise<WorkspaceOverview> {
+  const query = new URLSearchParams()
+  if (options?.ledgerId) query.set('ledger_id', options.ledgerId)
+  if (options?.period) query.set('period', options.period)
+  if (typeof options?.tzOffsetMinutes === 'number') {
+    query.set('tz_offset_minutes', `${options.tzOffsetMinutes}`)
+  }
+  if (options?.timeZone) query.set('time_zone', options.timeZone)
+  if (options?.includeRecurring) query.set('include_recurring', 'true')
+  const suffix = query.toString() ? `?${query.toString()}` : ''
+  return authedGet<WorkspaceOverview>(
+    `/read/workspace/overview${suffix}`,
+    token,
+    options?.signal,
+    'no-cache'
+  )
 }
 
 export async function fetchNetWorthHistory(

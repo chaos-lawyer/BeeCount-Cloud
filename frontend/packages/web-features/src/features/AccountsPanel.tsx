@@ -176,21 +176,41 @@ function MobileStyleAssets({
               </button>
               {!isCollapsed ? (
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
-                  {group.rows.map((row) => (
-                    <BankCardTile
-                      hideAmounts={hideAmounts}
-                      key={row.id}
-                      row={row}
-                      isLiability={LIABILITY_TYPES.has(row.account_type || '')}
-                      canManage={canManage}
-                      onEdit={() => onEdit(row)}
-                      onDelete={onDelete ? () => onDelete(row) : undefined}
-                      onAdjustBalance={onAdjustBalance ? () => onAdjustBalance(row) : undefined}
-                      onNewTransaction={onNewTransaction ? () => onNewTransaction(row) : undefined}
-                      onClick={onClickAccount ? () => onClickAccount(row) : undefined}
-                      creditStatement={creditStatements?.[row.id] ?? null}
-                    />
-                  ))}
+                  {(() => {
+                    const positiveTotalsByCurrency = new Map<string, number>()
+                    for (const item of group.rows) {
+                      const bal = accountBalance(item)
+                      if (bal > 0) {
+                        const cur = (item.currency || 'CNY').toUpperCase()
+                        positiveTotalsByCurrency.set(cur, (positiveTotalsByCurrency.get(cur) ?? 0) + bal)
+                      }
+                    }
+                    return group.rows.map((row) => {
+                      const bal = accountBalance(row)
+                      const cur = (row.currency || 'CNY').toUpperCase()
+                      const curTotal = positiveTotalsByCurrency.get(cur) ?? 0
+                      const groupSharePct =
+                        !LIABILITY_TYPES.has(row.account_type || '') && bal > 0 && curTotal > 0
+                          ? Math.min(100, (bal / curTotal) * 100)
+                          : null
+                      return (
+                        <BankCardTile
+                          hideAmounts={hideAmounts}
+                          key={row.id}
+                          row={row}
+                          isLiability={LIABILITY_TYPES.has(row.account_type || '')}
+                          groupSharePct={groupSharePct}
+                          canManage={canManage}
+                          onEdit={() => onEdit(row)}
+                          onDelete={onDelete ? () => onDelete(row) : undefined}
+                          onAdjustBalance={onAdjustBalance ? () => onAdjustBalance(row) : undefined}
+                          onNewTransaction={onNewTransaction ? () => onNewTransaction(row) : undefined}
+                          onClick={onClickAccount ? () => onClickAccount(row) : undefined}
+                          creditStatement={creditStatements?.[row.id] ?? null}
+                        />
+                      )
+                    })
+                  })()}
                 </div>
               ) : null}
             </section>
@@ -552,10 +572,31 @@ type AccountStats = {
   expense_total?: number | null
 }
 
+function accountBarColor(accountType: string): string {
+  switch (accountType) {
+    case 'alipay': return 'bg-blue-500/80'
+    case 'wechat': return 'bg-emerald-500/80'
+    case 'bank_card':
+    case 'savings': return 'bg-sky-500/80'
+    case 'credit_card': return 'bg-amber-500/80'
+    case 'loan': return 'bg-rose-500/80'
+    case 'investment':
+    case 'fund':
+    case 'stock':
+    case 'crypto':
+    case 'precious_metal': return 'bg-violet-500/80'
+    case 'provident_fund':
+    case 'insurance':
+    case 'receivable': return 'bg-teal-500/80'
+    default: return 'bg-primary/80'
+  }
+}
+
 function BankCardTile({
   hideAmounts,
   row,
   isLiability,
+  groupSharePct,
   canManage,
   onEdit,
   onAdjustBalance,
@@ -567,6 +608,7 @@ function BankCardTile({
   hideAmounts: boolean
   row: ReadAccount & AccountStats
   isLiability: boolean
+  groupSharePct?: number | null
   canManage: boolean
   onEdit: () => void
   onAdjustBalance?: () => void
@@ -578,6 +620,7 @@ function BankCardTile({
   const t = useT()
   const currency = row.currency || 'CNY'
   const accountType = row.account_type || 'other'
+  const barColor = accountBarColor(accountType)
   const isLoan = accountType === 'loan'
   const hasStats =
     row.balance !== null &&
@@ -588,6 +631,13 @@ function BankCardTile({
   // 贷款账户：欠款显示正数绝对值；超额还本/溢缴（> 0）显示溢缴款正值。
   const loanOverpayment = isLoan && displayBalance > 0
   const loanDisplayValue = loanOverpayment ? displayBalance : Math.abs(displayBalance)
+  const loanInitialDebt = isLoan && typeof row.initial_balance === 'number' && row.initial_balance < 0
+    ? Math.abs(row.initial_balance)
+    : null
+  const loanRepaidPct =
+    loanInitialDebt && loanInitialDebt > 0
+      ? Math.max(0, Math.min(100, ((loanInitialDebt - (loanOverpayment ? 0 : loanDisplayValue)) / loanInitialDebt) * 100))
+      : null
   // 信用卡：按负债展示。已用 = max(0, -balance),可用 = 额度 - 已用(对齐 mobile）。
   const isCreditCard = accountType === 'credit_card'
   const ccLimit = typeof row.credit_limit === 'number' ? row.credit_limit : null
@@ -595,6 +645,16 @@ function BankCardTile({
   const ccDisplay = ccAmounts.overpayment > 0 ? ccAmounts.overpayment : ccAmounts.debt
   const ccLabel = ccAmounts.overpayment > 0 ? 'accounts.credit.overpayment' : 'accounts.bankcard.currentOwed'
   const ccAvailable = ccAmounts.estimatedAvailable
+  const ccUsagePct =
+    isCreditCard && ccLimit && ccLimit > 0
+      ? Math.max(0, Math.min(100, (ccAmounts.debt / ccLimit) * 100))
+      : null
+  const ccUsageBarColor =
+    ccUsagePct !== null && ccUsagePct >= 90
+      ? 'bg-rose-500'
+      : ccUsagePct !== null && ccUsagePct >= 70
+        ? 'bg-amber-500'
+        : 'bg-primary/85'
   const hasBillingDay =
     isCreditCard &&
     typeof row.billing_day === 'number' &&
@@ -639,28 +699,44 @@ function BankCardTile({
 
       <div className="flex min-w-0 flex-1 flex-col [overflow-wrap:anywhere]">
         {isLoan ? (
-          <div className="mt-auto">
-            <div className="text-[11px] font-medium text-muted-foreground">
-              {loanOverpayment
-                ? t('accounts.loan.overpayment')
-                : t('accounts.bankcard.currentOwed')}
+          <div className="flex flex-1 flex-col justify-between gap-2.5 pt-1">
+            <div>
+              <div className="text-[11px] font-medium text-muted-foreground">
+                {loanOverpayment
+                  ? t('accounts.loan.overpayment')
+                  : t('accounts.bankcard.currentOwed')}
+              </div>
+              <Amount
+                masked={hideAmounts}
+                value={loanDisplayValue}
+                currency={currency}
+                size="xl"
+                showCurrency
+                bold
+                className="mt-0.5 block leading-tight [overflow-wrap:anywhere] text-card-foreground"
+              />
             </div>
-            <Amount
-              masked={hideAmounts}
-              value={loanDisplayValue}
-              currency={currency}
-              showCurrency
-              bold
-              size="2xl"
-              className="mt-0.5 block leading-tight"
-            />
+            {!hideAmounts && loanRepaidPct !== null ? (
+              <div className="space-y-1 border-t border-border/45 pt-2">
+                <div className="flex items-center justify-between text-[11px] text-muted-foreground tabular-nums">
+                  <span>{t('accounts.bankcard.balance')}</span>
+                  <span>{loanRepaidPct.toFixed(0)}%</span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted/80">
+                  <div
+                    className={`h-full rounded-full transition-all ${barColor}`}
+                    style={{ width: `${loanRepaidPct}%` }}
+                  />
+                </div>
+              </div>
+            ) : null}
           </div>
         ) : isCreditCard ? (
-          <div className="mt-auto flex flex-col gap-1.5">
+          <div className="flex flex-1 flex-col justify-between gap-2 pt-0.5">
             {!hasBillingDay ? (
               <div
                 role="status"
-                className="flex items-center justify-between gap-1.5 rounded-md bg-amber-500/15 px-2 py-1 text-[11px] font-medium text-amber-800 dark:text-amber-300"
+                className="flex items-center justify-between gap-1.5 rounded-lg bg-amber-500/15 px-2 py-1 text-[11px] font-medium text-amber-800 dark:text-amber-300"
               >
                 <span className="flex min-w-0 items-center gap-1 truncate font-semibold">
                   <AlertTriangle className="h-3 w-3 shrink-0" />
@@ -682,14 +758,14 @@ function BankCardTile({
             ) : creditStatement ? (
               <div className="flex flex-wrap items-end justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1 text-[11px] uppercase tracking-[0.12em] text-muted-foreground">
+                  <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
                     <span>{t('accounts.credit.allocation.remaining')}</span>
-                    <span className="text-muted-foreground">
+                    <span className="opacity-80">
                       {formatCreditCycleRange(creditStatement.cycle)}
                     </span>
                   </div>
                   {creditStatement.isPaidOff ? (
-                    <span className="mt-0.5 inline-block rounded bg-emerald-500/10 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                    <span className="mt-1 inline-block rounded-md bg-emerald-500/12 px-2 py-0.5 text-[12px] font-semibold text-emerald-700 dark:text-emerald-300">
                       {t('accounts.credit.statement.paidOff')}
                     </span>
                   ) : (
@@ -697,10 +773,10 @@ function BankCardTile({
                       masked={hideAmounts}
                       value={creditStatement.remainingDue}
                       currency={currency}
+                      size="xl"
                       showCurrency
                       bold
-                      size="xl"
-                      className="mt-0.5 block leading-tight"
+                      className="mt-0.5 block leading-tight [overflow-wrap:anywhere] text-card-foreground"
                     />
                   )}
                   <div className="mt-0.5 text-[11px] tabular-nums text-muted-foreground">
@@ -712,10 +788,10 @@ function BankCardTile({
                 </div>
                 {creditStatement.cycle.daysUntilDue !== null && !creditStatement.isPaidOff ? (
                   <span
-                    className={`shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
                       creditStatement.cycle.daysUntilDue <= 3 && !creditStatement.isPaidOff
-                        ? 'bg-rose-500/80 text-white ring-1 ring-white/40'
-                        : 'bg-muted text-muted-foreground'
+                        ? 'bg-rose-500/85 text-white ring-1 ring-white/40'
+                        : 'bg-muted/90 text-muted-foreground'
                     }`}
                   >
                     {creditStatement.cycle.daysUntilDue < 0
@@ -742,7 +818,7 @@ function BankCardTile({
             ) : !hasPaymentDueDay ? (
               <div
                 role="status"
-                className="flex items-center justify-between gap-1.5 rounded-md bg-amber-500/15 px-2 py-1 text-[11px] font-medium text-amber-800 dark:text-amber-300"
+                className="flex items-center justify-between gap-1.5 rounded-lg bg-amber-500/15 px-2 py-1 text-[11px] font-medium text-amber-800 dark:text-amber-300"
               >
                 <span className="flex min-w-0 items-center gap-1 truncate font-semibold">
                   <AlertTriangle className="h-3 w-3 shrink-0" />
@@ -761,29 +837,7 @@ function BankCardTile({
                   </button>
                 ) : null}
               </div>
-            ) : null}
-            {ccLimit !== null ? (
-              <div className="grid grid-cols-3 gap-1 rounded-md bg-muted/60 px-2 py-1.5 ">
-                <StatCell
-                  hideAmounts={hideAmounts}
-                  label={t('accounts.field.creditLimit')}
-                  value={ccLimit}
-                  currency={currency}
-                />
-                <StatCell
-                  hideAmounts={hideAmounts}
-                  label={t(ccLabel)}
-                  value={ccDisplay}
-                  currency={currency}
-                />
-                <StatCell
-                  hideAmounts={hideAmounts}
-                  label={t('accounts.bankcard.creditAvailable')}
-                  value={ccAvailable as number}
-                  currency={currency}
-                />
-              </div>
-            ) : !creditStatement ? (
+            ) : (
               <div>
                 <div className="text-[11px] font-medium text-muted-foreground">
                   {t(ccLabel)}
@@ -792,15 +846,68 @@ function BankCardTile({
                   masked={hideAmounts}
                   value={ccDisplay}
                   currency={currency}
+                  size="xl"
                   showCurrency
                   bold
+                  className="mt-0.5 block leading-tight [overflow-wrap:anywhere] text-card-foreground"
+                />
+              </div>
+            )}
+
+            {ccLimit !== null ? (
+              <div className="space-y-1.5 border-t border-border/45 pt-2">
+                {!hideAmounts && ccUsagePct !== null ? (
+                  <div className="flex items-center gap-2">
+                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted/85">
+                      <div
+                        className={`h-full rounded-full transition-all ${ccUsageBarColor}`}
+                        style={{ width: `${Math.max(ccUsagePct > 0 ? 3 : 0, ccUsagePct)}%` }}
+                      />
+                    </div>
+                    <span className="shrink-0 text-[11px] font-medium tabular-nums text-muted-foreground">
+                      {ccUsagePct.toFixed(0)}%
+                    </span>
+                  </div>
+                ) : null}
+                <div className="grid grid-cols-3 gap-1.5">
+                  <StatCell
+                    hideAmounts={hideAmounts}
+                    label={t('accounts.field.creditLimit')}
+                    value={ccLimit}
+                    currency={currency}
+                  />
+                  <StatCell
+                    hideAmounts={hideAmounts}
+                    label={t(ccLabel)}
+                    value={ccDisplay}
+                    currency={currency}
+                  />
+                  <StatCell
+                    hideAmounts={hideAmounts}
+                    label={t('accounts.bankcard.creditAvailable')}
+                    value={ccAvailable as number}
+                    currency={currency}
+                  />
+                </div>
+              </div>
+            ) : !creditStatement ? (
+              <div className="pt-1">
+                <div className="text-[11px] font-medium text-muted-foreground">
+                  {t(ccLabel)}
+                </div>
+                <Amount
+                  masked={hideAmounts}
+                  value={ccDisplay}
+                  currency={currency}
                   size="xl"
-                  className="mt-0.5 block leading-tight"
+                  showCurrency
+                  bold
+                  className="mt-0.5 block leading-tight [overflow-wrap:anywhere] text-card-foreground"
                 />
               </div>
             ) : (
-              <div className="flex items-center justify-between rounded-md bg-muted/60 px-2 py-1 text-[11px] text-muted-foreground ">
-                <span className="text-muted-foreground">{t(ccLabel)}</span>
+              <div className="flex items-center justify-between border-t border-border/45 pt-2 text-[11px] text-muted-foreground">
+                <span>{t(ccLabel)}</span>
                 <Amount
                   masked={hideAmounts}
                   value={ccDisplay}
@@ -829,6 +936,19 @@ function BankCardTile({
               className="mt-0.5 block leading-tight tracking-tight"
               tone={displayBalance < 0 ? 'negative' : 'default'}
             />
+            {!hideAmounts && groupSharePct !== null && groupSharePct !== undefined ? (
+              <div className="mt-2 flex items-center gap-2">
+                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted/85">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${barColor}`}
+                    style={{ width: `${Math.max(4, groupSharePct)}%` }}
+                  />
+                </div>
+                <span className="shrink-0 text-[11px] font-medium tabular-nums text-muted-foreground">
+                  {groupSharePct >= 10 ? groupSharePct.toFixed(0) : groupSharePct.toFixed(1)}%
+                </span>
+              </div>
+            ) : null}
           </div>
         )}
       </div>

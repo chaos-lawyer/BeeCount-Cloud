@@ -247,6 +247,66 @@ def _owner_map_for_ledgers(
     }
 
 
+def _deleted_ledger_ids(db: Session, ledger_ids: list[str]) -> set[str]:
+    """Batch version of _is_ledger_deleted: returns the subset of ledger_ids whose
+    latest ledger_snapshot SyncChange has action='delete'."""
+    if not ledger_ids:
+        return set()
+    latest_subq = (
+        select(
+            SyncChange.ledger_id.label("ledger_id"),
+            func.max(SyncChange.change_id).label("max_cid"),
+        )
+        .where(
+            SyncChange.ledger_id.in_(ledger_ids),
+            SyncChange.entity_type == "ledger_snapshot",
+        )
+        .group_by(SyncChange.ledger_id)
+        .subquery()
+    )
+    rows = db.execute(
+        select(SyncChange.ledger_id).join(
+            latest_subq,
+            and_(
+                SyncChange.ledger_id == latest_subq.c.ledger_id,
+                SyncChange.change_id == latest_subq.c.max_cid,
+            ),
+        ).where(SyncChange.action == "delete")
+    ).scalars().all()
+    return set(rows)
+
+
+def _latest_change_ids_by_ledger(db: Session, ledger_ids: list[str]) -> dict[str, int]:
+    """Batch query for latest SyncChange.change_id per ledger."""
+    if not ledger_ids:
+        return {}
+    rows = db.execute(
+        select(
+            SyncChange.ledger_id,
+            func.coalesce(func.max(SyncChange.change_id), 0),
+        )
+        .where(SyncChange.ledger_id.in_(ledger_ids))
+        .group_by(SyncChange.ledger_id)
+    ).all()
+    out = {lid: 0 for lid in ledger_ids}
+    for lid, cid in rows:
+        if lid is not None:
+            out[lid] = int(cid or 0)
+    return out
+
+
+def _user_scope_change_id(db: Session, user_id: str) -> int:
+    return int(
+        db.scalar(
+            select(func.coalesce(func.max(SyncChange.change_id), 0)).where(
+                SyncChange.user_id == user_id,
+                SyncChange.scope == "user",
+            )
+        )
+        or 0
+    )
+
+
 def _is_ledger_deleted(db: Session, *, ledger_id: str) -> bool:
     """True iff the latest ledger_snapshot sync change for this ledger is a
     tombstone (``action='delete'``). Used to filter / 404 deleted ledgers in
@@ -302,7 +362,8 @@ def _visible_workspace_ledgers(
             select(Ledger).where(and_(*conditions) if conditions else true())
         ).scalars().all()
     )
-    return [lg for lg in ledgers if not _is_ledger_deleted(db, ledger_id=lg.id)]
+    deleted_ids = _deleted_ledger_ids(db, [lg.id for lg in ledgers])
+    return [lg for lg in ledgers if lg.id not in deleted_ids]
 
 
 def _snapshot_ledger_info(
@@ -716,8 +777,11 @@ __all__ = [
     '_require_ledger',
     '_get_latest_snapshot',
     '_get_latest_change_id',
+    '_latest_change_ids_by_ledger',
+    '_user_scope_change_id',
     '_owner_map_for_ledgers',
     '_user_info_map',
+    '_deleted_ledger_ids',
     '_is_ledger_deleted',
     '_visible_workspace_ledgers',
     '_snapshot_ledger_info',

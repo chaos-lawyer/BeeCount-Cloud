@@ -195,6 +195,7 @@ def get_my_profile(
         appearance=appearance,
         ai_config=ai_config,
         primary_currency=primary_currency,
+        is_admin=bool(current_user.is_admin),
     )
 
 
@@ -287,6 +288,7 @@ async def patch_my_profile(
         appearance=appearance,
         ai_config=ai_config,
         primary_currency=profile.primary_currency,
+        is_admin=bool(current_user.is_admin),
     )
 
 

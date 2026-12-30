@@ -2,6 +2,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useLayoutEffect,
   useMemo,
   useState,
   type Dispatch,
@@ -10,6 +11,34 @@ import {
 } from 'react'
 
 import { readPersistedValue, writePersistedValue } from '../lib/persistentCache'
+
+const pendingPersistWrites = new Map<string, { scope: string; key: string; value: unknown }>()
+let persistFlushScheduled = false
+
+function schedulePersistWrite(scope: string, key: string, value: unknown): void {
+  if (!scope) return
+  pendingPersistWrites.set(`${scope}:${key}`, { scope, key, value })
+  if (persistFlushScheduled) return
+  persistFlushScheduled = true
+  const flush = () => {
+    persistFlushScheduled = false
+    const entries = Array.from(pendingPersistWrites.values())
+    pendingPersistWrites.clear()
+    for (const item of entries) {
+      writePersistedValue(item.scope, item.key, item.value)
+    }
+  }
+  const ric =
+    typeof window !== 'undefined'
+      ? (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number })
+          .requestIdleCallback
+      : undefined
+  if (typeof ric === 'function') {
+    ric(flush, { timeout: 1000 })
+  } else {
+    setTimeout(flush, 0)
+  }
+}
 
 /**
  * Page 级两级数据缓存（内存 L1 + localStorage L2）—— 消除切 section 与刷新页面的空态闪烁。
@@ -46,6 +75,11 @@ export function PageDataCacheProvider({
     () => ({ map: new Map(), scope }),
     [scope]
   )
+  useLayoutEffect(() => () => {
+    for (const [key, item] of pendingPersistWrites) {
+      if (item.scope === scope) pendingPersistWrites.delete(key)
+    }
+  }, [scope])
   return (
     <PageDataCacheContext.Provider value={store}>
       {children}
@@ -99,7 +133,7 @@ export function usePageCache<T>(
         if (store) {
           store.map.set(key, value)
           if (store.scope) {
-            writePersistedValue(store.scope, key, value)
+            schedulePersistWrite(store.scope, key, value)
           }
         }
         return { store, key, value }

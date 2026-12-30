@@ -10,6 +10,10 @@ settings = get_settings()
 engine_kwargs: dict = {"pool_pre_ping": True}
 if settings.database_url.startswith("sqlite"):
     engine_kwargs["connect_args"] = {"check_same_thread": False}
+    if ":memory:" not in settings.database_url:
+        engine_kwargs.update({"pool_size": 12, "max_overflow": 16, "pool_recycle": 1800})
+else:
+    engine_kwargs.update({"pool_size": 12, "max_overflow": 16, "pool_recycle": 1800})
 engine = create_engine(settings.database_url, **engine_kwargs)
 
 
@@ -37,6 +41,9 @@ if settings.database_url.startswith("sqlite"):
         cur.execute("PRAGMA foreign_keys=ON")
         # 64MB page cache,大库读取性能大幅提升。
         cur.execute("PRAGMA cache_size=-64000")
+        # 临时表/排序放内存,256MB 内存映射加速只读扫描。
+        cur.execute("PRAGMA temp_store=MEMORY")
+        cur.execute("PRAGMA mmap_size=268435456")
         cur.close()
 
 
