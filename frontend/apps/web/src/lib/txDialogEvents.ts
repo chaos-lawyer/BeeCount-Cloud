@@ -1,10 +1,12 @@
 import type {
   FinancialDetails,
+  ReadLedger,
   WorkspaceAccount,
   WorkspaceCategory,
   WorkspaceTag,
   WorkspaceTransaction,
 } from '@beecount/api-client'
+import { transactionTimeForDay } from '@beecount/web-features'
 
 /**
  * 跨组件触发实体详情/编辑弹窗的轻量事件总线 — 让 CommandPalette 等不在
@@ -36,12 +38,14 @@ let editCategoryHandlerCount = 0
  * 打开"新建交易" dialog 的可选预填项。
  * - happenedAt:ISO 8601 字符串,日历视图选中某一天后调用,prefill 到 happened_at 字段
  * - ledgerId:目标账本(留空 = 用 active ledger)
- * - accountId:从账户发起记账时，在目标账本的可用账户中按 ID 预选
+ * - accountId、categoryId、tagId 在目标账本的可用字典中按 ID 预选
  */
 export type NewTxPrefill = {
   happenedAt?: string
   ledgerId?: string
   accountId?: string
+  categoryId?: string
+  tagId?: string
   settlement?: Pick<FinancialDetails, 'original_transaction_id' | 'settlement_kind'>
   debtPayment?: {
     kind: 'repay' | 'collect'
@@ -54,6 +58,18 @@ export type NewTxPrefill = {
 
 export function dispatchOpenNewTx(prefill?: NewTxPrefill) {
   window.dispatchEvent(new CustomEvent(NEW_TX_EVENT, { detail: prefill }))
+}
+
+/** 日期入口必须绑定所在账本，不能在只读或切换账本时退回其他账本。 */
+export function addTransactionForDate(
+  ledger: Pick<ReadLedger, 'ledger_id' | 'role' | 'is_member'> | null | undefined,
+  context?: Pick<NewTxPrefill, 'accountId' | 'categoryId' | 'tagId'>,
+) {
+  if (!ledger?.ledger_id || ledger.is_member === false || (ledger.role !== 'owner' && ledger.role !== 'editor')) return
+  return (day: string) => {
+    const happenedAt = transactionTimeForDay(day)
+    if (happenedAt) dispatchOpenNewTx({ ...context, ledgerId: ledger.ledger_id, happenedAt })
+  }
 }
 
 export function dispatchOpenEditTx(tx: WorkspaceTransaction) {

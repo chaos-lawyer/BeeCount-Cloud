@@ -28,6 +28,7 @@ import { loadCreditCardStatement } from '../lib/creditStatementLoader'
 import { detailTransactionActions, loadDetailRange } from '../lib/detailTransactions'
 import { sharedCategoryToReadCategory } from '../lib/shared-ledger-mappers'
 import {
+  addTransactionForDate,
   dispatchOpenEditAccount,
   dispatchOpenEditCategory,
   dispatchOpenNewTx,
@@ -521,13 +522,14 @@ export function GlobalEntityDialogs() {
     [navigate, activeLedgerId, categoryScope],
   )
 
-  const recordLedger = account && !account.hidden
-    ? accountTransactionLedger(ledgers, activeLedgerId, accountScope)
-    : null
+  // 全部账本下展示的是个人字典。按账户记账的规则选择自有账本，避免预选共享账本的同名实体。
+  const detailLedger = (scope: DetailScope) => accountTransactionLedger(ledgers, activeLedgerId, scope)
+  const recordLedger = account && !account.hidden ? detailLedger(accountScope) : null
 
   return (
     <>
       <TransactionDetailDialog
+        onAddForDate={addTransactionForDate(ledgers.find(l => l.ledger_id === tx?.ledger_id))}
         tx={tx}
         canManage={Boolean(tx && transactionActions.canManage(tx))}
         tags={tagsDict}
@@ -536,6 +538,7 @@ export function GlobalEntityDialogs() {
         onDelete={transactionActions.onDelete}
       />
       <AccountDetailDialog
+        onAddForDate={addTransactionForDate(recordLedger, { accountId: account?.id })}
         account={account}
         onNewTransaction={account && recordLedger
           ? () => dispatchOpenNewTx({ accountId: account.id, ledgerId: recordLedger.ledger_id })
@@ -563,6 +566,7 @@ export function GlobalEntityDialogs() {
         onLoadMore={(id, off) => void loadAccountTxs(id, accountScope, off)}
       />
       <CategoryDetailDialog
+        onAddForDate={addTransactionForDate(detailLedger(categoryScope), { categoryId: category?.id })}
         onPreviewAttachment={previewAttachment}
         category={category}
         allCategories={categoryCatalog}
@@ -595,6 +599,7 @@ export function GlobalEntityDialogs() {
         onJumpToTransactions={handleJumpToTransactions}
       />
       <TagDetailDialog
+        onAddForDate={addTransactionForDate(detailLedger(tagScope), { tagId: tag?.id })}
         tag={tag}
         currency={activeCurrency}
         ledgers={ledgers}

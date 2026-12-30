@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { WorkspaceTransaction } from '@beecount/api-client'
 import { LocaleProvider } from '@beecount/ui'
-import { orderTransactionPage, TransactionList, TransactionTable } from '@beecount/web-features'
+import { orderTransactionPage, TransactionDateButton, TransactionList, TransactionTable } from '@beecount/web-features'
 import { dictionaries } from './i18n'
 import { readTransactionView } from './hooks/useTransactionView'
 
@@ -192,5 +192,48 @@ describe('桌面交易明细按本地自然日分组', () => {
     expect(headers(html)).toHaveLength(0)
     expect(html).toContain('2026-01-01')
     expect(html.indexOf('1,234.50')).toBeLessThan(html.indexOf('500.05'))
+  })
+})
+
+describe('交易日期快速记账', () => {
+  const tx = { ...row, happened_at: new Date(2023, 0, 1, 0, 5).toISOString() }
+  const grouped = { ...group, happened_at: tx.happened_at, reimbursement_group: [
+    { ...receipt, happened_at: tx.happened_at }, { ...receipt, id: 'two', happened_at: tx.happened_at },
+  ] }
+  const items = [tx, grouped]
+  const label = dictionaries.en['transactions.addForDate'].replace('{date}', '2023-01-01')
+  function renderDates(byDay: boolean, selectionMode = false, onAddForDate?: (day: string) => void) {
+    const props = { selectionMode, onAddForDate, showTransactionTime: true, onSelect: vi.fn() }
+    const dayRange = { previous: true, next: false }
+    return [
+      <TransactionTable {...props} rows={items} currency="CNY" dayRange={dayRange} order={byDay ? 'none' : 'ascending'} />,
+      <TransactionList {...props} items={items} variant="compact" dayCards={byDay ? { currency: 'CNY' } : undefined} />,
+    ].map(element => renderToStaticMarkup(<LocaleProvider dictionaries={dictionaries}>{element}</LocaleProvider>))
+  }
+  it('分组按本地日显示一个可操作标题，行内时间保留原功能', () => {
+    for (const html of renderDates(true, false, vi.fn())) {
+      expect(html.split(`aria-label="${label}"`)).toHaveLength(2)
+      expect(html).toContain('dateTime="2023-01-01"')
+      expect(html.match(/>00:05:00</g)).toHaveLength(2)
+    }
+  })
+  it('排序和紧凑列表分别为单笔交易与合并报销提供日期按钮，不嵌套行按钮', () => {
+    for (const html of renderDates(false, false, vi.fn())) {
+      expect(html.split(`aria-label="${label}"`)).toHaveLength(3)
+      expect(html.match(/>2023-01-01<\/button> 00:05:00/g)).toHaveLength(2)
+      expect(html).not.toMatch(/<button[^>]*>(?:(?!<\/button>).)*<button/)
+    }
+  })
+  it.each([true, false])('只读视图和批量选择保持原有操作，按日分组 %s', byDay => {
+    for (const html of [...renderDates(byDay), ...renderDates(byDay, true, vi.fn())]) {
+      expect(html).not.toContain(label)
+      expect(html).toContain('2023-01-01')
+    }
+  })
+  it.each(['', '2023-02-29', '1999-12-31', '2999-01-01'])('不可记账日期保留原有文字 %s', day => {
+    const html = renderToStaticMarkup(<LocaleProvider dictionaries={dictionaries}>
+      <TransactionDateButton day={day} onAddForDate={vi.fn()}>Date</TransactionDateButton>
+    </LocaleProvider>)
+    expect(html).toBe('Date')
   })
 })

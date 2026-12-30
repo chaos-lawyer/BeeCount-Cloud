@@ -22,6 +22,7 @@ import {
   loadRatesToBase,
   CategoriesPanel,
   categoryDefaults,
+  categoryIconForSave,
   TransactionsPanel,
   uploadTransactionImage,
   txDefaults,
@@ -139,7 +140,7 @@ export function GlobalEditDialogs() {
       setEditTxAccounts([])
       setEditTxTags([])
       setRefsLoading(Boolean(ledgerId))
-      if (!ledgerId) return []
+      if (!ledgerId) return null
       try {
         const targetLedger = ledgers.find((l) => l.ledger_id === ledgerId)
         if (isSharedEditorLedger(targetLedger)) {
@@ -150,7 +151,7 @@ export function GlobalEditDialogs() {
           setEditTxAccounts(mapped.accounts as unknown as WorkspaceAccount[])
           setEditTxCategories(mapped.categories as unknown as WorkspaceCategory[])
           setEditTxTags(mapped.tags as unknown as WorkspaceTag[])
-          return mapped.accounts
+          return mapped
         } else {
           const [accts, cats, tagsList] = await Promise.all([
             fetchWorkspaceAccounts(token, { ledgerId, limit: 2000 }),
@@ -161,7 +162,7 @@ export function GlobalEditDialogs() {
           setEditTxAccounts(accts)
           setEditTxCategories(cats)
           setEditTxTags(tagsList)
-          return accts
+          return { accounts: accts, categories: cats, tags: tagsList }
         }
       } catch (err) {
         if (request === refsRequest.current) notifyError(err)
@@ -191,8 +192,7 @@ export function GlobalEditDialogs() {
 
   // 监听全局 openNewTx 事件 — CmdK / CalendarPage / 任意页 dispatch 都接住,
   // 不再要求触发方先 navigate 到 transactions 再 dispatch。
-  // prefill.happenedAt:CalendarPage 选中某日 + 点新增时填充;
-  // prefill.ledgerId:CalendarPage 把当前账本带过来;CmdK 不传走 active ledger。
+  // 日期入口显式传账本，普通快捷键用当前可写账本。
   useEffect(() => {
     return onOpenNewTx(async (prefill) => {
       const ledgerId =
@@ -204,25 +204,34 @@ export function GlobalEditDialogs() {
         ''
       const defaults = txDefaults()
       const ledger = writableLedgers.find((l) => l.ledger_id === ledgerId)
-      if (prefill?.accountId && !ledger) {
+      if (!ledger) {
         notifyError(new Error(t('transactions.editor.unavailableLedger')))
         return
       }
       setEditTxLedgerId(ledgerId)
-      const accounts = await loadRefsForLedger(ledgerId)
-      if (!accounts) return
+      const refs = await loadRefsForLedger(ledgerId)
+      if (!refs) return
       // Use the just-loaded dictionary. React state may still belong to the
       // previous ledger, and the account may have been renamed or hidden.
-      const account = prefill?.accountId && ledger
-        ? accountTransactionFields(ledger, accounts, prefill.accountId)
+      const account = prefill?.accountId
+        ? accountTransactionFields(ledger, refs.accounts, prefill.accountId)
         : null
       if (prefill?.accountId && !account) {
         notifyError(new Error(t('accounts.error.recordUnavailable')))
         return
       }
+      const category = prefill?.categoryId
+        ? recordingCategories(refs.categories, ledger.category_preferences).find(c => c.id === prefill.categoryId)
+        : undefined
+      const tag = prefill?.tagId ? refs.tags.find(row => row.id === prefill.tagId) : undefined
       setEditTxForm({
         ...defaults,
         ...account,
+        ...(category && {
+          tx_type: category.kind, category_kind: category.kind,
+          category_id: category.id, category_name: category.name,
+        }),
+        ...(tag && { tags: [tag.name] }),
         happened_at: prefill?.happenedAt || defaults.happened_at,
         ...(prefill?.settlement ? {
           tx_type: 'income',
@@ -411,7 +420,7 @@ export function GlobalEditDialogs() {
         kind: editCatForm.kind,
         level: editCatForm.level ? Number(editCatForm.level) : null,
         sort_order: editCatForm.sort_order ? Number(editCatForm.sort_order) : null,
-        icon: editCatForm.icon || null,
+        icon: categoryIconForSave(editCatForm),
         icon_type: editCatForm.icon_type || null,
         custom_icon_path: editCatForm.custom_icon_path || null,
         icon_cloud_file_id: editCatForm.icon_cloud_file_id || null,

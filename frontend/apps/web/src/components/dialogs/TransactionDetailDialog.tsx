@@ -10,7 +10,7 @@ import {
   useT,
   useToast,
 } from '@beecount/ui'
-import { buildTagColorMap, formatTransactionTime, settlementTitle, TagChip, transactionAmountClass } from '@beecount/web-features'
+import { buildTagColorMap, formatTransactionTime, settlementTitle, TagChip, transactionAmountClass, TransactionDateButton } from '@beecount/web-features'
 import { Calendar, ChevronLeft, ChevronRight, Edit3, Hash, ImageOff, Tag, Trash2, User, Wallet, X } from 'lucide-react'
 
 import { useAmountVisibility } from '../AmountVisibility'
@@ -25,6 +25,7 @@ import { dispatchOpenNewTx } from '../../lib/txDialogEvents'
 import './transaction-detail.css'
 
 interface Props {
+  onAddForDate?: (day: string) => void
   tx: WorkspaceTransaction | null
   /** 当前用户对该交易是否有写权限(决定 edit 按钮是否启用) */
   canManage?: boolean
@@ -113,7 +114,7 @@ function TransactionViewer(props: Props & { tx: WorkspaceTransaction }) {
         {/* Keep the list mounted so going back preserves the position in a long batch. */}
         {!!members?.length && (
           <div className={showingList ? 'flex min-h-0 flex-col' : 'hidden'}>
-            <ReimbursementList hideAmounts={hideAmounts} members={members} onOpen={openLinked} />
+            <ReimbursementList hideAmounts={hideAmounts} members={members} onOpen={openLinked} onAddForDate={props.onAddForDate} />
           </div>
         )}
         {!showingList && <TransactionContent key={current.id} {...props} tx={current} hideAmounts={hideAmounts} onOpen={openLinked} />}
@@ -125,6 +126,7 @@ function TransactionViewer(props: Props & { tx: WorkspaceTransaction }) {
 function TransactionContent({
   tx,
   canManage = true,
+  onAddForDate,
   tags,
   onClose,
   onEdit,
@@ -269,8 +271,10 @@ function TransactionContent({
           ) : null}
           {/* 详情始终显示到秒(与 App 详情页一致),不受「显示交易时间」偏好影响。 */}
           <span className="text-xs text-muted-foreground">
-            <Calendar className="mr-1 inline h-3 w-3" />
-            {formatTransactionTime(tx.happened_at, 'datetime')}
+            <TransactionDateButton day={formatTransactionTime(tx.happened_at, 'date')} onAddForDate={onAddForDate}>
+              <Calendar className="mr-1 inline h-3 w-3" />
+              {formatTransactionTime(tx.happened_at, 'datetime')}
+            </TransactionDateButton>
           </span>
         </div>
 
@@ -365,9 +369,9 @@ function TransactionContent({
         </div>
         {(originalId || tx.financial_details?.settlement_kind) && (
           <div className="mx-6 my-4 grid gap-2 border-t pt-3">
-            {receiptKind && <OriginalTransactionLink hideAmounts={hideAmounts} receipt={tx} onOpen={onOpen} />}
+            {receiptKind && <OriginalTransactionLink hideAmounts={hideAmounts} receipt={tx} onOpen={onOpen} onAddForDate={onAddForDate} />}
             {settlement && (settlement.reimbursable || settlement.receipts.length > 0) && (
-              <SettlementRecords hideAmounts={hideAmounts} original={tx} summary={settlement} onOpen={onOpen} />
+              <SettlementRecords hideAmounts={hideAmounts} original={tx} summary={settlement} onOpen={onOpen} onAddForDate={onAddForDate} />
             )}
             {settlementError && <p role="alert" className="text-sm text-destructive">{t('recording.settlementError')}</p>}
             {canManage && originalId && ledgerId && (

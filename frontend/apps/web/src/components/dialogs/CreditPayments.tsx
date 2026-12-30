@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { saveCreditAllocation } from '@beecount/api-client'
 import { Button, useT } from '@beecount/ui'
-import { creditStatementDate, type CreditCardStatement, type StatementPayment } from '@beecount/web-features'
+import { creditStatementDate, formatTransactionTime, TransactionDateButton, type CreditCardStatement, type StatementPayment } from '@beecount/web-features'
 
 import { useAuth } from '../../context/AuthContext'
 import { CREDIT_ALLOCATION_CHANGED } from '../../lib/creditStatementLoader'
 
-export function CreditPayments({ statement, currency, refresh }: {
+export function CreditPayments({ statement, currency, refresh, onAddForDate }: {
+  onAddForDate?: (day: string) => void
   statement: CreditCardStatement
   currency: string
   refresh?: () => void
@@ -49,12 +50,13 @@ export function CreditPayments({ statement, currency, refresh }: {
     </p>}
     <fieldset disabled={busy} className="max-h-52 divide-y overflow-auto">
       {statement.payments.map(row => <Payment key={JSON.stringify([row.tx.ledger_id, row.tx.id])}
-        row={row} currency={currency} save={value => void save(row, value)} />)}
+        onAddForDate={onAddForDate} row={row} currency={currency} save={value => void save(row, value)} />)}
     </fieldset>
   </details>
 }
 
-function Payment({ row, currency, save }: {
+function Payment({ row, currency, save, onAddForDate }: {
+  onAddForDate?: (day: string) => void
   row: StatementPayment
   currency: string
   save: (minor: number | null) => void
@@ -67,7 +69,12 @@ function Payment({ row, currency, save }: {
     entered <= Math.round(tx.amount * 100)
   return <div className="space-y-1 py-2">
     <div className="flex flex-wrap justify-between gap-2">
-      <span>{new Date(tx.happened_at).toLocaleDateString()} · {tx.from_account_name || tx.note || t('enum.txType.income')}</span>
+      <span>
+        <TransactionDateButton day={formatTransactionTime(tx.happened_at, 'date')} onAddForDate={onAddForDate}>
+          {new Date(tx.happened_at).toLocaleDateString()}
+        </TransactionDateButton>
+        {' · '}{tx.from_account_name || tx.note || t('enum.txType.income')}
+      </span>
       <strong className="tabular-nums">{tx.amount.toFixed(2)} {currency}</strong>
     </div>
     {row.stale && <p className="text-amber-700 dark:text-amber-300">{t('accounts.credit.allocation.stale')}</p>}

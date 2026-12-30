@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { LocaleProvider } from '@beecount/ui'
@@ -8,7 +8,7 @@ import { HomeHabitStats } from './HomeHabitStats'
 import { HomeHero } from './HomeHero'
 import { HomeMonthCategoryDonut } from './HomeMonthCategoryDonut'
 import { HomeTopTags } from './HomeTopTags'
-import { cumulativeTrend, HomeTrend, periodSeries } from './HomeTrend'
+import { cumulativeTrend, dayAxisTick, HomeTrend, periodSeries } from './HomeTrend'
 import { HomeYearHeatmap } from './HomeYearHeatmap'
 import { MonthlyTrendBars } from './MonthlyTrendBars'
 import { TopCategoriesList } from './TopCategoriesList'
@@ -18,8 +18,8 @@ vi.mock('recharts', async importOriginal => {
   const charts = await importOriginal<typeof import('recharts')>()
   return {
     ...charts,
-    ResponsiveContainer: ({children}: {children: ReactNode}) =>
-      <charts.ResponsiveContainer width={480} height={240}>{children}</charts.ResponsiveContainer>,
+    ResponsiveContainer: (props: ComponentProps<typeof charts.ResponsiveContainer>) =>
+      <charts.ResponsiveContainer initialDimension={{ width: 480, height: 240 }} {...props} />,
   }
 })
 
@@ -51,6 +51,32 @@ describe('所选账期的趋势和分类', () => {
     expect(trend.map(row => row.bucket)).toEqual(bars.map(row => row.bucket))
     expect(trend[0]).toEqual({ bucket: '2024-12-25', total: 10, before: 3 })
     expect(trend[30]).toEqual({ bucket: '2025-01-24', total: 18, before: undefined })
+  })
+
+  it('日收支图把取整溢出限制在测量框内，窄屏保留 31 天的横向滚动空间', () => {
+    const html = render(<MonthlyTrendBars scope="month" period="2024-12" data={[entry('2024-12-31', 1)]} />)
+    expect(html).toContain('overflow-x-auto overflow-y-hidden')
+    expect(html).toContain('recharts-responsive-container overflow-hidden')
+    expect(html).toContain('min-width:378px')
+  })
+
+  it('两张日趋势图保留跨年账期内空白日的完整记账日期，月份、年份和只读轴不提供入口', () => {
+    const days = periodSeries([entry('2024-12-25', 1)], 'month', 25, '2024-12', now)
+    const add = vi.fn()
+    for (const compact of [false, true]) {
+      const tick = dayAxisTick('month', add, compact)!
+      const renderDay = (value: string) => render(<svg>{tick({
+        x: 120, y: 180, payload: { value, coordinate: 120, index: 7 },
+      })}</svg>)
+      const label = renderDay(days[7].bucket)
+      expect(label).toContain('<button')
+      expect(label).toContain('2025-01-01')
+      expect(label).toContain('>01-01<')
+      expect(renderDay('2999-01-01')).not.toContain('<button')
+    }
+    expect(dayAxisTick('month')).toBeUndefined()
+    expect(dayAxisTick('year', add)).toBeUndefined()
+    expect(dayAxisTick('all', add)).toBeUndefined()
   })
 
   it('按账期年而非自然日补齐月份，并剔除其他年份', () => {

@@ -30,7 +30,7 @@ function render(content: ReactNode) {
 }
 function header(bucket?: DayBucket, rows: WorkspaceTransaction[] = [], ready = true) {
   return render(<DayDetailHeader dateKey={dateKey} bucket={bucket} currency="CNY"
-    rows={rows} ready={ready} onAdd={vi.fn()} />)
+    rows={rows} ready={ready} onAddForDate={vi.fn()} />)
 }
 function list(...txs: WorkspaceTransaction[]) {
   return render(<DayTxList txs={txs} currency="CNY" loading={false} />)
@@ -40,6 +40,37 @@ function cell(bucket: DayBucket) {
     isSelected monthMaxAbsNet={100} currency="CNY" onSelect={vi.fn()} />)
 }
 afterEach(() => vi.unstubAllGlobals())
+
+describe('日历按日期新增记账', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('跨月格保留独立的选日按钮，日期数字和详情标题使用完整日期', () => {
+    vi.useFakeTimers().setSystemTime(new Date(2026, 11, 2, 8))
+    const label = dictionaries.en['transactions.addForDate'].replace('{date}', dateKey)
+    const html = render(<DayCell dateKey={dateKey} bucket={undefined} inFocusedMonth={false}
+      isToday={false} isSelected={false} monthMaxAbsNet={0} currency="CNY"
+      onSelect={vi.fn()} onAddForDate={vi.fn()} />)
+    expect(html).toContain(`aria-label="${dateKey}" aria-pressed="false"`)
+    expect(html).toContain(`aria-label="${label}"`)
+    expect(html).toMatch(/<\/button>.*<button/)
+    expect(header()).toContain(`aria-label="${label}"`)
+    expect(header()).toContain(`>${dictionaries.en['calendar.addTx']}</button>`)
+    expect(render(<DayTxList txs={[{ ...row, happened_at: new Date(2026, 11, 1, 12).toISOString() }]}
+      currency="CNY" loading={false} onAddForDate={vi.fn()} />)).toContain(`aria-label="${label}"`)
+  })
+
+  it('只读账本和未来日期只保留选日查看入口', () => {
+    vi.useFakeTimers().setSystemTime(new Date(2026, 11, 2, 8))
+    for (const props of [{ dateKey }, { dateKey: '2026-12-03', onAddForDate: vi.fn() }]) {
+      const html = render(<DayCell {...props} bucket={undefined} inFocusedMonth isToday={false}
+        isSelected monthMaxAbsNet={0} currency="CNY" onSelect={vi.fn()} />)
+      expect(html.match(/<button/g)).toHaveLength(1)
+      expect(html).toContain('aria-pressed="true"')
+      expect(render(<DayDetailHeader {...props} bucket={undefined} currency="CNY" rows={[]} ready />))
+        .not.toContain('<button')
+    }
+  })
+})
 
 describe('日历净额和交易笔数', () => {
   it('切月同步移动所选日，短月取月末', () => {

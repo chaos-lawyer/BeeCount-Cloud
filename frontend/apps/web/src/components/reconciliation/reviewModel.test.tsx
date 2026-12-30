@@ -96,6 +96,24 @@ describe('payment statements', () => {
     expect(bulkEligible([duplicate], [duplicate])).toEqual([])
   })
 
+  it('待对账的交易日和入账日可分别发起新增，已有决定或不可新增的行不显示入口', () => {
+    const render = (line: StatementLine, blocked = false) => renderToStaticMarkup(
+      <LocaleProvider dictionaries={dictionaries}>
+        <ReviewRow line={line} table blocked={blocked} onAddForDate={vi.fn()}
+          flush={vi.fn()} note={vi.fn()} select={vi.fn()} />
+      </LocaleProvider>,
+    )
+    const label = dictionaries.en['transactions.addForDate']
+    for (const date of [income.date!, income.posted]) {
+      expect(render(income)).toContain(label.replace('{date}', date))
+    }
+    for (const html of [render(income, true), render(reference), render({ ...income, duplicate_order: true }),
+      render({ ...income, match: 'unbound' }), render({ ...income, draft: { action: 'link' } }),
+      render({ ...income, result: { action: 'create' } })]) {
+      expect(html).not.toContain(label.replace('{date}', income.posted))
+    }
+  })
+
   it('renders payment method, income sign and transaction time without card wording', () => {
     const html = renderToStaticMarkup(<LocaleProvider dictionaries={dictionaries}>
       <ReviewRow line={income} table blocked={false} flush={() => {}} note={() => {}} select={() => {}}/>

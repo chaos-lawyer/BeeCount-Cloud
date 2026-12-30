@@ -6,10 +6,12 @@ import { transactionDayTotals, transactionDays, type TransactionDayOptions } fro
 import { currencySymbol } from '../lib/currencies'
 import { TRANSACTION_AMOUNT_CLASS } from './TransactionPresentation'
 import { Amount } from './Amount'
+import { TransactionDateButton } from './TransactionDateButton'
 
 interface Props {
   items: ReadTransaction[]
   options: TransactionDayOptions
+  onAddForDate?: (day: string) => void
   ledgerCurrencyFor?: (row: ReadTransaction) => string | undefined
   hideAmounts?: boolean
   hasMore: boolean
@@ -22,7 +24,7 @@ function civilDate(date: Date) {
 }
 
 /** Share date labels and per-currency subtotals between tables and detail cards. */
-export function useDayHeading() {
+export function useDayHeading(onAddForDate?: Props['onAddForDate']) {
   const { t, locale } = useLocale()
   const now = new Date()
   const relative = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' })
@@ -37,11 +39,13 @@ export function useDayHeading() {
       ? relative.format(distance, 'day') : weekday.format(day)
     const totals = showTotals ? transactionDayTotals(rows, options, ledgerCurrencyFor) : null
     return <>
-      <h3 className="flex items-baseline gap-1.5 text-sm font-semibold">
-        {label}
-        {key && <time dateTime={key} className="text-xs font-normal tabular-nums text-muted-foreground">
-          {day.getFullYear() === now.getFullYear() ? monthDay.format(day) : key}
-        </time>}
+      <h3 className="text-sm font-semibold">
+        <TransactionDateButton showPlus day={key} onAddForDate={onAddForDate} className="flex min-h-7 items-baseline gap-1.5 py-1">
+          {label}
+          {key && <time dateTime={key} className="text-xs font-normal tabular-nums text-muted-foreground">
+            {day.getFullYear() === now.getFullYear() ? monthDay.format(day) : key}
+          </time>}
+        </TransactionDateButton>
       </h3>
       {totals && totals.size > 0 && (
         <div className="ml-auto flex min-w-0 flex-wrap justify-end gap-x-2 gap-y-1 text-xs text-muted-foreground">
@@ -59,8 +63,8 @@ export function useDayHeading() {
   }
 }
 
-export function TransactionDayCards({ items, options, ledgerCurrencyFor, hideAmounts, hasMore, renderRows }: Props) {
-  const heading = useDayHeading()
+export function TransactionDayCards({ items, options, ledgerCurrencyFor, hideAmounts, hasMore, renderRows, onAddForDate }: Props) {
+  const heading = useDayHeading(onAddForDate)
   const days = useMemo(() => transactionDays(items), [items])
   return (
     <div className="space-y-3 p-2.5 sm:p-4">

@@ -74,6 +74,30 @@ describe('总览统计口径', () => {
     expect(hidden).not.toMatch(/801.00|120.00|10% used|33.3%/)
   })
 
+  it('四张卡片不滚动或截断数值，保留大额负结余和超支预算的币种与分位', () => {
+    const props = {
+      ...monthlyHero, currency: 'HKD',
+      summary: {...monthly, expense_total: 1234567890.12, income_total: 42.50, balance: -1234567847.62},
+      ledgerCounts: counts,
+    }
+    const metrics = (content: ReactNode) => render(content).match(/<dl\b[^>]*>[\s\S]*?<\/dl>/)![0]
+    const days = metrics(<HomeHero {...props} />)
+    const budget = metrics(<HomeHero {...props}
+      budgets={[{enabled: true, type: 'total', amount: 200, id: 'b'} as ReadBudget]}
+      budgetUsageById={{b: {used: 1234567890.12}}} />)
+    for (const cards of [days, budget]) {
+      expect(cards.match(/<dt\b/g)).toHaveLength(4)
+      expect(cards).not.toMatch(/overflow-(?:[xy]-)?(?:auto|scroll)|whitespace-nowrap|truncate|line-clamp/)
+      expect(cards).toContain('HK$1,234,567,890.12')
+      expect(cards).toContain('HK$42.50')
+      expect(cards).toContain('-HK$1,234,567,847.62')
+    }
+    expect(days).toContain('>8<span')
+    expect(budget).toContain('-HK$1,234,567,690.12')
+    expect(metrics(<HomeHero {...props} hidden />))
+      .toEqual(metrics(<HomeHero {...props} summary={monthly} hidden />))
+  })
+
   it('历史月只展示所选月份的金额和天数，预算保持当前口径', () => {
     const html = render(<HomeHero {...monthlyHero} period="2024-02" current={false} elapsed={29}
       summary={{...monthly, expense_total: 290, income_total: 350, balance: 60}} ledgerCounts={counts}

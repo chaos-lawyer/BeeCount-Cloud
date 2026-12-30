@@ -7,7 +7,7 @@ import {
 } from '@beecount/api-client'
 import { useT } from '@beecount/ui'
 import {
-  Amount, currentMonthRange, formatCreditMonthDay, formatTransactionTime, type BudgetUsage, type CreditCardStatement,
+  Amount, currentMonthRange, formatCreditMonthDay, formatTransactionTime, TransactionDateButton, type BudgetUsage, type CreditCardStatement,
 } from '@beecount/web-features'
 
 import { budgetCalendarDays } from '../../lib/budgetReserve'
@@ -18,7 +18,7 @@ import { useSyncRefresh } from '../../context/SyncSocketContext'
 import { CREDIT_ALLOCATION_CHANGED, loadCreditCardStatementsBatch } from '../../lib/creditStatementLoader'
 import { dueCandidates, nearingBudgets } from '../../lib/homeMetrics'
 import { outstandingMinor } from '../../lib/reimbursementBatch'
-import { dispatchOpenDetailAccount, dispatchOpenDetailTx } from '../../lib/txDialogEvents'
+import { addTransactionForDate, dispatchOpenDetailAccount, dispatchOpenDetailTx } from '../../lib/txDialogEvents'
 
 const pageSize = 20
 const rowStyle = 'flex min-h-11 w-full items-center justify-between gap-3 rounded-md px-2 text-left hover:bg-accent'
@@ -170,12 +170,22 @@ export function HomeTasks({ ledger, accounts, budgets, usage, hidden, days }: Pr
         icon={Receipt} color="bg-teal-50 text-teal-800 dark:bg-teal-950 dark:text-teal-200"
         hint={pending[0].category_name || undefined} more={pending.length > limit}
         title={t('home.ux.toCollect')}>
-        {pending.slice(0, limit).map(row => <button type="button" key={row.id} className={rowStyle}
-          onClick={() => dispatchOpenDetailTx({...row, ledger_id: id, ledger_name: ledger.ledger_name,
-            created_by_user_id: row.created_by_user_id ?? null, created_by_email: row.created_by_email ?? null})}>
-          <span className="truncate">{formatTransactionTime(row.happened_at, 'date')} · {row.note || row.category_name}</span>
-          {hidden ? '••••••' : <Amount compact={false} value={outstandingMinor(row) / 100} currency={row.currency_code || ledger.currency} />}
-        </button>)}
+        {pending.slice(0, limit).map(row => {
+          const day = formatTransactionTime(row.happened_at, 'date')
+          return <div key={row.id} className={rowStyle + ' relative'}>
+            <span className="truncate [&>button]:relative [&>button]:z-10">
+              <TransactionDateButton day={day} onAddForDate={addTransactionForDate(ledger)}>
+                {day}
+              </TransactionDateButton>
+              {' · '}{row.note || row.category_name}
+            </span>
+            {hidden ? '••••••' : <Amount compact={false} value={outstandingMinor(row) / 100} currency={row.currency_code || ledger.currency} />}
+            <button type="button" className="absolute inset-0 rounded-md focus-visible:ring-2 focus-visible:ring-ring"
+              aria-label={[t('detail.transaction.title'), day, row.note || row.category_name].join(' ')}
+              onClick={() => dispatchOpenDetailTx({...row, ledger_id: id, ledger_name: ledger.ledger_name,
+                created_by_user_id: row.created_by_user_id ?? null, created_by_email: row.created_by_email ?? null})} />
+          </div>
+        })}
         {pending.length > limit && limit < 1999 && <button type="button" className={rowStyle}
           onClick={() => setLimit(n => Math.min(n + pageSize, 1999))}>{t('batchReimbursement.more')}</button>}
       </TaskGroup>}

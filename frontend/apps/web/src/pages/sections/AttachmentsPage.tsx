@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { downloadAttachmentThumbnail, fetchGalleryAttachments, fetchSharedResources, fetchWorkspaceCategories, type GalleryAttachment, type GalleryAttachmentPage, type WorkspaceCategory } from '@beecount/api-client'
 import { Button, Input, Pagination, useLocale, useT } from '@beecount/ui'
-import { CategoryPickerDialog } from '@beecount/web-features'
+import { CategoryPickerDialog, formatTransactionTime, TransactionDateButton } from '@beecount/web-features'
 import { FileImage, ImageOff, Search, SlidersHorizontal } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { useLedgers } from '../../context/LedgersContext'
 import { useAttachmentPreview } from '../../context/AttachmentPreviewContext'
 import { useAttachmentCache } from '../../context/AttachmentCacheContext'
 import { useSyncRefresh } from '../../context/SyncSocketContext'
+import { addTransactionForDate } from '../../lib/txDialogEvents'
 import { YearMonthPicker } from '../../components/YearMonthPicker'
 import { attachmentDateRange } from '../../lib/attachmentGallery'
 import { sharedCategoryToReadCategory } from '../../lib/shared-ledger-mappers'
@@ -47,6 +48,7 @@ export function AttachmentsPage() {
   const { locale } = useLocale()
   const t = useT()
   const preview = useAttachmentPreview()
+  const onAddForDate = addTransactionForDate(currentLedger)
   const { previewMap, ensureLoadedMany } = useAttachmentCache()
   const [filters, setFilters] = useState({ q: '', categoryId: '', categoryName: '', year: null as number | null, month: null as number | null, page: 1, pageSize: 40 })
   const [search, setSearch] = useState('')
@@ -114,7 +116,7 @@ export function AttachmentsPage() {
       {data.items.length === 0 ? <div className="rounded-2xl border border-dashed border-border/70 bg-card/40 py-20 text-center"><FileImage className="mx-auto mb-3 h-8 w-8 text-muted-foreground/70" /><p className="text-sm text-muted-foreground">{t(filters.q || filters.categoryId || filters.year !== null ? 'attachments.noMatches' : 'attachments.empty')}</p></div> : groups.map(([month, items]) => <section key={month} className="space-y-3"><h2 className="flex items-center gap-2 text-sm font-semibold"><span>{new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long' }).format(new Date(`${month}-01T12:00:00`))}</span><span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">{items.length}</span></h2><div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">{items.map(item => {
         const tx = item.transactions[0]
         const name = item.attachment.originalName || item.attachment.fileName
-        return <button key={item.key} type="button" className="group relative min-w-0 overflow-hidden rounded-2xl border border-border/65 bg-card text-left shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/45 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={`${t('transactions.attachment.preview')} ${name}`} onClick={() => void preview(data.items.map(row => row.attachment), data.items.indexOf(item), data.items)}>
+        return <div key={item.key} className="group relative min-w-0 overflow-hidden rounded-2xl border border-border/65 bg-card text-left shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/45 hover:shadow-md">
           <div className="relative">
             <Thumbnail item={item} />
             {item.transactions.length === 1 && tx ? (
@@ -126,7 +128,12 @@ export function AttachmentsPage() {
           <div className="space-y-1.5 border-t border-border/40 p-3">
             <p className="truncate text-xs font-semibold text-card-foreground" title={name}>{name}</p>
             <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-muted-foreground">
-              <span className="truncate">{new Date(item.happened_at).toLocaleDateString(locale, { month: '2-digit', day: '2-digit' })} · {tx?.category_name || t('common.none')}</span>
+              <span className="truncate [&>button]:relative [&>button]:z-10">
+                <TransactionDateButton day={formatTransactionTime(item.happened_at, 'date')} onAddForDate={onAddForDate}>
+                  {new Date(item.happened_at).toLocaleDateString(locale, { month: '2-digit', day: '2-digit' })}
+                </TransactionDateButton>
+                {' · '}{tx?.category_name || t('common.none')}
+              </span>
               <span className="shrink-0 tabular-nums">{item.attachment.fileSize ? `${(item.attachment.fileSize / 1024).toFixed(0)} KB` : ''}</span>
             </div>
             {item.status !== 'ready' || item.transactions.length !== 1 ? (
@@ -136,7 +143,10 @@ export function AttachmentsPage() {
               </div>
             ) : null}
           </div>
-        </button>
+          <button type="button" className="absolute inset-0 rounded-2xl focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            aria-label={`${t('transactions.attachment.preview')} ${name}`}
+            onClick={() => void preview(data.items.map(row => row.attachment), data.items.indexOf(item), data.items)} />
+        </div>
       })}</div></section>)}
       {data.total > 0 ? <Pagination page={filters.page} pageSize={filters.pageSize} total={data.total} pageSizes={[20, 40, 80]} onPageChange={page => setFilters(f => ({ ...f, page }))} onPageSizeChange={pageSize => setFilters(f => ({ ...f, pageSize, page: 1 }))} /> : null}
     </>}

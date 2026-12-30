@@ -18,6 +18,7 @@ import { useAuth } from '../../context/AuthContext'
 import { useOverviewPeriod } from '../../hooks/useOverviewPeriod'
 import { useLedgers } from '../../context/LedgersContext'
 import {
+  addTransactionForDate,
   dispatchOpenDetailAccount,
   dispatchOpenDetailTag,
 } from '../../lib/txDialogEvents'
@@ -98,6 +99,7 @@ function LedgerOverview({
   const { activeLedgerId, currentLedger, currency } = useLedgers()
 
   const [hidden, toggleAmounts] = useAmountVisibility()
+  const onAddForDate = addTransactionForDate(currentLedger)
   const view = useOverviewPeriod(preference, activeLedgerId, startDay, hidden)
   const { scope, period, latest, range, selected, previous } = view
   const summary = range.current
@@ -168,6 +170,7 @@ function LedgerOverview({
             <button type="button" onClick={view.retry} className="px-2 py-1 font-medium underline">{t('home.period.retry')}</button>
           </div>}
           <HomeHero
+            onAddForDate={onAddForDate}
             scope={scope} period={period} latest={latest} onChange={view.onChange}
             currency={currency} startDay={startDay} current={range.current} caption={range.caption}
             summary={summary ?? undefined} series={series} elapsed={elapsed}
@@ -220,7 +223,7 @@ function LedgerOverview({
           { id: 'assets', title: t('home.assetComp.title'),
             content: <AssetCompositionDonut accounts={accounts} /> },
           { id: 'trend', title: trendTitle, content:
-            !summary ? waiting(trendTitle) : <MonthlyTrendBars data={series} scope={scope} period={period} startDay={startDay} title={trendTitle}>
+            !summary ? waiting(trendTitle) : <MonthlyTrendBars onAddForDate={onAddForDate} data={series} scope={scope} period={period} startDay={startDay} title={trendTitle}>
               {scope === 'month' && activeLedgerId && summary && previous &&
                 <CategoryChanges currency={currency} day={startDay} period={period} previous={previous.category_ranks}
                   rows={expenseRanks ?? []} onSelect={category('expense')} />}

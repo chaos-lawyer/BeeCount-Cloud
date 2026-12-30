@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fetchWorkspaceTransactions, type WorkspaceTransaction } from '@beecount/api-client'
 import { LocaleProvider, ToastProvider } from '@beecount/ui'
-import { reimbursementAmount, TransactionList } from '@beecount/web-features'
+import { formatTransactionTime, reimbursementAmount, TransactionList } from '@beecount/web-features'
 
 import { SettlementRecords } from './components/dialogs/SettlementLinks'
 import { TransactionDetailDialog } from './components/dialogs/TransactionDetailDialog'
@@ -90,6 +90,22 @@ describe('报销清单和退款金额', () => {
     expect(html).not.toContain(dictionaries.en['common.delete'])
   })
 
+  it('退款、报销清单及其原支出分别使用各自的本地日期，保留独立的关联交易入口', () => {
+    const actions = { onClose: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn(), onAddForDate: vi.fn() }
+    const label = (iso: string) => 'aria-label="' +
+      dictionaries.en['transactions.addForDate'].replace('{date}', formatTransactionTime(iso, 'date')) + '"'
+    for (const [tx, count] of [[group, 2], [refund, 1]] as const) {
+      const html = render(<TransactionDetailDialog tx={tx} {...actions} />)
+      expect(html.split(label(tx.happened_at))).toHaveLength(count + 1)
+      expect(html.split(label(expense.happened_at))).toHaveLength(count + 1)
+      expect(html).not.toMatch(/<button[^>]*>(?:(?!<\/button>).)*<button/)
+      expect(html).toContain('Original expense · Transit')
+    }
+    const missing = render(<TransactionDetailDialog tx={{ ...refund, settlement_original: null }} {...actions} />)
+    expect(missing).not.toContain(label(expense.happened_at))
+    expect(missing).toContain('Original expense')
+  })
+
   it('金额隐藏时详情、折算、优惠、手续费、分摊、报销清单及原交易的标记都不含明文金额', () => {
     vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'beecount.hideAmounts:test' ? '1' : null })
     const actions = { onClose: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn() }
@@ -142,15 +158,20 @@ describe('报销清单和退款金额', () => {
       ...expense, settlement_totals: { refund_minor: 1230, reimbursement_minor: 0 },
     }]} />)
     expect(complete).toContain('Fully refunded')
-    const html = render(<SettlementRecords original={expense} onOpen={vi.fn()} summary={{
-      original_transaction_id: expense.id, original_amount_minor: 1230, received_minor: 1230,
-      remaining_minor: 0, excess_minor: 0, reimbursable: true, reimbursement_closed: false,
-      receipts: [
-        { id: 'refund', kind: 'refund', happened_at: one.happened_at, received_minor: 230, applied_minor: 230, excess_minor: 0 },
-        { id: 'receipt', kind: 'reimbursement_receipt', happened_at: two.happened_at, received_minor: 1000, applied_minor: 1000, excess_minor: 0 },
-      ],
-    }} />)
+    const records = (onAddForDate?: (day: string) => void) =>
+      render(<SettlementRecords original={expense} onOpen={vi.fn()} onAddForDate={onAddForDate} summary={{
+        original_transaction_id: expense.id, original_amount_minor: 1230, received_minor: 1230,
+        remaining_minor: 0, excess_minor: 0, reimbursable: true, reimbursement_closed: false,
+        receipts: [
+          { id: 'refund', kind: 'refund', happened_at: one.happened_at, received_minor: 230, applied_minor: 230, excess_minor: 0 },
+          { id: 'receipt', kind: 'reimbursement_receipt', happened_at: two.happened_at, received_minor: 1000, applied_minor: 1000, excess_minor: 0 },
+        ],
+      }} />)
+    const html = records()
     expect(html.match(/<button/g)).toHaveLength(2)
+    const writable = records(vi.fn())
+    expect(writable.match(/<button/g)).toHaveLength(4)
+    expect(writable).not.toMatch(/<button[^>]*>(?:(?!<\/button>).)*<button/)
     expect(html).toContain('Refund')
     expect(html).toContain('Reimbursement')
     expect(html).toContain('+¥2.30')

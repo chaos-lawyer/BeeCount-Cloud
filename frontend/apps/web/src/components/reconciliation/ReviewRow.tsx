@@ -4,16 +4,18 @@ import {
   PencilLine, ReceiptText, Undo2,
 } from 'lucide-react'
 import { useT } from '@beecount/ui'
+import { TransactionDateButton } from '@beecount/web-features'
 import type { StatementDraft, StatementLine } from '@beecount/api-client'
 
 import type { LineDate } from './dateFilter'
-import { minor, noteOf, restricted } from './reviewModel'
+import { canCreate, minor, noteOf, restricted } from './reviewModel'
 import { SourceLabel } from './Shared'
 
 type RowProps = {
   line: StatementLine
   table: boolean
   dateField?: LineDate
+  onAddForDate?: (day: string) => void
   blocked: boolean
   note: (note: string) => void
   flush: () => void
@@ -87,6 +89,8 @@ export function ReviewRow(props: RowProps) {
   const otherDay = line[altField]
   const t = useT()
   const draft = line.draft?.action ? line.draft : null
+  const onAddForDate = !blocked && !draft && line.match !== 'unbound' && canCreate(line)
+    ? props.onAddForDate : undefined
   const decision = line.result ?? draft
   const reference = !line.included
   const credit = line.amount_minor < 0
@@ -107,11 +111,15 @@ export function ReviewRow(props: RowProps) {
   return <article className={'rc-row rc-grid ' + (draft ? 'rc-selected' : '')}>
     <div className="rc-day">
       <small>{t('recon.dates.' + dateField)}</small>
-      <time dateTime={day}>{day}</time>
+      <time dateTime={day}>
+        <TransactionDateButton day={day} onAddForDate={onAddForDate}>{day}</TransactionDateButton>
+      </time>
       {line.time && dateField === 'date' && <span><time dateTime={line.time}>{line.time}</time></span>}
       {!line.date && dateField === 'date' ? <span>{t('recon.dates.fallback')}</span> :
         otherDay && (otherDay !== day || (line.time && altField === 'date')) && <span>{t('recon.dates.' + altField)} <time dateTime={otherDay}>
-          {otherDay.slice(0, 4) === day.slice(0, 4) ? otherDay.slice(5) : otherDay}
+          <TransactionDateButton day={otherDay} onAddForDate={onAddForDate}>
+            {otherDay.slice(0, 4) === day.slice(0, 4) ? otherDay.slice(5) : otherDay}
+          </TransactionDateButton>
         </time>{altField === 'date' && line.time && ' ' + line.time}</span>}
     </div>
     <div className="rc-line rc-bank-line">
