@@ -10,14 +10,14 @@ describe('按本地日期新建交易', () => {
   })
 
   it.each([
-    ['Asia/Shanghai', '2024-03-10T04:00:00.000Z'],
-    ['America/Los_Angeles', '2024-03-10T19:00:00.000Z'],
-    ['Pacific/Kiritimati', '2024-03-09T22:00:00.000Z'],
-  ])('%s 的历史交易按当地正午预填，今天不超过当前时刻', (zone, iso) => {
+    ['Asia/Shanghai', '2024-03-09T16:05:30.000Z'],
+    ['America/Los_Angeles', '2024-03-10T08:05:30.000Z'],
+    ['Pacific/Kiritimati', '2024-03-09T10:05:30.000Z'],
+  ])('%s 补记采用所选日期和当前本地时分秒，跨夏令时和 UTC 日期也不变', (zone, iso) => {
     vi.stubEnv('TZ', zone)
-    const now = new Date(2024, 2, 11, 0, 5, 30)
+    const now = new Date(2024, 2, 11, 0, 5, 30, 675)
     expect(transactionTimeForDay('2024-03-10', now)).toBe(iso)
-    expect(isoToDatetimeLocal(transactionTimeForDay('2024-02-29', now))).toBe('2024-02-29T12:00:00')
+    expect(isoToDatetimeLocal(transactionTimeForDay('2024-02-29', now))).toBe('2024-02-29T00:05:30')
     expect(transactionTimeForDay('2024-03-11', now)).toBe(now.toISOString())
     expect(transactionTimeForDay('2024-03-12', now)).toBeUndefined()
   })
@@ -38,11 +38,16 @@ describe('按本地日期新建交易', () => {
     const now = new Date(2024, 2, 1, 9, 15)
     vi.setSystemTime(now)
     add('2024-03-01')
+    vi.setSystemTime(new Date(2024, 2, 1, 21, 43, 27))
+    add('2024-02-29')
     add('2023-02-29')
     add('2024-03-02')
     add('2024-03')
-    expect(open).toHaveBeenCalledTimes(1)
-    expect(open).toHaveBeenCalledWith({ ledgerId: 'travel', accountId: 'cash', happenedAt: now.toISOString() })
+    expect(open).toHaveBeenCalledTimes(2)
+    expect(open).toHaveBeenNthCalledWith(1, { ledgerId: 'travel', accountId: 'cash', happenedAt: now.toISOString() })
+    expect(open).toHaveBeenNthCalledWith(2, {
+      ledgerId: 'travel', accountId: 'cash', happenedAt: new Date(2024, 1, 29, 21, 43, 27).toISOString(),
+    })
     unsubscribe()
   })
 })
