@@ -37,6 +37,7 @@ logger = logging.getLogger(__name__)
 # backup_schedule_remotes(配置要保留)
 RETAINED_FINANCE_ACTIONS = (
     "web_import_csv", "web_import_csv_undo", "credit_statement_allocation",
+    "credit_statement_confirmation",
     "reconciliation_commit", "reconciliation_reopen", "reconciliation_mark",
     "reconciliation_balance", "reconciliation_close",
 )

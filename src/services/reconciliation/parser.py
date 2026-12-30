@@ -405,7 +405,22 @@ def _ceb(rows: list[_Row], period: _Period) -> dict:
         amount = _minor(booked)
         kind = _credit_kind(desc) if amount < 0 else _debit_kind(desc)
         lines.append(period.line(row, tx, posted, card, desc, amount, kind))
-    return period.result("ceb", lines, opening, closing)
+    result = period.result("ceb", lines, opening, closing)
+    # Keep the signed closing balance for reconciliation. A separately printed
+    # payment amount can veto a suggestion, but must never change that balance.
+    due = []
+    for row in rows:
+        for index, cell in enumerate(row.cells):
+            label = re.fullmatch(r"(?:人民币)?本期应还款(?:额|金额)[:：]?(.*)", _compact(cell))
+            if label:
+                raw = label[1] or next((v for v in row.cells[index + 1:] if v), "")
+                try:
+                    due.append(_minor(_CNY.sub("", _compact(raw))))
+                except ParseError:
+                    due.append(None)
+    if due:
+        result["due_minor"] = due[0] if len(due) == 1 else None
+    return result
 
 
 def parse_statement(raw: bytes) -> dict:
