@@ -1,6 +1,7 @@
+import { pageKey } from '../../lib/pageShortcuts'
 import { selectionLimit, selectionSnapshot, transactionQuery } from '../../lib/transactionSelection'
-import { financialAmounts, orderTransactionPage, transactionEditDraft, transactionLinks } from '@beecount/web-features'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { transactionAmounts, orderTransactionPage, transactionEditDraft, transactionLinks } from '@beecount/web-features'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useNavigate as useNavigateRR, useSearchParams } from 'react-router-dom'
 
 import { routePath, type AppRoute } from '../../state/router'
@@ -31,8 +32,9 @@ import {
 } from 'lucide-react'
 import { AmountVisibilityButton, useAmountVisibility } from '../../components/AmountVisibility'
 import { useTransactionAccounts } from '../../hooks/useTransactionAccounts'
+import { useCategoryAccount } from '../../hooks/useCategoryAccount'
 import { useTransactionView } from '../../hooks/useTransactionView'
-import { outstandingMinor } from '../../lib/reimbursementBatch'
+import { claimCurrency, claimMinor, claimView } from '../../lib/reimbursementSheet'
 
 import {
   useToast,
@@ -382,6 +384,19 @@ export function TransactionsPage() {
   const [listQuery, setListQueryRaw] = useState(() => initialSearchQ)
   const [searchInput, setSearchInput] = useState(() => initialSearchQ)
   const searchComposingRef = useRef(false)
+  const searchId = useId()
+  useEffect(() => {
+    const focusSearch = (event: KeyboardEvent) => {
+      if (!pageKey(event, '/')) return
+      const input = document.getElementById(searchId) as HTMLInputElement | null
+      if (!input) return
+      event.preventDefault()
+      input.focus()
+      input.select()
+    }
+    window.addEventListener('keydown', focusSearch)
+    return () => window.removeEventListener('keydown', focusSearch)
+  }, [searchId])
   const setListQuery = useCallback(
     (next: string) => {
       setSearchInput(next)
@@ -605,19 +620,23 @@ export function TransactionsPage() {
     () => recordingCategories(txAllCategories, txContextLedger?.category_preferences),
     [txAllCategories, txContextLedger?.category_preferences],
   )
-  const txForm = useMemo(
+  const categorizedDraft = useMemo(
     () => txDialogOpen ? withDefaultTxCategory(txDraft, txWriteCategories) : txDraft,
     [txDialogOpen, txDraft, txWriteCategories],
   )
 
-  const txFormCurrency = (txForm.currency || txWriteLedgerCurrency).toUpperCase()
+  const txFormCurrency = (categorizedDraft.currency || txWriteLedgerCurrency).toUpperCase()
   const txWriteAccounts = useTransactionAccounts({
     accounts: txIsSharedEditor ? sharedAsRead.accounts : dictionaryReady ? txDictionaryAccounts : [],
-    form: txForm,
+    form: categorizedDraft,
     currency: txFormCurrency,
     isSharedEditor: txIsSharedEditor,
     dictionaryUserId: txDictionaryUserId,
   })
+  const { form: txForm, remember: rememberCategoryAccount } = useCategoryAccount(
+    categorizedDraft, txWriteAccounts, txWriteLedgerId, txFormCurrency,
+    txDialogOpen && (!txDictionaryUserId || txDictionaryUserId === sessionUserId),
+  )
   const txWriteTags =
     txIsSharedEditor && sharedBundle ? sharedAsRead.tags : txDictionaryTags
   const txFilterAccountOptions = useMemo(() => {
@@ -1305,10 +1324,8 @@ export function TransactionsPage() {
       setErrorNotice(t('transactions.error.ledgerRequired'))
       return false
     }
-    // 金额必须 > 0 —— mobile addTransaction 也校验,跨端一致防止 0 元交易
-    // 污染统计 / 余额。
-    const amountNum = Number((txForm.amount || '').toString().trim())
-    if (!Number.isFinite(amountNum) || amountNum <= 0) {
+    const adjustment = transactionAmounts(txForm, txWriteAccounts)
+    if (!adjustment) {
       setErrorNotice(t('transactions.error.amountInvalid'))
       return false
     }
@@ -1344,11 +1361,6 @@ export function TransactionsPage() {
       // 「只改备注被今日汇率重算」的快照漂移;改回本位币显式发 base+amount)。
       // 两个转账账户按同一币种筛选。不得用 1:1 替代缺失的汇率。
       let currencyFields: { currency_code?: string; native_amount?: number } = {}
-      const adjustment = financialAmounts(txForm)
-      if (!adjustment) {
-        setErrorNotice(t('transactions.error.amountInvalid'))
-        return false
-      }
       const submitAmount = adjustment.amount
       try {
         const resolved = await resolveCurrencyFields({
@@ -1384,6 +1396,7 @@ export function TransactionsPage() {
             })
           : createTransaction(token, ledgerId, base, payload)
       )
+      rememberCategoryAccount(payload.account_id)
       afterTransactionWrite(ledgerId, res, t(txForm.editingId ? 'notice.txUpdated' : 'notice.txCreated'))
     } catch (err) {
       if (await handleWriteFailure(err, 'transactions', ledgerId).catch(() => false)) return false
@@ -1487,10 +1500,11 @@ export function TransactionsPage() {
   const orderedRows = useMemo(() => view.table
     ? orderTransactionPage(transactions, selectionCurrency, view.order)
     : transactions, [transactions, selectionCurrency, view.table, view.order])
-  const canReimburseSelection = selection.valid && selection.items.length > 1 &&
-    selection.items.every(row => row.tx_type === 'expense' && row.financial_details?.reimbursable &&
-      !row.financial_details.reimbursement_closed && outstandingMinor(row) > 0 &&
-      (row.currency_code || selectionCurrency) === (selection.items[0].currency_code || selectionCurrency))
+  const reimbursementView = selection.items.length ? claimView(selection.items[0]) : null
+  const canReimburseSelection = selection.valid && reimbursementView &&
+    selection.items.every(row => row.ledger_id === activeLedgerId && claimView(row) === reimbursementView &&
+      claimMinor(row, reimbursementView) > 0 &&
+      claimCurrency(row, selectionCurrency) === claimCurrency(selection.items[0], selectionCurrency))
   const exitSelection = useCallback(() => {
     setBatchEditOpen(false)
     setBatchDeleteOpen(false)
@@ -1499,7 +1513,10 @@ export function TransactionsPage() {
     lastClickIndexRef.current = null
   }, [])
 
-  useEffect(exitSelection, [exitSelection, route.section, activeLedgerId, sessionUserId, txUserId])
+  useEffect(() => {
+    exitSelection()
+    setReimburseOpen(false)
+  }, [exitSelection, route.section, activeLedgerId, sessionUserId, txUserId])
   useEffect(() => {
     lastClickIndexRef.current = null
   }, [txReadScope, view.order])
@@ -1651,11 +1668,19 @@ export function TransactionsPage() {
                   <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{t('txViews.title')}</h1>
                   <AmountVisibilityButton hidden={hideAmounts} onToggle={toggleAmounts} />
                 </div>
-                <Button type="button" variant="outline" size="sm" className="gap-2 bg-card" onClick={onOpenTxFilter}>
-                  <CalendarDays size={16} aria-hidden />
-                  {[txFilterApplied.dateFrom, txFilterApplied.dateTo].filter(Boolean).join(' – ') || t('txViews.allDates')}
-                  <ChevronDown size={15} aria-hidden />
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {ledgers.length > 0 && !selectionMode && (
+                    <Button type="button" variant="outline" size="sm" className="gap-2 bg-card"
+                      onClick={() => setReimburseOpen(true)}>
+                      <ReceiptText size={16} aria-hidden />{t('claimSheet.entry')}
+                    </Button>
+                  )}
+                  <Button type="button" variant="outline" size="sm" className="gap-2 bg-card" onClick={onOpenTxFilter}>
+                    <CalendarDays size={16} aria-hidden />
+                    {[txFilterApplied.dateFrom, txFilterApplied.dateTo].filter(Boolean).join(' – ') || t('txViews.allDates')}
+                    <ChevronDown size={15} aria-hidden />
+                  </Button>
+                </div>
               </div>
               <div className="min-w-0 overflow-hidden rounded-[15px] border bg-card">
               <div className="flex flex-wrap items-center gap-2 p-3 sm:px-5 sm:py-4">
@@ -1663,6 +1688,7 @@ export function TransactionsPage() {
                   <Search className="pointer-events-none absolute left-3 top-2.5 size-4 text-muted-foreground" aria-hidden />
                   <Input
                     className="h-9 min-w-0 w-full bg-card pl-9"
+                    id={searchId} aria-keyshortcuts="/" title={t('txViews.search') + ' (/)'}
                     aria-label={t('txViews.search')}
                     placeholder={t('txViews.search')}
                     value={searchInput}
@@ -1674,7 +1700,7 @@ export function TransactionsPage() {
                       setSearchInput(event.currentTarget.value)
                     }}
                     onKeyDown={(event) => {
-                      if (event.key === 'Enter') {
+                      if (event.key === 'Enter' && !searchComposingRef.current && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
                         setListQueryRaw(event.currentTarget.value)
                       }
                     }}
@@ -1712,9 +1738,6 @@ export function TransactionsPage() {
                       </DropdownMenuItem>}
                       {canSelect && !selectionMode && <DropdownMenuItem className="hidden md:flex" onSelect={enterSelection}>
                         <CheckSquare size={16} />{t('txBatch.entryTooltip')}
-                      </DropdownMenuItem>}
-                      {canWriteTx && !selectionMode && <DropdownMenuItem onSelect={() => setReimburseOpen(true)}>
-                        <ReceiptText size={16} />{t('batchReimbursement.title')}
                       </DropdownMenuItem>}
                       {activeLedgerId && <DropdownMenuItem disabled={exportingCsv || !scopeReady}
                       onSelect={async () => {
@@ -1841,14 +1864,14 @@ export function TransactionsPage() {
                 embedded
                 loadingRows={!scopeReady && !transactions.length && failedScope !== txReadScope}
                 hideAmounts={hideAmounts}
-                tableCurrency={view.table ? selectionCurrency : undefined}
-                tableView={{
+                transactionCurrency={selectedLedger ? selectionCurrency : undefined}
+                tableView={view.table ? {
                   dense: view.dense,
                   order: view.order,
                   onSort: view.toggleOrder,
                   selectionDisabled: !scopeReady || batchSaving,
                   onToggleAll: () => selectRows(transactions, allVisibleSelected),
-                }}
+                } : undefined}
                 baseCurrency={txWriteLedgerCurrency}
                 currencyRates={txCurrencyRates}
                 noteDisplayMode={profileMe?.appearance?.note_display_mode ?? 'category'}
@@ -1925,7 +1948,7 @@ export function TransactionsPage() {
                 }}
               />
               {reimburseOpen && (
-                <ReimbursementDialog hideAmounts={hideAmounts} ledgers={txWritableLedgers} activeId={activeLedgerId || ''}
+                <ReimbursementDialog hideAmounts={hideAmounts} ledgers={ledgers} activeId={activeLedgerId || ''}
                   initialSelection={selectionMode ? selection.items : undefined}
                   onClose={() => setReimburseOpen(false)}
                   onSaved={(count, book) => {
@@ -1982,7 +2005,8 @@ export function TransactionsPage() {
           <DialogHeader>
             <DialogTitle>{t('shell.filter.title')}</DialogTitle>
           </DialogHeader>
-          <div className="grid gap-3 max-h-[70vh] overflow-y-auto">
+          {/* 给控件外侧的焦点环留出空间，负外边距保持与标题和底部按钮对齐。 */}
+          <div className="-m-1 grid max-h-[70vh] min-w-0 gap-3 overflow-y-auto p-1">
             <div className="space-y-1">
               <Label>{t('shell.searchTx')}</Label>
               <Input

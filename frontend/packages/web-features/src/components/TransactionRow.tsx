@@ -6,7 +6,8 @@ import { Amount } from './Amount'
 import { TransactionAccount, transactionAmountClass } from './TransactionPresentation'
 import { ReimbursementGroupRow } from './ReimbursementGroupRow'
 import { rowTimestamp } from './TransactionDateButton'
-import { fullRefund, settlementOriginal, settlementTitle } from '../lib/transactionSettlements'
+import { transactionTypeKey } from '../lib/transactionRepayment'
+import { fullRefund, settlementOriginal, settlementTitle, transactionListAmounts } from '../lib/transactionSettlements'
 import { CategoryIcon } from './CategoryIcon'
 import { TagChip } from './TagChip'
 import { currencySymbol } from '../lib/currencies'
@@ -115,6 +116,7 @@ export function TransactionRow({
       onOpen={onSelect ? () => onSelect(row) : undefined} />
   }
   const receiptTitle = settlementTitle(row, t)
+  const { amount, nativeAmount } = transactionListAmounts(row)
   const refund = row.tx_type === 'expense' ? row.settlement_totals?.refund_minor || 0 : 0
   const reimbursed = row.tx_type === 'expense' ? row.settlement_totals?.reimbursement_minor || 0 : 0
   const attachments = Array.isArray(row.attachments) ? row.attachments : []
@@ -124,27 +126,28 @@ export function TransactionRow({
     : row.financial_details?.settlement_kind === 'refund' ? Undo2 : receiptTitle ? ReceiptText : null
   const transferOut = Boolean(currentAccountId && row.from_account_id === currentAccountId)
   const transferIn = Boolean(currentAccountId && row.to_account_id === currentAccountId)
-  const sign = row.tx_type === 'expense' ? '-' : row.tx_type === 'income' ? '+'
+  const sign = row.tx_type === 'expense' ? (amount > 0 ? '-' : '') : row.tx_type === 'income' ? '+'
     : transferOut !== transferIn ? (transferOut ? '-' : '+') : ''
   const currency = row.currency_code?.toUpperCase() || ledgerCurrency
   const isForeignCurrency = ledgerCurrency
     ? currency !== ledgerCurrency.toUpperCase()
     : !!currency && row.native_amount != null && row.native_amount !== row.amount
   const fee = row.tx_type === 'transfer' ? row.financial_details?.fee_minor || 0 : 0
-  const categoryText = row.financial_details?.splits?.map(p => p.category_name).join(' + ') || row.category_name || (row.tx_type === 'transfer' ? t('enum.txType.transfer') : '-')
+  const categoryText = row.tx_type === 'transfer' ? t(transactionTypeKey(row))
+    : row.financial_details?.splits?.map(p => p.category_name).join(' + ') || row.category_name || '-'
   const rowTitle = receiptTitle ? {
     primary: receiptTitle,
     parenNote: row.note || settlementOriginal(row)?.note,
   } : composeTransactionRowTitle({
     mode: noteDisplayMode,
-    categoryName: row.category_name,
+    categoryName: row.tx_type === 'transfer' ? null : row.category_name,
     categoryText,
     note: row.note,
   })
   const isCompact = variant === 'compact'
-  // Keep the refund/reimbursement type visible on narrow screens, even with
-  // action buttons, a note and a ledger chip in the same row.
-  const stackActions = isCompact || Boolean(receiptTitle)
+  // Compact rows place actions in their own grid cell. Regular receipt rows
+  // keep them below the account so the receipt title has room.
+  const stackActions = !isCompact && Boolean(receiptTitle)
   // Day cards have room for the ledger under the title, even when a
   // transfer needs both account names in the opposite column.
   const stackLedger = omitDate || Boolean(receiptTitle)
@@ -192,7 +195,8 @@ export function TransactionRow({
 
   // 在窄屏弹窗保留可直接操作的编辑和删除按钮。
   const actions = !selectionMode && (!isCompact || canManage) && (onEdit || onDelete) ? (
-    <div className={`bc-row-actions flex items-center gap-0.5 transition-opacity ${onSelect && !isCompact ? 'max-md:hidden' : ''}`}>
+    <div className={`bc-row-actions flex items-center gap-0.5 transition-opacity ${isCompact
+      ? 'col-start-2 mt-1 justify-self-end' : onSelect ? 'max-md:hidden' : ''}`}>
       {onEdit ? (
         <button
           type="button"
@@ -244,7 +248,7 @@ export function TransactionRow({
           : undefined
       }
       className={`group relative flex items-start gap-3 py-2.5 ${
-        isCompact ? `px-3 sm:px-4 ${actions ? 'bc-compact-actions' : ''}` : 'px-4'
+        isCompact ? 'px-3 sm:px-4' : 'px-4'
       } transition-colors hover:bg-muted/50 ${
         isInteractive ? 'cursor-pointer' : ''
       } ${selectionMode && selected ? 'bg-primary/8' : ''} ${className || ''}`}
@@ -266,10 +270,9 @@ export function TransactionRow({
           />
         </div>
       ) : null}
-      <div
-        className="min-w-0 flex-1 grid gap-x-3"
-        style={{ gridTemplateColumns: 'minmax(0, 1fr) fit-content(52%)' }}
-      >
+      <div className={`grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_fit-content(52%)] gap-x-3 ${
+        isCompact && actions ? 'bc-compact-actions' : ''
+      }`}>
         {/* 左上:分类 + 备注 + 账本名(showLedger,主题色) — self-start 钉到 row 顶部 */}
         <div className="flex min-w-0 items-center gap-2 self-start">
           {categoryEntry || FallbackIcon ? (
@@ -294,13 +297,13 @@ export function TransactionRow({
 
         {/* 右上:hover 动作 + 金额 — self-start 钉顶 */}
         <div className="flex min-w-0 items-center justify-end gap-2 self-start text-right">
-          {!stackActions && actions}
-          <span className={`min-w-0 break-words font-mono tabular-nums font-bold ${amountClass} ${isCompact || (!hideAmounts && row.amount >= 1e9) ? 'text-sm' : 'text-base'}`}>
+          {!isCompact && !stackActions && actions}
+          <span className={`min-w-0 break-words font-mono tabular-nums font-bold ${amountClass} ${isCompact || (!hideAmounts && amount >= 1e9) ? 'text-sm' : 'text-base'}`}>
             {hideAmounts ? '••••••' : <>
             {sign}
             {/* 外币显示其币种符号(JP¥/US$…,与本位币一眼区分);本位币维持纯数字 */}
             {ledgerCurrency ? `${currency} ` : isForeignCurrency ? currencySymbol(currency!) : ''}
-            {row.amount.toLocaleString('zh-CN', {
+            {amount.toLocaleString('zh-CN', {
               minimumFractionDigits: 2,
               maximumFractionDigits: 2
             })}</>}
@@ -375,16 +378,16 @@ export function TransactionRow({
         {/* 右下:账户跟随金额，折算信息和行内操作独立换行。 */}
         <div className="mt-1 flex min-w-0 flex-col items-end gap-1 self-start break-words text-right">
           <TransactionAccount row={row} compact={isCompact} />
-          {hideAmounts ? null : isForeignCurrency && row.native_amount == null ? (
+          {hideAmounts ? null : isForeignCurrency && nativeAmount == null ? (
             <span className="text-xs text-amber-700 dark:text-amber-300">{t('transactions.unconverted')}</span>
-          ) : isForeignCurrency ? (
+          ) : isForeignCurrency && nativeAmount != null ? (
             <span
               className={`font-mono tabular-nums text-muted-foreground ${
                 isCompact ? 'text-[11px]' : 'text-xs'
               }`}
               title={t('transactions.convertedToBase')}
             >
-              ≈{ledgerCurrency ? ` ${ledgerCurrency} ` : ''}{(row.native_amount as number).toLocaleString('zh-CN', {
+              ≈{ledgerCurrency ? ` ${ledgerCurrency} ` : ''}{nativeAmount.toLocaleString('zh-CN', {
                 minimumFractionDigits: 2,
                 maximumFractionDigits: 2
               })}
@@ -392,6 +395,7 @@ export function TransactionRow({
           ) : null}
           {stackActions && actions}
         </div>
+        {isCompact && actions}
       </div>
     </div>
   )

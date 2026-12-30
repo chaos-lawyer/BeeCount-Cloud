@@ -30,8 +30,8 @@ from ...routers.write._shared import (
     _TRANSACTION_WRITE_ROLES,
     _WRITE_SCOPE_DEP,
     _emit_entity_diffs,
-    _payload_with_actor,
     _load_ledger_for_write,
+    _payload_with_actor,
 )
 from ...services.import_data import (
     ImportFieldMapping,
@@ -95,7 +95,7 @@ class FieldMappingPayload(BaseModel):
     expense_is_negative: bool = False
     # 客户端本地时区相对 UTC 的分钟偏移(东为正,UTC+8 = 480);用于把 CSV 本地
     # 时间正确换算成 UTC(issue #314)。前端传 -new Date().getTimezoneOffset()。
-    tz_offset_minutes: int | None = None
+    tz_offset_minutes: int | None = Field(default=None, gt=-1440, lt=1440)
 
     def to_internal(self) -> ImportFieldMapping:
         return ImportFieldMapping(
@@ -323,7 +323,7 @@ async def upload_import(
     target_ledger_id: str | None = Form(default=None),
     # 客户端本地时区相对 UTC 的分钟偏移(东为正,UTC+8 = 480)。CSV/Excel 里的
     # 时间是用户本地墙钟,据此换算成 UTC(issue #314)。None = 老客户端未传。
-    tz_offset_minutes: int | None = Form(default=None),
+    tz_offset_minutes: int | None = Form(default=None, gt=-1440, lt=1440),
     _scopes: set[str] = Depends(_WRITE_SCOPE_DEP),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -610,6 +610,7 @@ async def _do_execute(
         plan = build_plan(
             txs, snapshot, source_ids=_source_ids(db, ledger, txs), strategy=dedup_strategy,
             decisions=entry.decisions, rates=entry.rates,
+            tz_offset_minutes=entry.mapping.tz_offset_minutes,
         )
         if plan.signature(ledger.external_id, entry.mapping, dedup_strategy, auto_tags) != entry.signature:
             raise _ImportFailed(code="IMPORT_PREVIEW_CHANGED", row_number=0, field_name=None,
@@ -973,7 +974,7 @@ def _build_summary(
     existing_acc, existing_cat, existing_tag = build_existing_sets(snapshot)
     plan = build_plan(
         txs, snapshot, source_ids=source_ids, strategy=dedup_strategy,
-        decisions=decisions, rates=rates,
+        decisions=decisions, rates=rates, tz_offset_minutes=mapping.tz_offset_minutes,
     )
     signature = plan.signature(target_ledger_ext_id, mapping, dedup_strategy, auto_tag_names)
     update_token(
@@ -1034,6 +1035,7 @@ def _tx_to_payload(row) -> dict:
         "tx_type": tx.tx_type,
         "amount": str(tx.amount),
         "happened_at": tx.happened_at.isoformat(),
+        "has_time": tx.has_time,
         "note": tx.note,
         "category_name": tx.category_name,
         "parent_category_name": tx.parent_category_name,
@@ -1122,6 +1124,8 @@ def _build_tx_payload(
         "from_account_name": tx.from_account_name,
         "to_account_name": tx.to_account_name,
     }
+    if tx.is_repayment is not None:
+        payload["financial_details"] = {"is_repayment": tx.is_repayment}
     if category_id:
         payload["category_id"] = category_id
     if merged:

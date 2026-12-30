@@ -1,12 +1,15 @@
 import {
   fetchWorkspaceTransactions,
   fetchCreditAllocations,
+  fetchCreditStatements,
   type CreditAllocation,
+  type CreditStatementDecision,
   type WorkspaceAccount,
   type WorkspaceTransaction,
 } from '@beecount/api-client'
 import {
   applyCreditAllocations,
+  applyCreditStatementDecision,
   creditStatementDate,
   computeCreditCardStatementFromBalanceAndRecentRows,
   normalizeBillingDayRule,
@@ -61,7 +64,7 @@ function isEligibleCreditCard(account: WorkspaceAccount): boolean {
 /**
  * 为单张信用卡派生本期账单摘要。
  *
- * - 未设账单日或无历史交易时直接返回 `null`（不额外发请求，UI 回退总欠款）。
+ * - 未设账单日时返回 null。新卡即使没有流水，也可以录入实际账单。
  * - 偏好字段 `billing_day_rule` 未同步/未设置时自动回退默认 `'next_cycle'`（计入下期）。
  */
 export async function loadCreditCardStatement(
@@ -69,6 +72,7 @@ export async function loadCreditCardStatement(
   account: WorkspaceAccount,
   now: Date = new Date(),
   allocations?: CreditAllocation[],
+  decisions?: CreditStatementDecision[],
 ): Promise<CreditCardStatement | null> {
   if (!isEligibleCreditCard(account)) return null
 
@@ -78,15 +82,6 @@ export async function loadCreditCardStatement(
       ? account.balance
       : initialBalance
 
-  // 新卡无交易记录时直接回退总欠款，省一次网络请求
-  if (
-    typeof account.tx_count === 'number' &&
-    account.tx_count === 0 &&
-    Math.abs(currentBalance - initialBalance) < 1e-9
-  ) {
-    return null
-  }
-
   const rule = normalizeBillingDayRule(account.billing_day_rule)
   const cycle = resolveLatestCreditBillingCycle({
     billingDay: account.billing_day!,
@@ -95,11 +90,18 @@ export async function loadCreditCardStatement(
     now,
   })
 
-  const { items, truncated } = await fetchAccountTransactionsSince(
-    token,
-    account.id,
-    cycle.start.toISOString(),
-  )
+  const since = creditStatementDate(cycle.statementDate)
+  // 读取失败不能当作没有用户确认，否则会重复提醒已还清的账单。
+  const records = decisions ?? fetchCreditStatements(token, since)
+  // 首页的 tx_count 仅统计当前账本。其他账本的还款可能恰好抵消消费，
+  // 即使余额等于期初，也要从工作区读取已录入账单的还款。
+  const empty = account.tx_count === 0 && Math.abs(currentBalance - initialBalance) < 1e-9 &&
+    !(await records).some(entry => entry.account_id === account.id && entry.statement_date === since &&
+      entry.rule === rule && entry.amount_minor != null)
+  const [{ items, truncated }, actual] = await Promise.all([
+    empty ? { items: [], truncated: false } : fetchAccountTransactionsSince(token, account.id, cycle.start.toISOString()),
+    records,
+  ])
 
   if (truncated) throw new Error('Incomplete statement history')
   const statement = computeCreditCardStatementFromBalanceAndRecentRows({
@@ -111,12 +113,20 @@ export async function loadCreditCardStatement(
     paymentDueDay: account.payment_due_day,
     rule: account.billing_day_rule,
     transactionsSinceCycleStart: items,
+    allowEmpty: true,
     now,
     truncated,
   })
-  if (!statement?.payments.length) return statement
-  const decisions = allocations ?? await fetchCreditAllocations(token, creditStatementDate(cycle.statementDate))
-  return applyCreditAllocations(statement, decisions)
+  if (!statement) return null
+  const allocated = statement.payments.length
+    ? applyCreditAllocations(statement, allocations ?? await fetchCreditAllocations(token, since))
+    : statement
+  return applyCreditStatementDecision(allocated, actual)
+}
+
+/** 无交易、也未手动录入账单的卡片继续显示总欠款。 */
+export function hasCreditBill(statement: CreditCardStatement) {
+  return statement.hasHistory || statement.decision?.amount_minor != null || !!statement.decision?.confirmed_paid
 }
 
 /**
@@ -132,17 +142,19 @@ export async function loadCreditCardStatementsBatch(
 
   // Batch the private overrides, not one extra request per visible card.
   const since = creditStatementDate(new Date(now.getFullYear(), now.getMonth() - 1, 1))
-  const allocations = await fetchCreditAllocations(token, since)
+  const [allocations, decisions] = await Promise.all([
+    fetchCreditAllocations(token, since), fetchCreditStatements(token, since),
+  ])
   const settled = await Promise.allSettled(
     candidates.map(async (account) => {
-      const statement = await loadCreditCardStatement(token, account, now, allocations)
+      const statement = await loadCreditCardStatement(token, account, now, allocations, decisions)
       return [account.id, statement] as const
     }),
   )
 
   const result: Record<string, CreditCardStatement> = {}
   for (const item of settled) {
-    if (item.status === 'fulfilled' && item.value[1]) {
+    if (item.status === 'fulfilled' && item.value[1] && hasCreditBill(item.value[1])) {
       result[item.value[0]] = item.value[1]
     }
   }

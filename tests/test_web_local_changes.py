@@ -5,7 +5,7 @@ from sqlalchemy import select
 from test_account_hidden_sync import _login, _make_client, _push
 
 from src.main import app
-from src.models import Ledger, LedgerMember, SyncChange, User
+from src.models import Ledger, LedgerMember, ReadTxProjection, SyncChange, User
 
 FEED = "/api/v1/read/ledgers/main/local-changes"
 AT = "2026-06-18T14:30:00Z"
@@ -90,6 +90,72 @@ def _online(api):
     )
     assert response.status_code == 200, response.text
     return {r["id"]: r for r in response.json()["items"]}
+
+
+def test_id_only_transactions_resolve_accounts_without_rewriting_history(api):
+    client, phone, web, sessions = api
+    _push(client, phone, None, "account", "cash", {"syncId": "cash", "name": "Cash"})
+    for key, fields in {
+        "pending": {"accountId": "bank", "financialDetails": {"reimbursable": True}},
+        "both": {"type": "transfer", "fromAccountId": "bank", "toAccountId": "cash"},
+        "one": {
+            "type": "transfer", "fromAccountId": "bank", "fromAccountName": "old",
+            "toAccountId": "cash", "toAccountName": "-",
+        },
+        "gone": {"accountId": "unknown"},
+        "none": {},
+    }.items():
+        _push(client, phone, "main", "transaction", key, {
+            "syncId": key, "amount": 8.60, "type": "expense", "happenedAt": AT, **fields,
+        })
+    _tx(api, "refund", origin="pending", amount=2)
+    online = _online(api)
+    assert {r["id"]: r for r in _page(api)["items"]} == online
+    assert online["pending"]["account_name"] == "bank"
+    assert online["both"]["from_account_name"] == "bank"
+    assert online["both"]["to_account_name"] == "Cash"
+    assert online["one"]["from_account_name"] == "old"
+    assert online["one"]["to_account_name"] == "Cash"
+    assert online["gone"]["account_name"] is None
+    assert online["none"]["account_name"] is None
+    path = "/api/v1/read/ledgers/main/transactions"
+    pending = client.get(path, headers=web, params={"reimbursement": "pending"}).json()
+    assert [row["account_name"] for row in pending] == ["bank"]
+    refund = client.get(path, headers=web, params={"tx_type": "income"}).json()[0]
+    assert refund["settlement_original"]["account_name"] == "bank"
+    with sessions() as db:
+        ledger_id = db.scalar(select(Ledger.id).where(Ledger.external_id == "main"))
+        assert db.get(ReadTxProjection, (ledger_id, "pending")).account_name is None
+
+
+def test_shared_ledger_resolves_only_its_owners_accounts(api):
+    client, _, _, sessions = api
+    email = "member@example.org"
+    member = {"Authorization": "Bearer " + _login(client, email, device_id="member")}
+    reader = {"Authorization": "Bearer " + _login(client, email, client_type="web", device_id="reader")}
+    _push(client, member, None, "account", "bank", {"syncId": "bank", "name": "Private"}, device_id="member")
+    with sessions() as db:
+        ledger_id = db.scalar(select(Ledger.id).where(Ledger.external_id == "main"))
+        uid = db.scalar(select(User.id).where(User.email == email))
+        db.add(LedgerMember(ledger_id=ledger_id, user_id=uid, role="editor"))
+        db.commit()
+    for book in ("main", "mine"):
+        _push(client, member, book, "transaction", "same", {
+            "syncId": "same", "type": "expense", "amount": 1, "happenedAt": AT, "accountId": "bank",
+        }, device_id="member")
+    rows = client.get("/api/v1/read/workspace/transactions", headers=reader).json()["items"]
+    assert {r["ledger_id"]: r["account_name"] for r in rows} == {"main": "bank", "mine": "Private"}
+    assert client.get(FEED, headers=reader).json()["items"][0]["account_name"] == "bank"
+    _push(client, member, None, "account", "bank", {"type": "credit_card"}, device_id="member")
+    for book in ("main", "mine"):
+        _push(client, member, book, "transaction", "same-transfer", {
+            "syncId": "same-transfer", "type": "transfer", "amount": 5, "happenedAt": AT,
+            "fromAccountId": "other", "toAccountId": "bank", "toAccountName": "Stored",
+        }, device_id="member")
+    items = client.get("/api/v1/read/workspace/transactions", headers=reader).json()["items"]
+    assert {r["ledger_id"]: r["to_account_type"] for r in items if r["id"] == "same-transfer"} == {
+        "main": "cash", "mine": "credit_card",
+    }
 
 
 def test_initial_pages_are_workspace_rows_and_replay_writes_before_frozen_cursor(api):

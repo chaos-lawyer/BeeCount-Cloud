@@ -1,4 +1,4 @@
-import { defaultFinancialDetails, financialAmounts, transactionEditDraft, transactionLinks } from '@beecount/web-features'
+import { defaultFinancialDetails, transactionAmounts, transactionEditDraft, transactionLinks } from '@beecount/web-features'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
@@ -39,8 +39,11 @@ import { useAuth } from '../context/AuthContext'
 import { useLedgers } from '../context/LedgersContext'
 import { useNotifyTransactionChange } from '../context/SyncSocketContext'
 import { useTransactionAccounts } from '../hooks/useTransactionAccounts'
+import { useCategoryAccount } from '../hooks/useCategoryAccount'
 import { localizeError } from '../i18n/errors'
 import { accountTransactionFields } from '../lib/accountTransactions'
+import { rememberReimbursementAccount, settlementDraft } from '../lib/settlementDefaults'
+import { useAmountVisibility } from './AmountVisibility'
 import {
   bundleToReadResources,
   isSharedEditorLedger,
@@ -65,7 +68,8 @@ import { onOpenEditCategory, onOpenEditTx, onOpenNewTx } from '../lib/txDialogEv
 export function GlobalEditDialogs() {
   const t = useT()
   const toast = useToast()
-  const { token } = useAuth()
+  const { token, sessionUserId } = useAuth()
+  const [hideAmounts] = useAmountVisibility()
   const { ledgers, currency, activeLedgerId } = useLedgers()
   const { previewMap: iconPreviewByFileId, resolvePreview } = useAttachmentCache()
   const previewAttachment = useAttachmentPreview()
@@ -84,7 +88,7 @@ export function GlobalEditDialogs() {
   const editTxChoices = useMemo(
     () => recordingCategories(editTxCategories, editTxPreferences), [editTxCategories, editTxPreferences],
   )
-  const editTxForm = useMemo(
+  const categorizedDraft = useMemo(
     () => editTxOpen ? withDefaultTxCategory(editTxDraft, editTxChoices) : editTxDraft,
     [editTxOpen, editTxDraft, editTxChoices],
   )
@@ -94,6 +98,17 @@ export function GlobalEditDialogs() {
   )
     .trim()
     .toUpperCase()
+  const editTxTargetLedger = ledgers.find(l => l.ledger_id === editTxLedgerId)
+  const editCurrency = categorizedDraft.currency || editTxBase
+  const filteredEditTxAccounts = useTransactionAccounts({
+    accounts: editTxAccounts,
+    form: categorizedDraft,
+    currency: editCurrency,
+    isSharedEditor: isSharedEditorLedger(editTxTargetLedger),
+  })
+  const { form: editTxForm, remember: rememberCategoryAccount } = useCategoryAccount(
+    categorizedDraft, filteredEditTxAccounts, editTxLedgerId, editCurrency, editTxOpen,
+  )
   const [editTxRates, setEditTxRates] = useState<Record<string, number>>({})
   useEffect(() => {
     if (!token || !editTxOpen) return
@@ -233,12 +248,9 @@ export function GlobalEditDialogs() {
         }),
         ...(tag && { tags: [tag.name] }),
         happened_at: prefill?.happenedAt || defaults.happened_at,
-        ...(prefill?.settlement ? {
-          tx_type: 'income',
-          category_kind: 'income',
-          currency: prefill.currency || '',
-          financial_details: { ...defaultFinancialDetails, ...prefill.settlement },
-        } : {}),
+        ...(prefill?.settlement && settlementDraft(
+          prefill.settlement, prefill.currency || '', ledger, refs.accounts, sessionUserId,
+        )),
         ...(prefill?.debtPayment ? {
           tx_type: 'transfer',
           category_kind: 'transfer',
@@ -253,7 +265,7 @@ export function GlobalEditDialogs() {
       })
       setEditTxOpen(true)
     })
-  }, [loadRefsForLedger, writableLedgers, activeLedgerId, notifyError, t])
+  }, [loadRefsForLedger, writableLedgers, activeLedgerId, sessionUserId, notifyError, t])
 
   // ledger 切换(理论上编辑模式下 ledger 不可改,新建模式下才能切)
   const handleLedgerChange = useCallback(
@@ -270,7 +282,7 @@ export function GlobalEditDialogs() {
       notifyError(new Error(t('transactions.error.ledgerRequired')))
       return false
     }
-    const adjustment = financialAmounts(editTxForm)
+    const adjustment = transactionAmounts(editTxForm, editTxAccounts)
     if (!adjustment) {
       notifyError(new Error(t('transactions.error.amountInvalid')))
       return false
@@ -344,6 +356,10 @@ export function GlobalEditDialogs() {
             })
           : createTransaction(token, ledgerId, base, payload),
       )
+      if (!editTxForm.editingId && payload.financial_details?.settlement_kind === 'reimbursement_receipt' && payload.account_id) {
+        rememberReimbursementAccount(sessionUserId, ledgerId, editTxForm.currency || ledgerBase, payload.account_id)
+      }
+      rememberCategoryAccount(payload.account_id)
       if (result.pending) toast.info(t('localSync.saved'))
       else notifySuccess(t(editTxForm.editingId ? 'notice.txUpdated' : 'notice.txCreated'))
       notifyTransactionChange(ledgerId)
@@ -361,6 +377,8 @@ export function GlobalEditDialogs() {
     editTxCategories,
     editTxAccounts,
     editTxTags,
+    sessionUserId,
+    rememberCategoryAccount,
     notifyTransactionChange,
     ledgers,
     token,
@@ -453,19 +471,11 @@ export function GlobalEditDialogs() {
     notifySuccess,
   ])
 
-  const editTxTargetLedger = ledgers.find((l) => l.ledger_id === editTxLedgerId)
-  const editTxIsSharedEditor = isSharedEditorLedger(editTxTargetLedger)
-  const filteredEditTxAccounts = useTransactionAccounts({
-    accounts: editTxAccounts,
-    form: editTxForm,
-    currency: editTxForm.currency || editTxBase,
-    isSharedEditor: editTxIsSharedEditor,
-  })
-
   return (
     <>
       <TransactionsPanel
       dialogOnlyMode
+      hideAmounts={hideAmounts}
       baseCurrency={editTxBase}
       currencyRates={editTxRates}
       form={editTxForm}

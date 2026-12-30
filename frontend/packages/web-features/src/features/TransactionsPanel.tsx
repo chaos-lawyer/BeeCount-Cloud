@@ -33,13 +33,15 @@ import type {
 
 import { TransactionAttachmentEditor, type TransactionAttachmentEditorHandle } from '../components/TransactionAttachmentEditor'
 import { CurrencySelectorTrigger } from '../components/CurrencySelector'
+import { useDialogAmounts } from '../components/AmountVisibility'
 import { TransactionAccountGrid, TransactionCategoryGrid } from '../components/TransactionChoices'
 import { TagChip } from '../components/TagChip'
-import { canRecordAgain, copyTransactionDraft, nextTransactionDraft, sameTransferAccount, swapTransferAccounts, switchTransactionMode, type TransactionModeMemory } from '../lib/transactionEditor'
+import { canRecordAgain, copyTransactionDraft, nextTransactionDraft, sameTransferAccount, setTransferDestination, swapTransferAccounts, switchTransactionMode, transactionAmounts, transferRepayment, type TransactionModeMemory } from '../lib/transactionEditor'
 import { TagPickerDialog } from '../components/TagPickerDialog'
 import { TransactionList } from '../components/TransactionList'
+import { transactionShortcut } from '../lib/transactionShortcuts'
 import { useSingleFlight } from '../lib/singleFlight'
-import { useHideRecordingTags } from '../lib/recordingPreferences'
+import { useHideRecordingTags, usePreferCategoryAccount } from '../lib/recordingPreferences'
 import {
   TRANSACTION_TIME_MIN_LOCAL,
   datetimeLocalToIso,
@@ -47,7 +49,7 @@ import {
   isoToDatetimeLocal,
 } from '../lib/transactionTime'
 import { transactionAmountClass } from '../components/TransactionPresentation'
-import { defaultFinancialDetails, financialAmounts, type TxForm } from '../forms'
+import { defaultFinancialDetails, type TxForm } from '../forms'
 
 type TransactionsPanelProps = {
   form: TxForm
@@ -100,8 +102,8 @@ type TransactionsPanelProps = {
    *  让全局 edit 容器(GlobalEditTxDialog)能复用 panel 内置的所有字段渲染 +
    *  picker 联动逻辑,不必从头实现。 */
   dialogOnlyMode?: boolean
-  /** 批量选择模式 —— 透传到 TransactionList。 */
-  tableCurrency?: string
+  /** 流水所在账本的本位币，可能与弹窗当前编辑的账本不同。 */
+  transactionCurrency?: string
   tableView?: TableView
   hideAmounts?: boolean
   embedded?: boolean
@@ -294,7 +296,7 @@ export function TransactionsPanel({
   onSelect,
   onAddForDate,
   dialogOnlyMode,
-  tableCurrency,
+  transactionCurrency,
   tableView,
   hideAmounts,
   embedded,
@@ -324,11 +326,24 @@ export function TransactionsPanel({
   const amountId = useId()
   const timeId = useId()
   const noteId = useId()
+  const categorySearchId = useId()
+  const focusInput = (id: string, autoFocus?: Event) => {
+    const input = document.getElementById(id) as HTMLInputElement | null
+    if (!input || input.matches(':disabled')) return
+    autoFocus?.preventDefault()
+    input.focus({ preventScroll: !!autoFocus })
+    input.select()
+  }
+  // Controlled pickers have no Radix trigger to restore focus to. Avoid opening a touch keyboard.
+  const focusAmountOnDesktop = (event?: Event) => {
+    if (window.matchMedia('(pointer: fine)').matches) focusInput(amountId, event)
+  }
   const modes = useRef<TransactionModeMemory>({})
   useEffect(() => {
     modes.current = {}
   }, [open, form.editingId, writeLedgerId])
 
+  const dayRange = { previous: page > 1, next: page * pageSize < total }
   const isTransfer = form.tx_type === 'transfer'
   const linkedReceipt = form.financial_details?.settlement_kind
   // 非转账允许不选账户（与 mobile 保持一致，tx.accountId 本来就是 nullable）；
@@ -341,12 +356,16 @@ export function TransactionsPanel({
     validLinks && !dictionariesLoading && canWrite && !saving && !selectingImages
   const selectedTags = form.tags
   const [hideRecordingTags] = useHideRecordingTags()
+  const [preferCategoryAccount] = usePreferCategoryAccount()
   const [adjustment, setAdjustment] = useState<'fee_minor' | 'discount_minor' | null>(null)
   const [adjustmentValue, setAdjustmentValue] = useState('')
   const [deductFee, setDeductFee] = useState(false)
   const financial = form.financial_details || defaultFinancialDetails
   const linkedDebt = Boolean(financial.debt_origin_id)
-  const amounts = financialAmounts(form)
+  const amounts = transactionAmounts(form, accounts)
+  const repayment = transferRepayment(form, accounts)
+  const suggested = !!linkedReceipt && !form.editingId && !!form.settlementDefaultMinor
+  const { masked: maskReceipt, toggle: toggleReceipt } = useDialogAmounts(!!linkedReceipt && !!hideAmounts, open)
   const adjustmentLabel = adjustment === 'fee_minor' ? t('recording.fee') : t('recording.discount')
   const parsedAdjustment = Math.round(Number(adjustmentValue.replace(',', '.')) * 100)
   const validAdjustment = /^\d+(?:[.,]\d{0,2})?$/.test(adjustmentValue) && Number.isSafeInteger(parsedAdjustment)
@@ -390,7 +409,10 @@ export function TransactionsPanel({
       }
       modes.current = {}
       timeEditBaseRef.current = null
-      onFormChange(nextTransactionDraft(form))
+      const next = nextTransactionDraft(form)
+      // 连续记账时保留同分类选择，换分类后可继续使用新分类的历史账户。
+      if (preferCategoryAccount && next.category_id && !isTransfer) next.accountSource = 'category'
+      onFormChange(next)
       // Remount the draft fields to release attachment URLs, searches and local allocation edits.
       setDraftNumber((value) => value + 1)
     })
@@ -399,19 +421,18 @@ export function TransactionsPanel({
     if (code === (form.currency || baseCurrency)) return
     modes.current = {}
     onFormChange({
-      ...form,
+      ...setTransferDestination(form),
       currency: code === baseCurrency ? '' : code,
-      account_id: '', account_name: '',
+      account_id: '', account_name: '', accountSource: undefined,
       from_account_id: '', from_account_name: '',
-      to_account_id: '', to_account_name: '',
     })
   }
   const changeLedger = (ledgerId: string) => {
     if (ledgerId === writeLedgerId || form.editingId || linkedReceipt || linkedDebt) return
     modes.current = {}
     onFormChange({
-      ...form, financial_details: { ...financial, splits: undefined, shares: undefined, refund_category_id: undefined, payer: undefined }, category_id: '', category_name: '', tags: [],
-      account_id: '', account_name: '', from_account_id: '', from_account_name: '',
+      ...form, financial_details: { ...financial, is_repayment: undefined, splits: undefined, shares: undefined, refund_category_id: undefined, payer: undefined }, category_id: '', category_name: '', tags: [],
+      account_id: '', account_name: '', accountSource: undefined, from_account_id: '', from_account_name: '',
       to_account_id: '', to_account_name: '',
     })
     onWriteLedgerIdChange(ledgerId)
@@ -423,10 +444,10 @@ export function TransactionsPanel({
           不渲染列表 / 分页。 */}
       {dialogOnlyMode ? null : (
         <div className={embedded ? undefined : "rounded-xl border border-border/50 bg-card"}>
-          {tableCurrency && rows.length > 0 ? (
-            <TransactionTable {...tableView} rows={rows} currency={tableCurrency} categories={categories}
+          {tableView && transactionCurrency && rows.length > 0 ? (
+            <TransactionTable {...tableView} rows={rows} currency={transactionCurrency} categories={categories}
               onAddForDate={onAddForDate}
-              dayRange={{ previous: page > 1, next: page * pageSize < total }}
+              dayRange={dayRange}
               actions={{
                 canManage: row => canWrite && !tableView?.selectionDisabled && ledgerOptions.some(option => option.ledger_id === row.ledger_id),
                 edit: onEdit,
@@ -446,6 +467,7 @@ export function TransactionsPanel({
             loading={loadingRows}
             hideAmounts={hideAmounts}
             items={rows}
+            dayCards={transactionCurrency ? { currency: transactionCurrency, dayRange } : undefined}
             tags={tags}
             categories={categories}
             iconPreviewUrlByFileId={iconPreviewUrlByFileId}
@@ -481,19 +503,36 @@ export function TransactionsPanel({
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent
           className={`flex max-h-[92dvh] flex-col gap-0 overflow-hidden p-0 ${linkedReceipt ? 'max-w-lg' : 'max-w-4xl'}`}
-          onOpenAutoFocus={(event) => {
-            if (!window.matchMedia('(pointer: fine)').matches) return
-            const amount = document.getElementById(amountId) as HTMLInputElement | null
-            if (!amount) return
-            event.preventDefault()
-            amount.focus({ preventScroll: true })
-            amount.select()
-          }}
+          onOpenAutoFocus={focusAmountOnDesktop}
           onKeyDown={(event) => {
-            if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.nativeEvent.isComposing ||
-                !event.currentTarget.contains(event.target as Node) || tagPickerOpen || adjustment) return
-            event.preventDefault()
-            submit()
+            const target = event.target as HTMLElement
+            if (event.defaultPrevented || !event.currentTarget.contains(target) || tagPickerOpen || adjustment ||
+              target.closest('[role="dialog"]') !== event.currentTarget) return
+            if (event.repeat && event.key === 'Enter') {
+              event.preventDefault()
+              return
+            }
+            // Leave Enter on buttons, date pickers, category search and menus to the focused control.
+            const plainEnter = target.id === amountId || target.id === noteId || target === event.currentTarget
+            const action = transactionShortcut(event.nativeEvent, plainEnter)
+            if (!action) return
+            if (action === 'save' || action === 'again') {
+              event.preventDefault()
+              submit(action === 'again')
+              return
+            }
+            if (saving || selectingImages) return
+            if (action === 'amount' || action === 'note' || action === 'category') {
+              if (action === 'category' && (linkedReceipt || isTransfer || dictionariesLoading)) return
+              event.preventDefault()
+              focusInput(action === 'amount' ? amountId : action === 'note' ? noteId : categorySearchId)
+              return
+            }
+            if (!linkedReceipt && !linkedDebt) {
+              event.preventDefault()
+              onFormChange(switchTransactionMode(form, action, modes.current))
+              focusInput(amountId)
+            }
           }}
         >
           <DialogHeader className="border-b border-border/70 px-4 py-4 md:px-6">
@@ -523,11 +562,15 @@ export function TransactionsPanel({
             {!linkedReceipt && !linkedDebt && (
               <div role="group" aria-label={t('transactions.table.type')}
                 className="grid w-full grid-cols-3 gap-1 self-center rounded-xl bg-muted/80 p-1 sm:w-96">
-                {(['expense', 'income', 'transfer'] as const).map((type) => (
+                {(['expense', 'income', 'transfer'] as const).map((type, index) => (
                   <button key={type} type="button" aria-pressed={form.tx_type === type}
+                    aria-keyshortcuts={'Alt+' + (index + 1)} title={t('enum.txType.' + type) + ' (Alt+' + (index + 1) + ')'}
                     disabled={saving || selectingImages}
                     className="rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-secondary aria-pressed:text-secondary-foreground"
-                    onClick={() => onFormChange(switchTransactionMode(form, type, modes.current))}>
+                    onClick={() => {
+                      onFormChange(switchTransactionMode(form, type, modes.current))
+                      focusAmountOnDesktop()
+                    }}>
                     {t('enum.txType.' + type)}
                   </button>
                 ))}
@@ -543,7 +586,7 @@ export function TransactionsPanel({
                     onSelect={(row) => {
                       if (!row) return
                       const next = { ...form, from_account_name: row.name, from_account_id: row.id }
-                      onFormChange(sameTransferAccount(next) ? { ...next, to_account_id: '', to_account_name: '' } : next)
+                      onFormChange(sameTransferAccount(next) ? setTransferDestination(next) : next)
                     }} />
                   <div className="flex items-center gap-3">
                     <div className="h-px flex-1 bg-border" />
@@ -557,17 +600,35 @@ export function TransactionsPanel({
                   <TransactionAccountGrid label={t('transactions.placeholder.toAccountName')} rows={accounts}
                     name={form.to_account_name} id={form.to_account_id} disabled={dictionariesLoading}
                     excludeId={form.from_account_id || accounts.find((row) => row.name === form.from_account_name)?.id}
-                    onSelect={(row) => row && onFormChange({ ...form, to_account_name: row.name, to_account_id: row.id })} />
+                    onSelect={(row) => {
+                      if (!row) return
+                      onFormChange(setTransferDestination(form, row))
+                      focusAmountOnDesktop()
+                    }} />
+                  {!financial.debt_kind && (
+                    <label className="flex cursor-pointer items-start gap-3 rounded-xl bg-muted/40 px-3 py-2.5 hover:bg-muted">
+                      <input type="checkbox" checked={!!repayment} disabled={dictionariesLoading}
+                        aria-label={t('recording.markRepayment')}
+                        className="mt-0.5 size-4 shrink-0 cursor-pointer accent-primary"
+                        onChange={(e) => onFormChange({
+                          ...form, financial_details: { ...financial, is_repayment: e.target.checked },
+                        })} />
+                      <span className="space-y-1">
+                        <span className="block text-sm font-medium">{t('recording.markRepayment')}</span>
+                        <span className="block text-xs leading-relaxed text-muted-foreground">{t('recording.markRepaymentHint')}</span>
+                      </span>
+                    </label>
+                  )}
                   <div className="space-y-1">
                     <Label>{t('recording.debtType')}</Label>
                     <Select value={financial.debt_kind ?? 'none'} disabled={linkedDebt}
                       onValueChange={(value) => onFormChange({
                         ...form,
-                        financial_details: { ...financial, debt_kind: value === 'none' ? undefined : value as DebtKind },
+                        financial_details: { ...financial, is_repayment: undefined, debt_kind: value === 'none' ? undefined : value as DebtKind },
                       })}>
                       <SelectTrigger aria-label={t('recording.debtType')}><SelectValue /></SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="none">{t('enum.txType.transfer')}</SelectItem>
+                        <SelectItem value="none">{t(repayment ? 'recording.repayment' : 'enum.txType.transfer')}</SelectItem>
                         {(['borrow', 'lend', 'repay', 'collect'] as const).map((kind) => (
                           <SelectItem key={kind} value={kind}>{t(`recording.debt.${kind}`)}</SelectItem>
                         ))}
@@ -580,22 +641,32 @@ export function TransactionsPanel({
                 </div>
               ) : !linkedReceipt && (
                 <TransactionCategoryGrid key={writeLedgerId + form.tx_type} kind={form.tx_type === 'income' ? 'income' : 'expense'}
+                  searchId={categorySearchId}
                   rows={pickerCategories} id={form.category_id} name={form.category_name} loading={dictionariesLoading}
                   iconPreviewUrlByFileId={iconPreviewUrlByFileId}
-                  onSelect={(row) => onFormChange({
-                    ...form, category_id: row.id, category_name: row.name.trim(), category_kind: form.tx_type,
-                  })} />
+                  onSelect={(row) => {
+                    onFormChange({ ...form, category_id: row.id, category_name: row.name.trim(), category_kind: form.tx_type })
+                    focusAmountOnDesktop()
+                  }} />
               )}
 
               <div className="min-w-0 space-y-3">
                 <div className="space-y-1">
-                  <Label htmlFor={amountId}>{t('transactions.table.amount')}</Label>
+                  <div className="flex items-center gap-1">
+                    <Label htmlFor={amountId}>{t('transactions.table.amount')}</Label>
+                    {toggleReceipt}
+                  </div>
                   <div className="flex items-center gap-2">
-                    <Input id={amountId} inputMode="decimal" className={`h-14 min-w-0 flex-1 rounded-xl border-transparent bg-muted/70 text-2xl font-semibold tracking-tight tabular-nums focus-visible:bg-card sm:text-[28px] ${transactionAmountClass(form)}`}
-                      placeholder={t('transactions.placeholder.amount')} value={form.amount}
+                    <Input id={amountId} aria-keyshortcuts="Alt+A" title={t('transactions.table.amount') + ' (Alt+A)'}
+                      inputMode="decimal" enterKeyHint="done" className={`h-14 min-w-0 flex-1 rounded-xl border-transparent bg-muted/70 text-2xl font-semibold tracking-tight tabular-nums focus-visible:bg-card sm:text-[28px] ${transactionAmountClass(form)} ${suggested ? 'placeholder:font-normal placeholder:opacity-75' : ''}`}
+                      type={maskReceipt ? 'password' : 'text'} autoComplete={linkedReceipt ? 'off' : undefined}
+                      placeholder={suggested && !form.amount && amounts
+                        ? maskReceipt ? '••••••' : amounts.amount.toFixed(2)
+                        : t('transactions.placeholder.amount')} value={form.amount}
                       onChange={(e) => onFormChange({ ...form, amount: e.target.value })} />
                     <CurrencySelectorTrigger className="h-14 w-[38%] shrink-0 rounded-xl" value={form.currency || baseCurrency}
                       disabled={!!linkedReceipt || linkedDebt} onChange={changeCurrency}
+                      onCloseAutoFocus={focusAmountOnDesktop}
                       ratesToBase={currencyRates} rateBase={baseCurrency} />
                   </div>
                 </div>
@@ -603,7 +674,10 @@ export function TransactionsPanel({
                   <TransactionAccountGrid label={t('transactions.table.account')} rows={accounts}
                     name={form.account_name} id={form.account_id} optional={!linkedReceipt}
                     disabled={dictionariesLoading}
-                    onSelect={(row) => onFormChange({ ...form, account_name: row?.name || '', account_id: row?.id || '' })} />
+                    onSelect={(row) => {
+                      onFormChange({ ...form, accountSource: 'manual', account_name: row?.name || '', account_id: row?.id || '' })
+                      focusAmountOnDesktop()
+                    }} />
                 )}
                 <div className="min-w-0 space-y-1">
                   <Label htmlFor={timeId}>{t('transactions.table.time')}</Label>
@@ -641,7 +715,8 @@ export function TransactionsPanel({
                 </div>
                 <div className="space-y-1">
                   <Label htmlFor={noteId}>{t('transactions.table.note')}</Label>
-                  <Input id={noteId} placeholder={t('transactions.placeholder.note')} value={form.note}
+                  <Input id={noteId} aria-keyshortcuts="Alt+M" title={t('transactions.table.note') + ' (Alt+M)'}
+                    enterKeyHint="done" placeholder={t('transactions.placeholder.note')} value={form.note}
                     onChange={(e) => onFormChange({ ...form, note: e.target.value })} />
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -719,8 +794,11 @@ export function TransactionsPanel({
             </fieldset>
           </div>
           <DialogFooter className="shrink-0 flex-wrap gap-1.5 border-t border-border bg-card px-3 py-3 sm:gap-2 md:px-6 md:py-4">
-            <span className="mr-auto hidden items-center gap-1.5 text-xs text-muted-foreground sm:flex">
-              <kbd className="rounded border px-1.5 py-0.5">Ctrl / ⌘ + Enter</kbd>{t('common.save')}
+            <span className="mr-auto hidden flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground sm:flex">
+              <span className="inline-flex items-center gap-1"><kbd className="rounded border px-1.5 py-0.5">Enter</kbd>{t('common.save')}</span>
+              {allowAgain && <span className="inline-flex items-center gap-1">
+                <kbd className="rounded border px-1.5 py-0.5">Ctrl / ⌘ + Enter</kbd>{t('transactions.button.saveNext')}
+              </span>}
             </span>
             <Button
               variant="outline"
@@ -735,11 +813,11 @@ export function TransactionsPanel({
             </Button>
             {allowAgain && (
               <Button type="button" variant="secondary" className="px-2.5 sm:px-4"
-                disabled={!canSubmit || !amounts} onClick={() => submit(true)}>
+                disabled={!canSubmit || !amounts} onClick={() => submit(true)} aria-keyshortcuts="Control+Enter Meta+Enter">
                 {t('transactions.button.saveNext')}
               </Button>
             )}
-            <Button className="px-2.5 sm:px-4" disabled={!canSubmit || !amounts} onClick={() => submit()} aria-keyshortcuts="Control+Enter Meta+Enter">
+            <Button className="px-2.5 sm:px-4" disabled={!canSubmit || !amounts} onClick={() => submit()} aria-keyshortcuts="Enter">
               {form.editingId ? t('transactions.button.update') : t('transactions.button.create')}
             </Button>
           </DialogFooter>
@@ -747,9 +825,14 @@ export function TransactionsPanel({
       </Dialog>
 
       <Dialog open={adjustment !== null} onOpenChange={(open) => { if (!open) setAdjustment(null) }}>
-        <DialogContent className="max-w-xs">
+        <DialogContent className="max-w-xs" onCloseAutoFocus={focusAmountOnDesktop}>
           <DialogHeader><DialogTitle>{adjustmentLabel}</DialogTitle></DialogHeader>
-          <Input aria-label={adjustmentLabel} inputMode="decimal" value={adjustmentValue}
+          <Input aria-label={adjustmentLabel} inputMode="decimal" enterKeyHint="done" value={adjustmentValue}
+            onKeyDown={event => {
+              if (transactionShortcut(event.nativeEvent, true) !== 'save') return
+              event.preventDefault()
+              if (validAdjustment) saveAdjustment(parsedAdjustment)
+            }}
             className={adjustment === 'fee_minor' ? 'text-expense' : undefined}
             onChange={(event) => setAdjustmentValue(event.target.value.trim())} />
           {adjustment === 'fee_minor' && (
@@ -770,6 +853,7 @@ export function TransactionsPanel({
       <TagPickerDialog
         open={tagPickerOpen}
         onClose={() => setTagPickerOpen(false)}
+        onCloseAutoFocus={focusAmountOnDesktop}
         tags={tags}
         selectedNames={selectedTags}
         onChange={(names) => onFormChange({ ...form, tags: names })}

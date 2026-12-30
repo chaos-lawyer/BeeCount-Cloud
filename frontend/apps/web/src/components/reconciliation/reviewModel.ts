@@ -21,9 +21,14 @@ export function restricted(tx: StatementTx) {
   return tx.reason === 'claimed' || tx.reason === 'reconciled'
 }
 
+export function sameStatementDay(line: StatementLine, tx: StatementTx) {
+  // Both dates are already expressed in the statement's local calendar.
+  return tx.date === (line.date || line.posted)
+}
+
 export function canQuickLink(line: StatementLine) {
   return line.included && !line.result && !line.duplicate_order && line.match === 'exact' &&
-    line.candidates.length === 1 && !restricted(line.candidates[0])
+    line.candidates.length === 1 && sameStatementDay(line, line.candidates[0]) && !restricted(line.candidates[0])
 }
 
 export function onTab(line: StatementLine, tab: Tab) {
@@ -76,7 +81,7 @@ export function candidateAccess(data: StatementDetail, line: StatementLine, tx: 
   if (line.duplicate_order || tx.reason === 'claimed' || claimedByOther(data.lines, line, tx.id)) return 'view'
   const sameAccount = tx.account_id === data.bindings[bindingKey(line)]
   if (tx.reason === 'reconciled') {
-    return sameAccount && tx.amount_minor === Math.abs(line.amount_minor) ? 'link' : 'view'
+    return sameStatementDay(line, tx) && sameAccount && tx.amount_minor === Math.abs(line.amount_minor) ? 'link' : 'view'
   }
   if (tx.editable && ['expense', 'income', 'interest'].includes(line.kind)) return 'edit'
   if (!sameAccount) return 'view'

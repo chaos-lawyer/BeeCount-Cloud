@@ -62,7 +62,8 @@ export function ImportReview({ summary, disabled, onApply, onRatesDirty }: Props
                       [tx.from_account_name, tx.to_account_name].filter(Boolean).join(' → ')}
                   </p>
                   <p className="text-xs">{[
-                    new Date(tx.happened_at).toLocaleString(), tx.source, tx.order_id, tx.category_name, tx.note,
+                    tx.has_time === false ? new Date(tx.happened_at).toLocaleDateString() : new Date(tx.happened_at).toLocaleString(),
+                    tx.source, tx.order_id, tx.category_name, tx.note,
                   ].filter(Boolean).join(' · ')}</p>
                   <p className="text-xs text-muted-foreground">
                     {tx.matched_row ? `L${tx.matched_row}` : t('import.plan.existing')} · {tx.matched_description || '—'}

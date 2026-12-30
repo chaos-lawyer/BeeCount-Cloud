@@ -72,12 +72,12 @@ describe('分类明细净额', () => {
       expect(html).toContain(label)
     }
   })
-  it('原币金额保留在主行，另显示分类计入额', () => {
+  it('主行显示退款后的整笔实付，另显示所选分类的净额', () => {
     const html = renderToStaticMarkup(<LocaleProvider dictionaries={dictionaries}>
       <TransactionList items={[tx]} renderMeta={row => <span>Net {forIndex()(row)?.amount}</span>}
         ledgerCurrencyFor={() => 'CNY'} />
     </LocaleProvider>)
-    expect(html).toContain('CNY 100.00')
+    expect(html).toContain('-CNY 90.00')
     expect(html).toContain('Net 70')
   })
 })

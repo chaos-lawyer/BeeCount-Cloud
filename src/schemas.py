@@ -331,6 +331,7 @@ class SyncPullResponse(BaseModel):
     changes: list[SyncChangeOut]
     server_cursor: int
     has_more: bool
+    recent_changes: list[SyncChangeOut] = Field(default_factory=list, max_length=500)
 
 
 class SyncFullResponse(BaseModel):
@@ -577,6 +578,8 @@ class SettlementTotalsOut(BaseModel):
 class ReadTransactionOut(BaseModel):
     settlement_original: SettlementOriginalOut | None = None
     settlement_totals: SettlementTotalsOut | None = None
+    # Ledger-currency excess belongs to each receipt, including members of a display group.
+    settlement_excess_native: float | None = None
     revision: int
     financial_details: FinancialDetails | None = None
     id: str
@@ -590,6 +593,7 @@ class ReadTransactionOut(BaseModel):
     account_name: str | None
     from_account_name: str | None
     to_account_name: str | None
+    to_account_type: str | None = None
     category_id: str | None = None
     account_id: str | None = None
     from_account_id: str | None = None
@@ -734,7 +738,6 @@ class ReadBudgetUsageOut(BaseModel):
 
 
 class WorkspaceTransactionOut(ReadTransactionOut):
-    settlement_excess_native: float | None = None
     # Only the presentation endpoint populates groups. Member rows never nest.
     reimbursement_group: list[ReadTransactionOut] | None = None
 

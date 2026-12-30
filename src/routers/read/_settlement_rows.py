@@ -1,20 +1,21 @@
 """Page reimbursements as display groups without changing the underlying cash rows."""
 
 import base64
+import json
 from collections.abc import Sequence
 from datetime import datetime, timezone
 from itertools import islice
-import json
 from typing import Any
 
 from sqlalchemy import Select, and_, case, func, or_, select, tuple_
 from sqlalchemy.orm import Session
 
-from ...models import Ledger
+from ...models import Ledger, UserAccountProjection
 from ...models import ReadTxProjection as Tx
 from ...read_cache import read_result_cache
 from ...schemas import SettlementOriginalOut, SettlementTotalsOut
 from ...services.financial_details import posted_minor
+from ...services.settlements import settlement_excess_column
 
 Key = tuple[str, str]
 
@@ -46,9 +47,68 @@ def _chunks(values):
         yield chunk
 
 
-def settlement_links(db: Session, rows: Sequence[Tx]):
-    """Resolve both directions, even when the other side is outside this page or date range."""
+def _missing_name(name: str | None) -> bool:
+    return not name or name.strip() in ("", "-", "—")
+
+
+def _account_lookup(
+    db: Session, owner_by_ledger: dict[str, str], rows: Sequence[Tx], originals: dict[Key, str]
+):
+    # 旧导入可能只写了 ID。共享账本按账本所有者查找，不能用登录人或交易创建人。
+    needed = {(owner_by_ledger[lid], sid) for (lid, _), sid in originals.items()}
+    for row in rows:
+        # A historical transfer may already have a name but still need the
+        # current receiving account type for the read-only repayment label.
+        if row.tx_type == "transfer" and row.to_account_sync_id:
+            needed.add((owner_by_ledger[row.ledger_id], row.to_account_sync_id))
+        for sid, name in (
+            (row.account_sync_id, row.account_name),
+            (row.from_account_sync_id, row.from_account_name),
+            (row.to_account_sync_id, row.to_account_name),
+        ):
+            if sid and _missing_name(name):
+                needed.add((owner_by_ledger[row.ledger_id], sid))
+
+    account = UserAccountProjection
+    names: dict[Key, str] = {}
+    types: dict[Key, str | None] = {}
+    for keys in _chunks(needed):
+        query = select(account.user_id, account.sync_id, account.name, account.account_type).where(
+            tuple_(account.user_id, account.sync_id).in_(keys)
+        )
+        for owner, sid, name, kind in db.execute(query):
+            types[owner, sid] = kind
+            if name and not _missing_name(name):
+                names[owner, sid] = name
+
+    def resolve(ledger_id: str, sid: str | None, stored: str | None) -> str | None:
+        if not sid or not _missing_name(stored):
+            return stored
+        return names.get((owner_by_ledger[ledger_id], sid), stored)
+
+    def account_type(ledger_id: str, sid: str | None) -> str | None:
+        return types.get((owner_by_ledger[ledger_id], sid)) if sid else None
+
+    return resolve, account_type
+
+
+def receipt_excess(db: Session, rows: Sequence[Tx]) -> dict[Key, float]:
+    """Use the same ledger-scoped excess as analytics, even for grouped or paged receipts."""
+    receipts = {(r.ledger_id, r.sync_id) for r in rows if r.settlement_origin_id}
+    amounts: dict[Key, float] = {}
+    for keys in _chunks(receipts):
+        query = select(Tx.ledger_id, Tx.sync_id, settlement_excess_column()).where(
+            tuple_(Tx.ledger_id, Tx.sync_id).in_(keys), Tx.settlement_origin_id.is_not(None)
+        )
+        for ledger_id, sync_id, excess in db.execute(query):
+            amounts[ledger_id, sync_id] = excess
+    return amounts
+
+
+def transaction_links(db: Session, rows: Sequence[Tx], owner_by_ledger: dict[str, str]):
+    """Resolve account names and settlements, including originals outside this page."""
     origins: dict[Key, SettlementOriginalOut] = {}
+    missing_original_accounts: dict[Key, str] = {}
     totals: dict[Key, SettlementTotalsOut] = {}
     parents = {(r.ledger_id, r.settlement_origin_id) for r in rows if r.settlement_origin_id}
     for keys in _chunks(parents):
@@ -58,6 +118,7 @@ def settlement_links(db: Session, rows: Sequence[Tx]):
             Tx.amount,
             Tx.happened_at,
             Tx.category_name,
+            Tx.account_sync_id,
             Tx.account_name,
             Tx.note,
             Tx.currency_code,
@@ -68,6 +129,8 @@ def settlement_links(db: Session, rows: Sequence[Tx]):
             )
         ):
             dt = tx.happened_at
+            if tx.account_sync_id and _missing_name(tx.account_name):
+                missing_original_accounts[tx.ledger_id, tx.sync_id] = tx.account_sync_id
             origins[tx.ledger_id, tx.sync_id] = SettlementOriginalOut(
                 id=tx.sync_id,
                 amount=tx.amount,
@@ -95,7 +158,11 @@ def settlement_links(db: Session, rows: Sequence[Tx]):
                 summary.refund_minor += posted_minor(amount)
             elif kind == "reimbursement_receipt":
                 summary.reimbursement_minor += posted_minor(amount)
-    return origins, totals
+    account_name, account_type = _account_lookup(db, owner_by_ledger, rows, missing_original_accounts)
+    for key, sid in missing_original_accounts.items():
+        origin = origins[key]
+        origin.account_name = account_name(key[0], sid, origin.account_name)
+    return origins, totals, account_name, account_type
 
 
 def _members(db: Session, query: Select):

@@ -107,6 +107,28 @@ describe('日历净额和交易笔数', () => {
     expect(header(offset)).not.toContain('+CNY')
   })
 
+  it('日历保留报表净额，只在当日明细完整后补充原币待报销和到账，隐藏时不泄露金额', () => {
+    const bucket = aggregateByDay([{ ...empty, expense: 127.2, tx_count: 3 }]).get(dateKey)!
+    const advance = { ...row, amount: 23.6, settlement_totals: { refund_minor: 300, reimbursement_minor: 700 },
+      financial_details: { reimbursable: true, discount_minor: 0, fee_minor: 0, fee_mode: 'added' as const } }
+    const received = { ...row, tx_type: 'income' as const, id: 'paid', amount: 7, exclude_from_stats: true,
+      financial_details: { ...advance.financial_details, reimbursable: false,
+        settlement_kind: 'reimbursement_receipt' as const, original_transaction_id: row.id } }
+    const rows = [advance, received]
+    const html = header(bucket, rows)
+    expect(html).toContain('−CNY 127.20')
+    expect(html).toMatch(/Pending reimbursements \$<span[^>]*>13\.60/)
+    expect(html).toMatch(/Reimbursement \$<span[^>]*>7\.00/)
+    expect(header(bucket, rows, false)).not.toContain('Pending reimbursements')
+    const hidden = render(<>
+      <DayDetailHeader dateKey={dateKey} bucket={bucket} currency="CNY" rows={rows} ready hideAmounts />
+      <DayTxList txs={rows} loading={false} currency="CNY" hideAmounts />
+      <DayCell dateKey={dateKey} bucket={bucket} inFocusedMonth isToday hideAmounts
+        isSelected monthMaxAbsNet={200} currency="CNY" onSelect={vi.fn()} />
+    </>)
+    expect(hidden).not.toMatch(/127\.2|23\.60|13\.60|7\.00|#205da1|#6443a0/)
+  })
+
   it('只含未折算交易时不展示假零，有部分折算时显式解释净额范围', () => {
     const pending = { ...empty, tx_count: 1, pending_conversion_count: 1 }
     const all = aggregateByDay([pending]).get(dateKey)!

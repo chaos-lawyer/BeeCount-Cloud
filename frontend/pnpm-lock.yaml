@@ -134,6 +134,9 @@ importers:
       country-flag-icons:
         specifier: ^1.5.13
         version: 1.6.20
+      decimal.js-light:
+        specifier: ^2.5.1
+        version: 2.5.1
       framer-motion:
         specifier: ^12.38.0
         version: 12.38.0(react-dom@18.3.1(react@18.3.1))(react@18.3.1)

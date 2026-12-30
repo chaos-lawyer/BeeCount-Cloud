@@ -4,7 +4,7 @@ import { useT } from '@beecount/ui'
 
 import { Amount } from './Amount'
 import { TransactionAccount, transactionAmountClass } from './TransactionPresentation'
-import { reimbursementAmount } from '../lib/transactionSettlements'
+import { transactionListAmounts } from '../lib/transactionSettlements'
 
 interface Props {
   row: ReadTransaction
@@ -24,9 +24,7 @@ export function ReimbursementGroupRow({ row, hideAmounts, compact, showLedger, t
   const color = transactionAmountClass(row, hideAmounts)
   const first = members[0]
   const converted = ledgerCurrency && first.currency_code && first.currency_code !== ledgerCurrency
-  const nativeTotal = converted && members.every(r => r.native_amount != null)
-    ? members.reduce((sum, r) => sum + Math.round(r.native_amount! * 100), 0) / 100
-    : null
+  const { amount, nativeAmount } = transactionListAmounts(row)
   return (
     <div onClick={onOpen}
       className={'flex w-full items-center gap-2.5 py-2.5 text-left transition-colors hover:bg-accent/30 ' +
@@ -47,12 +45,12 @@ export function ReimbursementGroupRow({ row, hideAmounts, compact, showLedger, t
       </span>
       <span className="flex min-w-0 max-w-[50%] flex-col items-end gap-1 break-words text-right tabular-nums">
         <span className={color}>
-          {hideAmounts ? '••••••' : <Amount value={reimbursementAmount(members)} currency={first.currency_code}
+          {hideAmounts ? '••••••' : <Amount value={amount} currency={first.currency_code}
             showCurrency={!!first.currency_code} compact={false} bold size={compact ? 'md' : 'lg'} tone="inherit" />}
         </span>
         <TransactionAccount row={row} compact={compact} />
         {!hideAmounts && converted && <span className="text-xs text-muted-foreground">
-          {nativeTotal == null ? t('transactions.unconverted') : `≈ ${ledgerCurrency} ${nativeTotal.toFixed(2)}`}
+          {nativeAmount == null ? t('transactions.unconverted') : `≈ ${ledgerCurrency} ${nativeAmount.toFixed(2)}`}
         </span>}
       </span>
     </div>

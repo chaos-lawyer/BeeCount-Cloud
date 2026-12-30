@@ -5,6 +5,8 @@ import { categoryPickerGroups } from './lib/categoryHierarchy'
 
 export type TxForm = {
   financial_details?: FinancialDetails | null
+  /** 新建退款或报销时，金额输入框留空即采用此提示金额。仅用于当前草稿。 */
+  settlementDefaultMinor?: number
   editingId: string | null
   editingOwnerUserId: string
   editingLedgerId?: string
@@ -16,6 +18,8 @@ export type TxForm = {
   category_id?: string
   category_name: string
   category_kind: 'expense' | 'income' | 'transfer'
+  /** 区分分类推荐与主动选卡（包含主动选择不设账户）。 */
+  accountSource?: 'category' | 'manual'
   account_id?: string
   account_name: string
   from_account_id?: string
@@ -53,16 +57,22 @@ export function financialInputAmount(tx: ReadTransaction): string {
 }
 
 export function financialAmounts(form: TxForm): { amount: number; debit: number; details: FinancialDetails | null } | null {
-  const amount = Number(form.amount)
-  if (!Number.isFinite(amount) || amount <= 0) return null
-  const details = form.financial_details
+  let details = form.financial_details
+  if (details?.is_repayment != null && (form.tx_type !== 'transfer' || details.debt_kind)) {
+    details = { ...details }
+    delete details.is_repayment
+  }
   if (form.tx_type === 'income' && details?.settlement_kind) {
-    const minor = Math.round(amount * 100)
+    if (form.amount !== '' && !/^\d+(?:[.,]\d{1,2})?$/.test(form.amount)) return null
+    const minor = !form.editingId && form.amount === '' ? form.settlementDefaultMinor ?? 0
+      : Math.round(Number(form.amount.replace(',', '.')) * 100)
     return Number.isSafeInteger(minor) && minor > 0
       ? { amount: minor / 100, debit: 0, details } : null
   }
+  const amount = Number(form.amount)
+  if (!Number.isFinite(amount) || amount <= 0) return null
   const allocation = details?.splits || details?.shares || details?.payer
-  if (!details || !(allocation || details.reimbursable || details.discount_minor || details.fee_minor || details.debt_kind)) {
+  if (!details || !(allocation || details.reimbursable || details.discount_minor || details.fee_minor || details.debt_kind || details.is_repayment != null)) {
     return { amount, debit: amount, details: null }
   }
   const minor = Math.round(amount * 100)

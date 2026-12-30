@@ -7,7 +7,7 @@ import {
 } from '@beecount/api-client'
 import { useAuth } from '../../context/AuthContext'
 
-import { bindingKey, canCreate, candidateAccess, errorKey, linkDraft, minor, noteOf, onlyNote, restricted } from './reviewModel'
+import { bindingKey, canCreate, candidateAccess, errorKey, linkDraft, minor, noteOf, onlyNote, restricted, sameStatementDay } from './reviewModel'
 import { Hint, LineInfo, Modal, NoteDiff, TxInfo } from './Shared'
 import type { ModalProps } from './Dialogs'
 
@@ -84,7 +84,7 @@ export function DecisionDialog({ data, line, submit, initial, initialDate, ...mo
   const [choice, choose] = useState<Choice>(line.duplicate_order ? 'ignore' : initial)
   const [tx, chooseTx] = useState<StatementTx | undefined>(() => {
     const candidate = line.candidates[0]
-    return line.candidates.length === 1 && !restricted(candidate) &&
+    return line.match !== 'multiple' && line.candidates.length === 1 && sameStatementDay(line, candidate) && !restricted(candidate) &&
       candidateAccess(data, line, candidate) !== 'view' ? candidate : undefined
   })
   const [original, chooseOriginal] = useState<StatementTx>()

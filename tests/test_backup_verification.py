@@ -94,7 +94,7 @@ def test_explicitly_omitted_attachments_are_not_reported_as_verified(tmp_path):
 def test_backup_keeps_finance_receipts_but_drops_operational_audit_logs(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path}/source.db")
     retained = ["web_import_csv", "web_import_csv_undo", "reconciliation_close",
-                "credit_statement_allocation", "reconciliation_commit"]
+                "credit_statement_allocation", "credit_statement_confirmation", "reconciliation_commit"]
     with engine.begin() as conn:
         conn.exec_driver_sql("CREATE TABLE audit_logs (action TEXT)")
         for name in [*retained, "login", "backup_remote"]:

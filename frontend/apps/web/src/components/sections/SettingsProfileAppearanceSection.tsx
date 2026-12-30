@@ -1,4 +1,3 @@
-import { useHideRecordingTags } from '@beecount/web-features'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Camera,
@@ -42,7 +41,7 @@ import {
 } from '@beecount/ui'
 
 import { patchProfileMe, uploadProfileAvatar } from '@beecount/api-client'
-import { CurrencySelectorTrigger } from '@beecount/web-features'
+import { CurrencySelectorTrigger, useHideRecordingTags, usePreferCategoryAccount } from '@beecount/web-features'
 
 import { useNavigationPreferences } from '../../layout/NavigationPreferences'
 import { useAuth } from '../../context/AuthContext'
@@ -206,6 +205,7 @@ export function SettingsProfileAppearanceSection() {
   const compactAmount = appearance.compact_amount ?? false
   const showTransactionTime = appearance.show_transaction_time ?? false
   const [hideRecordingTags, setHideRecordingTags] = useHideRecordingTags()
+  const [preferCategoryAccount, setPreferCategoryAccount] = usePreferCategoryAccount()
   // 动态皮肤默认播放动效;关掉后 mobile 那边皮肤停在静态帧(省电)
   const skinAnimation = appearance.skin_animation ?? true
   const noteDisplayMode = appearance.note_display_mode ?? 'category'
@@ -627,6 +627,19 @@ export function SettingsProfileAppearanceSection() {
               </button>
             </div>
           </div>
+
+          <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-border/60 bg-muted/20 px-4 py-3">
+            <span>
+              <span className="block text-sm font-medium">{t('recording.preferCategoryAccount')}</span>
+              <span id="prefer-category-account-hint" className="block text-xs text-muted-foreground">
+                {t('recording.preferCategoryAccount.hint')}
+              </span>
+            </span>
+            <input type="checkbox" role="switch" checked={preferCategoryAccount}
+              aria-label={t('recording.preferCategoryAccount')}
+              aria-describedby="prefer-category-account-hint"
+              onChange={(event) => setPreferCategoryAccount(event.target.checked)} />
+          </label>
 
           {/* 主币种(本位币)—— 资产折算目标,与 mobile prefs baseCurrency 同步。
               空值时占位显示「未设置」;旧值不在内置列表会被 currencyOptions 补上。 */}

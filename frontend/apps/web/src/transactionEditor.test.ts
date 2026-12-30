@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ReadAccount, ReadTransaction } from '@beecount/api-client'
 import { defaultFinancialDetails, financialAmounts, transactionEditDraft, transactionLinks, txDefaults } from '@beecount/web-features'
 import {
-  copyTransactionDraft, sameTransferAccount, swapTransferAccounts, switchTransactionMode, type TransactionModeMemory,
+  copyTransactionDraft, nextTransactionDraft, sameTransferAccount, setTransferDestination, transferRepayment, transactionAmounts, swapTransferAccounts, switchTransactionMode, type TransactionModeMemory,
 } from '../../../packages/web-features/src/lib/transactionEditor'
 
 const account = (id: string, name: string): ReadAccount => ({
@@ -140,5 +140,57 @@ describe('交易页的复制操作', () => {
       expect(copyTransactionDraft({ ...expense, financial_details: { ...defaultFinancialDetails, ...link } })).toBeNull()
     }
     expect(copyTransactionDraft({ ...expense, reimbursement_group: [{ ...expense, ledger_id: 'trip', ledger_name: 'Trip', created_by_user_id: null, created_by_email: null }] })).toBeNull()
+  })
+})
+
+describe('转账的还款标记', () => {
+  const bank = account('bank', '银行卡')
+  const credit = { ...account('credit', '信用卡'), account_type: 'credit_card' }
+  const otherCard = { ...account('other', '另一张卡'), account_type: 'credit_card' }
+  const accounts = [bank, credit, otherCard]
+  const form = { ...txDefaults(), tx_type: 'transfer' as const, amount: '100',
+    from_account_id: bank.id, from_account_name: bank.name, to_account_id: credit.id, to_account_name: credit.name }
+  const ordinary = { ...form, financial_details: { ...defaultFinancialDetails, is_repayment: false } }
+
+  it('按目标账户类型默认，未知 ID 不按同名账户推断', () => {
+    expect(transactionAmounts(form, accounts)?.details?.is_repayment).toBe(true)
+    expect(transactionAmounts(swapTransferAccounts(form), accounts)?.details?.is_repayment).toBe(false)
+    expect(transactionAmounts({ ...form, to_account_id: 'missing' }, accounts)?.details).toBeNull()
+    expect(transferRepayment({ ...form, to_account_id: undefined }, accounts)).toBe(true)
+    expect(transferRepayment({ ...form, to_account_id: undefined }, [...accounts, { ...credit, id: 'dup' }])).toBeUndefined()
+  })
+
+  it('同目标选卡保留手动选择，更换、对调或切换模式带入新目标后重置', () => {
+    expect(transactionAmounts(setTransferDestination(ordinary, { ...credit, name: '改名' }), accounts)?.details?.is_repayment).toBe(false)
+    expect(transferRepayment(setTransferDestination(ordinary, otherCard), accounts)).toBe(true)
+    const manual = { ...swapTransferAccounts(form), financial_details: { ...defaultFinancialDetails, is_repayment: true } }
+    expect(transactionAmounts(manual, accounts)?.details?.is_repayment).toBe(true)
+    expect(transferRepayment(swapTransferAccounts({ ...form, financial_details: manual.financial_details }), accounts)).toBe(false)
+    const memory: TransactionModeMemory = {}
+    const income = switchTransactionMode(ordinary, 'income', memory)
+    expect(income.financial_details).toBeNull()
+    expect(transferRepayment(switchTransactionMode(income, 'transfer', memory), accounts)).toBe(false)
+    const changed = { ...income, account_id: otherCard.id, account_name: otherCard.name }
+    expect(transferRepayment(switchTransactionMode(changed, 'transfer', memory), accounts)).toBe(true)
+  })
+
+  it.each([true, false])('编辑、复制和再记保留 %s，手续费和优惠照常计算', (is_repayment) => {
+    const tx = { ...expense, tx_type: 'transfer' as const, amount: 98, to_account_id: credit.id,
+      to_account_name: credit.name, to_account_type: credit.account_type,
+      financial_details: { ...defaultFinancialDetails, is_repayment, fee_mode: 'deducted' as const,
+        fee_minor: 200, discount_minor: 50 } }
+    for (const draft of [transactionEditDraft(tx), copyTransactionDraft(tx)!]) {
+      expect(draft.amount).toBe('100.00')
+      expect(transactionAmounts(draft, accounts)).toMatchObject({ amount: 98, debit: 99.5, details: { is_repayment } })
+      expect(nextTransactionDraft(draft).financial_details).toEqual({ ...defaultFinancialDetails, is_repayment })
+    }
+  })
+
+  it('借贷本金不能同时提交还款标记，旧信用卡转账在加载账户前也有默认值', () => {
+    const debt = { ...form, financial_details: { ...defaultFinancialDetails, is_repayment: true, debt_kind: 'repay' as const } }
+    expect(transferRepayment(debt, accounts)).toBeUndefined()
+    expect(transactionAmounts(debt, accounts)?.details).toEqual({ ...defaultFinancialDetails, debt_kind: 'repay' })
+    const old = transactionEditDraft({ ...expense, tx_type: 'transfer', to_account_type: 'credit_card', financial_details: null })
+    expect(transferRepayment(old, [])).toBe(true)
   })
 })

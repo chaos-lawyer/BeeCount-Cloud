@@ -4,13 +4,12 @@ import json
 from collections.abc import Sequence
 from typing import Any
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...models import Ledger, ReadTxProjection
 from ...schemas import WorkspaceTransactionOut
 from ._category_hierarchy import load_owner_hierarchies
-from ._settlement_rows import settlement_links
+from ._settlement_rows import receipt_excess, transaction_links
 from ._shared import _tags_list, _to_utc, _user_info_map
 
 
@@ -23,7 +22,6 @@ def workspace_transaction_items(
     owner_map: dict[str, tuple[str, str | None]],
 ) -> list[WorkspaceTransactionOut]:
     """Build the same ungrouped rows for the workspace and local replica."""
-    ledger_internal_ids = [ledger.id for ledger in ledgers]
     # §7 共享账本:per-tx 创建者/编辑者头像 + name 用。从 projection 收集
     # 所有出现过的 user_id,一次查 User + UserProfile,O(N) → O(distinct users)。
     # 必须放 rows 之后(原 commit 顺序错了导致 UnboundLocalError)。
@@ -52,23 +50,8 @@ def workspace_transaction_items(
     }
     category_hierarchies = load_owner_hierarchies(db, missing_category_owners)
 
-    origins, settlement_totals = settlement_links(db, rows)
-    receipt_ids = {row.sync_id for row in rows if row.settlement_origin_id}
-    excess_by_id = {}
-    if receipt_ids:
-        from ...services.settlements import settlement_excess_column
-
-        tx = ReadTxProjection
-        excess_by_id = {
-            (lid, sid): amount
-            for lid, sid, amount in db.execute(
-                select(tx.ledger_id, tx.sync_id, settlement_excess_column()).where(
-                    tx.ledger_id.in_(ledger_internal_ids),
-                    tx.sync_id.in_(receipt_ids),
-                    tx.settlement_origin_id.is_not(None),
-                )
-            )
-        }
+    origins, settlement_totals, account_name, account_type = transaction_links(db, rows, owner_by_ledger)
+    excess_by_id = receipt_excess(db, rows)
     out_items: list[WorkspaceTransactionOut] = []
     for row in rows:
         led_ext_id, led_name = ledger_meta.get(row.ledger_id, ("", ""))
@@ -115,9 +98,10 @@ def workspace_transaction_items(
                 note=row.note,
                 category_name=row.category_name or (category.name if category else None),
                 category_kind=row.category_kind or (category.kind if category else None),
-                account_name=row.account_name,
-                from_account_name=row.from_account_name,
-                to_account_name=row.to_account_name,
+                account_name=account_name(row.ledger_id, row.account_sync_id, row.account_name),
+                from_account_name=account_name(row.ledger_id, row.from_account_sync_id, row.from_account_name),
+                to_account_name=account_name(row.ledger_id, row.to_account_sync_id, row.to_account_name),
+                to_account_type=account_type(row.ledger_id, row.to_account_sync_id),
                 category_id=row.category_sync_id,
                 account_id=row.account_sync_id,
                 from_account_id=row.from_account_sync_id,

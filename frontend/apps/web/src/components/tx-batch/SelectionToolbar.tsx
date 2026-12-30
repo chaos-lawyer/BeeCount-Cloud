@@ -69,7 +69,7 @@ export function SelectionToolbar({
             : t('txBatch.selectAllVisible')}
         </Button>
         {onReimburse && <Button size="sm" className="h-8" onClick={onReimburse} disabled={noneSelected || saving}>
-          {t('batchReimbursement.title')}
+          {t('claimSheet.title')}
         </Button>}
         <Button size="sm" variant="outline" className="h-7" onClick={onEdit} disabled={noneSelected || saving}>
           {t('txBatch.edit')}

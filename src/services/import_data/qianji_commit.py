@@ -47,7 +47,7 @@ def apply_qianji_ledger(
         if not row.get("parentSyncId") and not row.get("parentName")
     }
 
-    def account_id(source_id: int | None) -> str:
+    def resolve_account(source_id: int | None) -> dict:
         nonlocal snapshot
         name = f"钱迹账户-{source_id}" if source_id is not None else "钱迹迁移清算"
         key = name.casefold()
@@ -58,13 +58,14 @@ def apply_qianji_ledger(
                 raise QianJiTargetConflict(f"account cannot be matched: {name}")
             if source_id is None and not account.get("excludeFromTotal"):
                 raise QianJiTargetConflict(f"clearing account name already in use: {name}")
-            return account["syncId"]
-        snapshot, sync_id = create_account(snapshot, {
+            return account
+        snapshot, _ = create_account(snapshot, {
             **actor, "name": name, "currency": "CNY", "account_type": "other",
             "hidden": source_id is None, "exclude_from_total": source_id is None,
         })
-        accounts[key].append(snapshot["accounts"][-1])
-        return sync_id
+        account = snapshot["accounts"][-1]
+        accounts[key].append(account)
+        return account
 
     new = Counter()
     for entry in sorted(plan, key=lambda item: item.settlement is not None):
@@ -86,10 +87,12 @@ def apply_qianji_ledger(
             }
             financial = {}
             if source.kind in {"Transfer", "Repayment", "Lent Out", "Debt", "Collection"}:
+                sender = resolve_account(entry.debit_account)
+                recipient = resolve_account(entry.credit_account)
                 payload.update(
                     tx_type="transfer", amount=entry.credit / 100,
-                    from_account_id=account_id(entry.debit_account),
-                    to_account_id=account_id(entry.credit_account),
+                    from_account_id=sender["syncId"], from_account_name=sender["name"],
+                    to_account_id=recipient["syncId"], to_account_name=recipient["name"],
                 )
                 financial.update(
                     fee_minor=source.fee, discount_minor=source.discount,
@@ -99,9 +102,10 @@ def apply_qianji_ledger(
             else:
                 expense = source.kind in {"Spend", "Reimburse"}
                 kind = "expense" if expense else "income"
+                account = resolve_account(entry.debit_account if expense else entry.credit_account)
                 payload.update(
                     tx_type=kind, amount=(entry.debit if expense else entry.credit) / 100,
-                    account_id=account_id(entry.debit_account if expense else entry.credit_account),
+                    account_id=account["syncId"], account_name=account["name"],
                 )
                 if expense:
                     financial.update(

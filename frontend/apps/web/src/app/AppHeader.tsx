@@ -14,6 +14,7 @@ import { useLedgers } from '../context/LedgersContext'
 import { parseRoute, routePath } from '../state/router'
 import { LedgerSwitcher } from '../layout/LedgerSwitcher'
 import { PrimaryNavigation } from '../layout/PrimaryNavigation'
+import { pageKey } from '../lib/pageShortcuts'
 import { dispatchOpenNewTx } from '../lib/txDialogEvents'
 
 // CommandPalette + AnnualReportLauncher 都不在首屏关键路径,只在用户主动
@@ -36,9 +37,21 @@ export function AppHeader({ onOpenLogs, onOpenAbout }: Props) {
   const [annualReportOpen, setAnnualReportOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
 
-  // Cmd+K (Mac) / Ctrl+K (其他) 打开命令面板
+  const currentSection: AppSection = useMemo(() => {
+    const parsed = parseRoute(location.pathname)
+    return parsed.kind === 'app' ? parsed.section : 'transactions'
+  }, [location.pathname])
+
+  const canRecord = ledgers.some(ledger => ledger.role === 'owner' || ledger.role === 'editor')
+  // Calendar handles N itself to preserve the highlighted day.
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.repeat || e.isComposing || e.keyCode === 229) return
+      if (canRecord && currentSection !== 'calendar' && !paletteOpen && pageKey(e, 'n')) {
+        e.preventDefault()
+        dispatchOpenNewTx()
+        return
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         setPaletteOpen((v) => !v)
@@ -50,12 +63,7 @@ export function AppHeader({ onOpenLogs, onOpenAbout }: Props) {
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [paletteOpen])
-
-  const currentSection: AppSection = useMemo(() => {
-    const parsed = parseRoute(location.pathname)
-    return parsed.kind === 'app' ? parsed.section : 'transactions'
-  }, [location.pathname])
+  }, [paletteOpen, canRecord, currentSection])
 
   const avatarMenuItems = NAV_GROUPS.find(group => group.key === 'settings')?.items ?? []
   const [scrolled, setScrolled] = useState(false)
@@ -148,8 +156,8 @@ export function AppHeader({ onOpenLogs, onOpenAbout }: Props) {
             </Link>
             <LocalSyncStatus />
             <NotificationCenter />
-            {ledgers.some(ledger => ledger.role === 'owner' || ledger.role === 'editor') && (
-              <button type="button" aria-label={t('cmdk.action.newTransaction')} title={t('cmdk.action.newTransaction')}
+            {canRecord && (
+              <button type="button" aria-label={t('cmdk.action.newTransaction')} title={t('cmdk.action.newTransaction') + ' (N)'} aria-keyshortcuts="N"
                 onClick={() => dispatchOpenNewTx()}
                 className="inline-flex size-8 shrink-0 items-center justify-center gap-1.5 rounded-[10px] bg-primary text-sm font-semibold text-primary-foreground hover:brightness-95 sm:mx-1 sm:h-9 sm:w-auto sm:px-3">
                 <Plus size={18} aria-hidden /><span className="hidden sm:inline">{t('accounts.button.record')}</span>

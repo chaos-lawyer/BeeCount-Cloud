@@ -1,6 +1,7 @@
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, type ReadLedger, type TransactionBody, type WriteCommitMeta } from '@beecount/api-client'
+import { ApiError, type ReadLedger, type TransactionBody, type WorkspaceTransactionPage, type WriteCommitMeta } from '@beecount/api-client'
+import { LocalDataView } from './data'
 import { Replica } from './db'
 import { pullLedger, type Page } from './feed'
 import { enqueue, overlay, sendOperation } from './outbox'
@@ -45,6 +46,75 @@ afterEach(() => {
 })
 
 describe('IndexedDB 流水副本', () => {
+  it('旧副本按账户 ID 补全待报销和转账名称，保留历史名称、原始记录和游标', async () => {
+    await db.put('ledgers', [ledger])
+    await db.put('/read/workspace/accounts?limit=5000', { value: [
+      { id: 'bank', name: '工行卡', created_by_user_id: uid },
+      { id: 'cash', name: '现金', created_by_user_id: uid },
+    ] })
+    const pending = projectTransaction(ledger, uid, 'expense', {
+      ...body, account_id: 'bank', amount: 8.6,
+      financial_details: { fee_minor: 0, fee_mode: 'added', discount_minor: 0, reimbursable: true },
+    })
+    const transfer = projectTransaction(ledger, uid, 'transfer', {
+      ...body, tx_type: 'transfer', from_account_id: 'bank', to_account_id: 'cash',
+    })
+    await db.apply('book', checkpoint, true, [
+      pending, transfer, { ...transfer, id: 'partial', from_account_name: '历史名称', to_account_name: '-' },
+    ], [])
+    const view = new LocalDataView(db, uid)
+    expect(await view.query('/read/ledgers/book/transactions?reimbursement=pending')).toEqual([
+      expect.objectContaining({ id: 'expense', account_name: '工行卡' }),
+    ])
+    const page = await view.query('/read/workspace/transactions?account_name=现金') as WorkspaceTransactionPage
+    expect(page.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'transfer', from_account_name: '工行卡', to_account_name: '现金' }),
+      expect.objectContaining({ id: 'partial', from_account_name: '历史名称', to_account_name: '现金' }),
+    ]))
+    expect(await db.row('book', 'expense')).toEqual(pending)
+    expect(await db.checkpoint('book')).toEqual(checkpoint)
+  })
+
+  it('已带名称的历史转账按本账本字典补入转入类型，不写回原副本或跨账本猜测', async () => {
+    const shared: ReadLedger = { ...other, role: 'editor', is_shared: true }
+    await db.put('ledgers', [ledger, shared])
+    await db.put('/read/workspace/accounts?limit=5000', {
+      value: [{ id: 'card', name: '卡', account_type: 'credit_card', created_by_user_id: uid }],
+    })
+    const transfer = projectTransaction(ledger, uid, 't', { ...body, tx_type: 'transfer',
+      from_account_id: 'bank', from_account_name: '转出', to_account_id: 'card', to_account_name: '转入' })
+    await db.apply('book', checkpoint, true, [transfer], [])
+    await db.apply('other', checkpoint, true, [{ ...transfer, ledger_id: 'other' }], [])
+    const view = new LocalDataView(db, uid)
+    const page = await view.query('/read/workspace/transactions') as WorkspaceTransactionPage
+    expect(page.items.find(item => item.ledger_id === 'book')?.to_account_type).toBe('credit_card')
+    expect(page.items.find(item => item.ledger_id === 'other')?.to_account_type).toBeUndefined()
+    expect(await db.row('book', 't')).toEqual(transfer)
+    const projected = projectTransaction(ledger, uid, 't', { to_account_id: 'other' },
+      { ...transfer, to_account_type: 'credit_card' })
+    expect(projected.to_account_type).toBeUndefined()
+  })
+
+  it('同一账户 ID 按账本归属解析，缺少共享资源时不套用本人的账户', async () => {
+    const shared: ReadLedger = { ...other, role: 'editor', is_shared: true }
+    await db.put('ledgers', [ledger, shared])
+    await db.put('/read/workspace/accounts?ledger_id=book&limit=5000', {
+      value: [{ id: 'bank', name: '个人卡', created_by_user_id: uid }],
+    })
+    await db.apply('book', checkpoint, true, [{ ...original, account_id: 'bank' }], [])
+    await db.apply('other', checkpoint, true, [{ ...original, ledger_id: 'other', account_id: 'bank' }], [])
+    const view = new LocalDataView(db, uid)
+    const read = async () => {
+      const page = await view.query('/read/workspace/transactions') as WorkspaceTransactionPage
+      return Object.fromEntries(page.items.map(row => [row.ledger_id, row.account_name]))
+    }
+    expect(await read()).toEqual({ book: '个人卡', other: null })
+    await db.put('/ledgers/other/shared-resources', {
+      value: { owner_user_id: 'someone', accounts: [{ sync_id: 'bank', name: '公用卡' }] },
+    })
+    expect(await read()).toEqual({ book: '个人卡', other: '公用卡' })
+  })
+
   it('重开保持游标、流水、账本和队列，其他用户及服务器完全隔离', async () => {
     await db.put('ledgers', [ledger])
     await db.apply('book', checkpoint, true, [original], [])

@@ -1,4 +1,6 @@
-import type { CreditAllocation, CreditBillingDayRule, ReadTransaction } from '@beecount/api-client'
+import type { CreditAllocation, CreditBillingDayRule, CreditStatementDecision, ReadTransaction } from '@beecount/api-client'
+
+import { isRepayment } from './transactionRepayment'
 
 export type { CreditBillingDayRule }
 
@@ -47,9 +49,12 @@ export type CreditCardStatement = {
   cycleExpense: number
   /** 本期退款（`tx_type === 'income'`）。 */
   refund: number
-  /** 周期内还款（`tx_type === 'transfer'` 且转入方为本卡、转出方非本卡）。 */
+  /** 本期转入本卡的还款，不含普通转账和借贷本金。 */
   repayment: number
-  /** 本期应还 = max(0, 上期结转 + 本期消费 − 本期退款 − 周期内还款)。 */
+  /** 原始流水估算。录入实际金额后仍保留，供明细核对和恢复。 */
+  estimatedDue: number
+  decision?: CreditStatementDecision
+  /** 本期出账金额，未录入时使用流水估算。 */
   statementDue: number
   /** 出账日之后截至今日末的新增未出账消费（含取现/转出），作辅助参考。 */
   unbilledExpense: number
@@ -88,24 +93,23 @@ export function creditStatementDate(date: Date) {
   return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
 }
 
-function paymentBreakdown(due: number, payments: StatementPayment[]) {
+function paymentBreakdown(due: number, payments: StatementPayment[], confirmedPaid = false) {
   const assigned = payments.reduce((sum, item) => sum + item.assignedMinor, 0)
   const billed = Math.round(due * 100)
   return {
     payments,
     appliedPayment: Math.min(billed, assigned) / 100,
-    remainingDue: Math.max(0, billed - assigned) / 100,
+    remainingDue: confirmedPaid ? 0 : Math.max(0, billed - assigned) / 100,
     excessPayment: Math.max(0, assigned - billed) / 100,
-    isPaidOff: assigned >= billed,
+    isPaidOff: confirmedPaid || assigned >= billed,
   }
 }
 
 function payment(tx: CreditCardTxInput, entry?: CreditAllocation): StatementPayment {
   const stale = entry?.amount_minor != null && entry.revision !== tx.revision
   const manual = entry?.amount_minor != null && !stale
-  // A transfer into the card is an estimated repayment. A refund or
-  // other income needs explicit assignment to this particular statement.
-  const automatic = tx.tx_type === 'transfer' ? Math.round(tx.amount * 100) : 0
+  // Only eligible repayments and manually assignable income reach this list.
+  const automatic = isRepayment(tx, 'credit_card') ? Math.round(tx.amount * 100) : 0
   return {
     tx, assignedMinor: manual ? entry.amount_minor! : automatic,
     version: entry?.version ?? 0, manual, stale,
@@ -119,7 +123,17 @@ export function applyCreditAllocations(statement: CreditCardStatement, entries: 
     entry.account_id === statement.accountSyncId && entry.statement_date === date && entry.rule === statement.rule,
   ).map(entry => [key(entry.ledger_id, entry.tx_id), entry]))
   const payments = statement.payments.map(({ tx }) => payment(tx, map.get(key(tx.ledger_id, tx.id))))
-  return { ...statement, ...paymentBreakdown(statement.statementDue, payments) }
+  return { ...statement, ...paymentBreakdown(statement.statementDue, payments, statement.decision?.confirmed_paid) }
+}
+
+/** 只有本卡、本出账日、同归属规则的确认适用。银行候选须经用户采用才影响金额。 */
+export function applyCreditStatementDecision(statement: CreditCardStatement, entries: CreditStatementDecision[]): CreditCardStatement {
+  const date = creditStatementDate(statement.cycle.statementDate)
+  const decision = entries.find(entry =>
+    entry.account_id === statement.accountSyncId && entry.statement_date === date && entry.rule === statement.rule,
+  )
+  const statementDue = decision?.amount_minor == null ? statement.estimatedDue : decision.amount_minor / 100
+  return { ...statement, decision, statementDue, ...paymentBreakdown(statementDue, statement.payments, decision?.confirmed_paid) }
 }
 
 const EPSILON = 1e-9
@@ -299,6 +313,7 @@ function buildStatementObject(params: {
     cycleExpense,
     refund: cleanZero(params.refund),
     repayment: cleanZero(params.repayment),
+    estimatedDue: statementDue,
     statementDue,
     unbilledExpense: cleanZero(params.unbilledExpense),
     ...paymentBreakdown(statementDue, params.payments),
@@ -363,13 +378,13 @@ export function computeCreditCardStatementFromRows(params: {
         if (tx.tx_type === 'expense') normalExpense += tx.amount
         else if (tx.tx_type === 'transfer') cashOutExpense += debit(tx)
         else if (tx.tx_type === 'income') refund += tx.amount
-      } else if (isTo && tx.tx_type === 'transfer') {
+      } else if (isTo && isRepayment(tx, 'credit_card')) {
         repayment += tx.amount
       }
     } else if (atMs < todayEndMs) {
       if (isFrom && (tx.tx_type === 'expense' || tx.tx_type === 'transfer')) {
         unbilledExpense += debit(tx)
-      } else if (atMs <= now.getTime() && (isTo || tx.tx_type === 'income')) {
+      } else if (atMs <= now.getTime() && (tx.tx_type === 'income' || (isTo && isRepayment(tx, 'credit_card')))) {
         payments.push(payment(tx))
       }
     }
@@ -408,6 +423,8 @@ export function computeCreditCardStatementFromBalanceAndRecentRows(params: {
   paymentDueDay?: number | null
   rule?: CreditBillingDayRule | null
   transactionsSinceCycleStart: Iterable<CreditCardTxInput>
+  /** 详情页允许没有历史流水的卡录入真实账单。 */
+  allowEmpty?: boolean
   now?: Date
   truncated?: boolean
 }): CreditCardStatement | null {
@@ -466,13 +483,13 @@ export function computeCreditCardStatementFromBalanceAndRecentRows(params: {
         if (tx.tx_type === 'expense') normalExpense += tx.amount
         else if (tx.tx_type === 'transfer') cashOutExpense += debit(tx)
         else if (tx.tx_type === 'income') refund += tx.amount
-      } else if (isTo && tx.tx_type === 'transfer') {
+      } else if (isTo && isRepayment(tx, 'credit_card')) {
         repayment += tx.amount
       }
     } else if (atMs < todayEndMs) {
       if (isFrom && (tx.tx_type === 'expense' || tx.tx_type === 'transfer')) {
         unbilledExpense += debit(tx)
-      } else if (atMs <= now.getTime() && (isTo || tx.tx_type === 'income')) {
+      } else if (atMs <= now.getTime() && (tx.tx_type === 'income' || (isTo && isRepayment(tx, 'credit_card')))) {
         payments.push(payment(tx))
       }
     }
@@ -487,7 +504,7 @@ export function computeCreditCardStatementFromBalanceAndRecentRows(params: {
   const hasBalanceMovement =
     typeof initialBalance === 'number' && Math.abs(currentBalance - initialBalance) > EPSILON
 
-  if (totalCount === 0 && !hasBalanceMovement) return null
+  if (totalCount === 0 && !hasBalanceMovement && !params.allowEmpty) return null
 
   const openingBalance = currentBalance - deltaSinceCycleStart
   return buildStatementObject({

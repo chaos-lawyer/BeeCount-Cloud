@@ -278,7 +278,7 @@ PAT 和 OAuth MCP token 均与普通登录 access token 严格分流:**`bcmcp_` 
 
 1. 使用 `upload_attachment`（本地适配器可传文件路径）上传原 CSV / TSV / XLSX。
 2. `preview_import_file(file_id, mapping, source_system, source_id_column)` 使用现有解析器，返回字段映射、错误、来源文件 SHA / 行号和持久化导入计划。每份计划最多 200 行；大文件通过 `next_offset` 分段。文件最多 16 MiB / 50000 行，XLSX 解压内容最多 128 MiB。模型已整理成结构化交易时直接用 `preview_import`。
-3. 核对新增、已存在、疑似重复、错误及账户余额影响。已有来源编号用于精确识别；同日同金额只提示疑似重复，不自动合并。缺失分类或账户时先用管理工具创建，再重新预览。修改计划需要 `expected_revision`；执行后不能改写原计划。
+3. 核对新增、已存在、疑似重复、错误及账户余额影响。已有来源编号用于精确识别。同一记账日内同类型、同金额的记录只提示疑似重复，需确认后再处理。多笔候选按时间接近程度排列，只有日期时不按时刻排序。缺失分类或账户时先用管理工具创建，再重新预览。修改计划需要 `expected_revision`；执行后不能改写原计划。
 4. 用户确认后，`execute_import_plan(plan_id, expected_revision, confirm=true)` 执行保存的预览。来源身份在写入前由数据库唯一约束预留，避免两个计划重复导入。执行中断可继续同一计划或 operation。
 5. `undo_import_plan` 只撤销该计划新建且未被后续修改的交易；已存在的关联交易不会被删除。遇到修改冲突时报告，不覆盖用户数据。移除错误来源关联用 `unlink_transaction_source`，不会删除交易本身。
 6. `reconcile_account` 按指定时点列出期初、收支、转入转出、计算余额、实际余额及差额；不自动生成调账交易。用户确认后保存按账户和来源区分的检查点及覆盖范围。

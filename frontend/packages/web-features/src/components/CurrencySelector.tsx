@@ -42,6 +42,7 @@ function CurrencyFlag({ code }: { code: string }) {
 type CurrencySelectorProps = {
   open: boolean
   onClose: () => void
+  onCloseAutoFocus?: (event: Event) => void
   /** 当前选中的货币 code(大写),空字符串视为未选。 */
   value: string
   onSelect: (code: string) => void
@@ -70,6 +71,7 @@ type CurrencySelectorProps = {
 export function CurrencySelector({
   open,
   onClose,
+  onCloseAutoFocus,
   value,
   onSelect,
   title,
@@ -118,7 +120,7 @@ export function CurrencySelector({
         }
       }}
     >
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-w-lg" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>{title ?? t('currency.dialog.title')}</DialogTitle>
         </DialogHeader>
@@ -208,6 +210,7 @@ export function CurrencySelector({
 type CurrencySelectorTriggerProps = {
   value: string
   onChange: (code: string) => void
+  onCloseAutoFocus?: CurrencySelectorProps['onCloseAutoFocus']
   /** 禁用触发按钮（例如保存请求进行中，点击不打开弹窗）。 */
   disabled?: boolean
   /** 真值 = 锁定当前币种,点开能看到提示但不能换(对应 mobile "账户已有交易"
@@ -224,6 +227,7 @@ type CurrencySelectorTriggerProps = {
 export function CurrencySelectorTrigger({
   value,
   onChange,
+  onCloseAutoFocus,
   disabled,
   readOnly,
   readOnlyHint,
@@ -262,6 +266,7 @@ export function CurrencySelectorTrigger({
       <CurrencySelector
         open={open}
         onClose={() => setOpen(false)}
+        onCloseAutoFocus={onCloseAutoFocus}
         value={value}
         onSelect={onChange}
         readOnly={readOnly}

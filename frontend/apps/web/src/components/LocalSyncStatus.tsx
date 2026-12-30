@@ -1,4 +1,4 @@
-import { transactionAmountClass } from '@beecount/web-features'
+import { transactionAmountClass, transactionTypeKey } from '@beecount/web-features'
 import { Cloud, CloudAlert, CloudOff, CloudUpload, HardDrive, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 
@@ -50,14 +50,13 @@ function TransactionPreview({ label, tx, hidden }: { label: string; tx: Preview;
   })
   const details = tx.financial_details
   const fields = [
-    tx.tx_type && t('enum.txType.' + tx.tx_type),
+    tx.tx_type && t(transactionTypeKey({ ...tx, tx_type: tx.tx_type })),
     tx.category_name,
     tx.tx_type === 'transfer' ? [tx.from_account_name, tx.to_account_name].filter(Boolean).join(' → ') : tx.account_name,
     Array.isArray(tx.tags) ? tx.tags.join(', ') : tx.tags,
     tx.attachments?.length ? t('detail.transaction.attachmentsCount', { count: tx.attachments.length }) : null,
     tx.exclude_from_stats && t('accounts.balance.adjust.excludeFromStats'),
     tx.exclude_from_budget && t('accounts.balance.adjust.excludeFromBudget'),
-    details?.debt_kind && t('recording.debt.' + details.debt_kind),
     details?.reimbursement_closed && t('recording.closedReimbursement'),
     details?.fee_minor ? t('recording.fee') + ' ' + amount(details.fee_minor / 100) : null,
     details?.discount_minor ? t('recording.discount') + ' ' + amount(details.discount_minor / 100) : null,

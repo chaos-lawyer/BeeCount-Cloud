@@ -21,7 +21,7 @@ from ...models import (
     UserAccountProjection,
     UserCategoryProjection,
 )
-from ..financial_details import posted_minor
+from ..financial_details import can_be_card_payment, posted_minor
 
 BANK_TZ = timezone(timedelta(hours=8))
 DAY = timedelta(days=1)
@@ -204,6 +204,11 @@ def query_for(ledger: Ledger):
     )
 
 
+def eligible_for_statement(tx: ReadTxProjection) -> bool:
+    # The only transfer line supported by bank statements is a credit card payment.
+    return tx.tx_type != "transfer" or can_be_card_payment(tx.financial_details)
+
+
 def search(db: Session, ledger: Ledger, q: str, original: bool) -> list[dict]:
     tx = ReadTxProjection
     query = query_for(ledger)
@@ -231,7 +236,7 @@ def search(db: Session, ledger: Ledger, q: str, original: bool) -> list[dict]:
             filters.append(tx.amount == float(text))
         query = query.where(or_(*filters))
     possible = list(db.scalars(query.order_by(tx.happened_at.desc(), tx.sync_id).limit(60)))
-    return list(to_infos(db, ledger, possible).values())
+    return list(to_infos(db, ledger, [tx for tx in possible if eligible_for_statement(tx)]).values())
 
 
 def _merchant(text: str | None) -> str:
@@ -246,13 +251,14 @@ def tx_type(facts: dict) -> str:
 
 
 def _rank(f: dict, card: str, t: dict) -> tuple[int, str] | None:
+    """Rank only candidates from this line's selected local day."""
     same_account = t["account_id"] == card
     same_amount = t["amount_minor"] == abs(f["amount_minor"])
-    same_date = t["date"] == f["date"]
-    if not same_date and same_account and same_amount:
-        return 2, "date"
-    if (not same_date and t["date"] != f["posted"]) or not (same_account or same_amount):
+    if not (same_account or same_amount):
         return None
+    if t["date"] != (f["date"] or f["posted"]):
+        # A manually changed booking date still needs explicit review.
+        return (2, "date") if same_account and same_amount else None
     # Payment exports combine merchant and item, but a ledger note often
     # only names one of them. A note match never authorizes a write.
     parts = [f["description"]]
@@ -310,7 +316,7 @@ class Review:
         self.competitors: Counter[str] = Counter()
         self.late_matches: set[str] = set()
         self.used: set[str] = set()
-        self.draft_days: dict[str, date] = {}
+        self.match_days: dict[str, date] = {}
         self.ledger_only: list[dict] = []
         self.cursor = 0
         if self.ledger and self.summary["bindings"]:
@@ -335,15 +341,15 @@ class Review:
                 extra.add(line.tx_id)
             draft = line.result or line.draft or {}
             extra.update(draft[key] for key in ("tx_id", "original_id") if draft.get(key))
-            if draft.get("action") == "create" or "date" in (draft.get("fields") or []):
-                if day := review_date(draft.get("date")):
-                    self.draft_days[line.id] = day
-        first = min(
-            start, *(date.fromisoformat(x.facts["date"] or x.facts["posted"]) for x in self.lines)
-        )
+            day = date.fromisoformat(line.facts["date"] or line.facts["posted"])
+            if draft.get("action") == "create" or (
+                draft.get("action") == "update" and "date" in (draft.get("fields") or [])
+            ):
+                day = review_date(draft.get("date")) or day
+            self.match_days[line.id] = day
         tx = ReadTxProjection
-        period = (tx.happened_at >= instant(first - 3 * DAY, time.min)) & (
-            tx.happened_at < instant(end + 4 * DAY, time.min)
+        period = (tx.happened_at >= instant(start, time.min)) & (
+            tx.happened_at < instant(end + DAY, time.min)
         )
         rows = list(
             db.scalars(
@@ -353,13 +359,13 @@ class Review:
             )
         )
         self.txs = {t.sync_id: t for t in rows}
-        # A manually chosen date can lie well beyond the statement. Query only
-        # its nearby days, never the entire span from the statement to that day.
-        outside = [day for day in set(self.draft_days.values()) if not first <= day <= end]
+        # Purchases can predate the posting period. Explicit date corrections
+        # can also fall outside it. Load only those individual local days.
+        outside = [day for day in set(self.match_days.values()) if not start <= day <= end]
         for offset in range(0, len(outside), 128):
             windows = [
-                (tx.happened_at >= instant(day - 3 * DAY, time.min))
-                & (tx.happened_at < instant(day + 4 * DAY, time.min))
+                (tx.happened_at >= instant(day, time.min))
+                & (tx.happened_at < instant(day + DAY, time.min))
                 for day in outside[offset : offset + 128]
             ]
             for item in db.scalars(query_for(ledger).where(or_(*windows))):
@@ -382,7 +388,8 @@ class Review:
     def _match(self, start: date, end: date) -> None:
         buckets: dict[tuple[str, str], list[dict]] = defaultdict(list)
         for t in self.infos.values():
-            buckets[t["type"], t["date"]].append(t)
+            if eligible_for_statement(self.txs[t["id"]]):
+                buckets[t["type"], t["date"]].append(t)
         considered: set[str] = set()
         cards = set(self.statement.bindings.values())
         for line in self.lines:
@@ -390,37 +397,45 @@ class Review:
             if not f["included"] or (line.result and not line.tx_id):
                 continue
             card = self.statement.bindings[binding_key(f)]
-            days = {date.fromisoformat(f["posted"]), date.fromisoformat(f["date"] or f["posted"])}
-            if line.id in self.draft_days:
-                days.add(self.draft_days[line.id])
+            day = self.match_days[line.id].isoformat()
             candidates = []
-            for day in {d + n * DAY for d in days for n in range(-3, 4)}:
-                for t in buckets[tx_type(f), day.isoformat()]:
-                    if t["id"] in self.used:
-                        local = t["id"] in self.local_claims
-                        if (
-                            not line.result
-                            and (not local or self.channel != "bank")
-                            and t["account_id"] == card
-                            and t["amount_minor"] == abs(f["amount_minor"])
-                        ):
-                            reason = "claimed" if local else "reconciled"
-                            candidates.append((0, t["id"], dict(t, reason=reason, editable=False)))
-                        continue
-                    if line.result:
-                        # Only unclaimed entries arriving after confirmation
-                        # require another look. Never edit or merge them here.
-                        if (
-                            t["revision"] > line.result.get("reviewed_cursor", self.cursor)
-                            and t["account_id"] == card
-                            and t["amount_minor"] == abs(f["amount_minor"])
-                        ):
-                            self.late_matches.add(line.id)
-                        continue
-                    rank = _rank(f, card, t)
-                    if rank is not None:
-                        candidates.append((rank[0], t["id"], dict(t, reason=rank[1])))
-            candidates.sort(key=lambda c: (c[0], c[1]))
+            for t in buckets[tx_type(f), day]:
+                if t["id"] in self.used:
+                    local = t["id"] in self.local_claims
+                    if (
+                        not line.result
+                        and (not local or self.channel != "bank")
+                        and t["account_id"] == card
+                        and t["amount_minor"] == abs(f["amount_minor"])
+                    ):
+                        reason = "claimed" if local else "reconciled"
+                        candidates.append((0, t["id"], dict(t, reason=reason, editable=False)))
+                    continue
+                if line.result:
+                    # Only unclaimed entries arriving after confirmation
+                    # require another look. Never edit or merge them here.
+                    if (
+                        t["revision"] > line.result.get("reviewed_cursor", self.cursor)
+                        and t["account_id"] == card
+                        and t["amount_minor"] == abs(f["amount_minor"])
+                    ):
+                        self.late_matches.add(line.id)
+                    continue
+                rank = _rank(f, card, t)
+                if rank is not None:
+                    candidates.append((rank[0], t["id"], dict(t, reason=rank[1])))
+            if len(candidates) > 1:
+                # Keep account/merchant rank first. Only real source times can break
+                # equal-amount ties. Ledger display times omit seconds, so use the rows.
+                distances = {}
+                if clock := f.get("time"):
+                    stamp = instant(self.match_days[line.id], time.fromisoformat(clock))
+                    distances = {
+                        tx_id: abs(bank_time(self.txs[tx_id].happened_at) - stamp)
+                        for _, tx_id, info in candidates
+                        if info["amount_minor"] == abs(f["amount_minor"])
+                    }
+                candidates.sort(key=lambda c: (c[0], distances.get(c[1], timedelta()), c[1]))
             if candidates:
                 self.competitors.update(c[1] for c in candidates)
                 considered.update(c[1] for c in candidates)

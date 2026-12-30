@@ -14,6 +14,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from ...schemas import SyncAction
 from ...services.sync_health import observe_server_errors, record_recovery
+from ._recent import recent_rows
 from ._shared import (
     SCOPE_APP_WRITE,
     SCOPE_WEB_READ,
@@ -50,12 +51,16 @@ from ._shared import (
 USER_GLOBAL_LEDGER_SENTINEL = "__user_global__"
 
 
-@router.get("/pull", response_model=SyncPullResponse)
+@router.get("/pull", response_model=SyncPullResponse, response_model_exclude_unset=True)
 def pull_changes(
     request: Request,
     since: int = Query(default=0, ge=0),
     device_id: str | None = Query(default=None),
     limit: int = Query(default=1000, ge=1, le=5000),
+    recent_limit: int = Query(default=0, ge=0, le=100, description=(
+        "Preview recent transactions and their dependencies beyond this page. "
+        "Never advance a cursor from recent_changes."
+    )),
     restore_device_id: str | None = Query(default=None, description=(
         "Device rebuilding its local database. Send instead of device_id on "
         "every restore page, including when resuming from a saved cursor."
@@ -87,11 +92,13 @@ def pull_changes(
     sync_client_version_check(request, device, db)
 
     with observe_server_errors(db, device_id, "pull"):
-        return _pull_for_device(since, limit, device_id, current_user, db, restoring=restoring)
+        return _pull_for_device(since, limit, device_id, current_user, db,
+                                restoring=restoring, recent_limit=recent_limit)
 
 
 def _pull_for_device(
     since: int, limit: int, device_id: str | None, current_user: User, db: Session, *, restoring: bool,
+    recent_limit: int = 0,
 ) -> SyncPullResponse:
     accessible = list_accessible_ledgers(db, user_id=current_user.id)
     ledger_ids = [lg.id for lg in accessible]
@@ -125,10 +132,11 @@ def _pull_for_device(
         .order_by(SyncChange.change_id.asc())
         .limit(limit + 1)
     )
-    if device_id and not restoring:
+    excluded_device = device_id if not restoring else None
+    if excluded_device:
         # Server-originated restores may have no device. They still belong
         # in the usual incremental stream for every authorized client.
-        query = query.where(SyncChange.updated_by_device_id.is_distinct_from(device_id))
+        query = query.where(SyncChange.updated_by_device_id.is_distinct_from(excluded_device))
 
     rows = db.execute(query).all()
     has_more = len(rows) > limit
@@ -147,28 +155,18 @@ def _pull_for_device(
 
     for change, ledger_external_id in rows:
         server_cursor = max(server_cursor, change.change_id)
-        # user-scope change 的 ledger_id 字段填 sentinel,让 mobile 把它当独立
-        # 频道跟踪 cursor。
-        out_ledger_id = (
-            USER_GLOBAL_LEDGER_SENTINEL
-            if change.scope == "user"
-            else (ledger_external_id or "")
-        )
-        current_cursor = per_ledger_cursor.get(out_ledger_id, 0)
-        per_ledger_cursor[out_ledger_id] = max(current_cursor, change.change_id)
-        changes.append(
-            SyncChangeOut(
-                change_id=change.change_id,
-                ledger_id=out_ledger_id,
-                entity_type=change.entity_type,
-                entity_sync_id=change.entity_sync_id,
-                action=cast(SyncAction, change.action),
-                payload=change.payload_json,
-                updated_at=change.updated_at,
-                updated_by_device_id=change.updated_by_device_id,
-                scope=change.scope,
-            )
-        )
+        item = _change_out(change, ledger_external_id)
+        per_ledger_cursor[item.ledger_id] = max(per_ledger_cursor.get(item.ledger_id, 0), change.change_id)
+        changes.append(item)
+
+    response = SyncPullResponse(changes=changes, server_cursor=server_cursor, has_more=has_more)
+    if recent_limit and has_more:
+        # Never put previews into per_ledger_cursor, including dictionary dependencies.
+        preview = recent_rows(db, current_user.id, accessible, excluded_device, server_cursor, recent_limit)
+        response.recent_changes = [
+            _change_out(change, external_id)
+            for change, external_id in _enrich_tx_payloads_with_user_ids(db, preview)
+        ]
 
     if device_id:
         if per_ledger_cursor:
@@ -185,7 +183,21 @@ def _pull_for_device(
             len(changes),
             has_more,
         )
-    return SyncPullResponse(changes=changes, server_cursor=server_cursor, has_more=has_more)
+    return response
+
+
+def _change_out(change: SyncChange, ledger_external_id: str | None) -> SyncChangeOut:
+    return SyncChangeOut(
+        change_id=change.change_id,
+        ledger_id=USER_GLOBAL_LEDGER_SENTINEL if change.scope == "user" else (ledger_external_id or ""),
+        entity_type=change.entity_type,
+        entity_sync_id=change.entity_sync_id,
+        action=cast(SyncAction, change.action),
+        payload=change.payload_json,
+        updated_at=change.updated_at,
+        updated_by_device_id=change.updated_by_device_id,
+        scope=change.scope,
+    )
 
 
 def _advance_cursors(

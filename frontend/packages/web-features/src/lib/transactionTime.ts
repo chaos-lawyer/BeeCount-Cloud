@@ -15,16 +15,18 @@ const pad = (n: number) => String(n).padStart(2, '0')
  */
 export const TRANSACTION_TIME_MIN_LOCAL = '2000-01-01T00:00:00'
 
-/** 日历与交易列表共用本地自然日。今天取当前时刻，补记历史沿用日历的正午。 */
+/** 按日期新建时，保留所选本地日期，时分秒取自点击当下。 */
 export function transactionTimeForDay(day: string, now = new Date()): string | undefined {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day < TRANSACTION_TIME_MIN_LOCAL.slice(0, 10)) return
-  const today = formatTransactionTime(now.toISOString(), 'date')
+  const current = now.toISOString()
+  const today = formatTransactionTime(current, 'date')
   if (day > today) return
-  if (day === today) return now.toISOString()
-  const noon = new Date(day + 'T12:00:00')
+  if (day === today) return current
+  // 用目标日的本地时区偏移解析，避免跨夏令时补记时偏差一小时。
+  const selected = new Date(day + 'T' + formatTransactionTime(current, 'time'))
   // Date 可能把不存在的日期（如平年 2 月 29 日）自动顺延到下月。
-  if (Number.isNaN(noon.getTime()) || formatTransactionTime(noon.toISOString(), 'date') !== day) return
-  return noon.toISOString()
+  if (Number.isNaN(selected.getTime()) || formatTransactionTime(selected.toISOString(), 'date') !== day) return
+  return selected.toISOString()
 }
 
 /**

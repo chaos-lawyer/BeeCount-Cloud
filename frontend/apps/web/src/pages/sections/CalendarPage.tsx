@@ -6,10 +6,11 @@ import {
   type WorkspaceAnalytics,
   type WorkspaceTransaction,
 } from '@beecount/api-client'
-import { TransactionDateButton, TransactionRow, transactionTimeForDay } from '@beecount/web-features'
+import { TransactionDateButton, TransactionDayAmounts, TransactionRow, transactionTimeForDay } from '@beecount/web-features'
 import { Button, Card, CardContent, useLocale, useT } from '@beecount/ui'
 import { ChevronLeft, ChevronRight, Info, Plus, Sparkles } from 'lucide-react'
 
+import { useAmountVisibility } from '../../components/AmountVisibility'
 import { useAuth } from '../../context/AuthContext'
 import { useLedgers } from '../../context/LedgersContext'
 import { usePageCache } from '../../context/PageDataCacheContext'
@@ -18,6 +19,7 @@ import { useShowTransactionTime } from '../../hooks/useShowTransactionTime'
 import {
   aggregateByDay, calendarDayStatus, loadCalendarDay, selectedInMonth, signedAmount, type DayBucket,
 } from '../../lib/calendar'
+import { pageKey } from '../../lib/pageShortcuts'
 import { addTransactionForDate, dispatchOpenDetailTx } from '../../lib/txDialogEvents'
 
 // ============================================================================
@@ -114,6 +116,7 @@ export function CalendarPage() {
   const t = useT()
   const { token, profileMe } = useAuth()
   const showTransactionTime = useShowTransactionTime()
+  const [hideAmounts] = useAmountVisibility()
   const { activeLedgerId, currentLedger, currency } = useLedgers()
   const [searchParams, setSearchParams] = useSearchParams()
 
@@ -302,7 +305,7 @@ export function CalendarPage() {
           break
         case 'n':
         case 'N':
-          if (!canAddSelected || e.repeat) return
+          if (!canAddSelected || !pageKey(e, 'n')) return
           e.preventDefault()
           onAddForDate(selectedDate)
           break
@@ -440,6 +443,7 @@ export function CalendarPage() {
                   isToday={dateKey === todayKey()}
                   isSelected={dateKey === selectedDate}
                   monthMaxAbsNet={monthMaxAbsNet}
+                  hideAmounts={hideAmounts}
                   currency={currency}
                   onAddForDate={onAddForDate}
                   onSelect={() => {
@@ -481,6 +485,7 @@ export function CalendarPage() {
               bucket={selectedDayBucket}
               currency={currency}
               ready={ready}
+              hideAmounts={hideAmounts}
               rows={dayTxs}
               onAddForDate={onAddForDate}
             />
@@ -489,6 +494,7 @@ export function CalendarPage() {
             ) : (
               <DayTxList txs={dayTxs} loading={dayStatus === 'loading'} currency={currency}
                 onAddForDate={onAddForDate}
+                hideAmounts={hideAmounts}
                 showTransactionTime={showTransactionTime}
                 noteDisplayMode={profileMe?.appearance?.note_display_mode ?? 'category'} />
             )}
@@ -531,6 +537,7 @@ type DayCellProps = {
   monthMaxAbsNet: number
   currency: string
   onSelect: () => void
+  hideAmounts?: boolean
   onAddForDate?: (day: string) => void
 }
 
@@ -541,6 +548,7 @@ export function DayCell({
   isToday,
   isSelected,
   monthMaxAbsNet,
+  hideAmounts,
   currency,
   onSelect,
   onAddForDate,
@@ -550,7 +558,7 @@ export function DayCell({
   const label = [
     dateKey,
     bucket?.txCount && t('calendar.count', { count: bucket.txCount }),
-    bucket && (!bucket.pending || bucket.income || bucket.expense) &&
+    !hideAmounts && bucket && (!bucket.pending || bucket.income || bucket.expense) &&
       `${t(bucket.pending ? 'calendar.partialNet' : 'calendar.net')} ${signedAmount(bucket.net, currency)}`,
     bucket?.pending && t('calendar.pending', { count: bucket.pending }),
   ].filter(Boolean).join(' · ')
@@ -568,11 +576,11 @@ export function DayCell({
   // 明显看出"这一天有交易",最高 0.45 让月度最大值的格子明显突出又不会太抢眼。
   // 之前 0.06-0.22 实际渲染太淡,跟没有 tint 看起来差不多。
   const intensity = useMemo(() => {
-    if (!bucket?.net || monthMaxAbsNet === 0) return 0
+    if (hideAmounts || !bucket?.net || monthMaxAbsNet === 0) return 0
     const ratio = Math.min(1, Math.abs(bucket.net) / monthMaxAbsNet)
     // 用平方根缩放强度,中等金额的差异更明显,避免一两笔超大金额把所有格子压成最浅色
     return 0.1 + Math.sqrt(ratio) * 0.35
-  }, [bucket, monthMaxAbsNet])
+  }, [bucket, monthMaxAbsNet, hideAmounts])
 
   // 选用 income / expense 颜色 — 根据净值正负
   const colorVar = bucket && bucket.net > 0 ? '--income-rgb' : '--expense-rgb'
@@ -630,10 +638,10 @@ export function DayCell({
           <span aria-hidden className="text-xs font-bold text-amber-700 dark:text-amber-300">?</span>
         ) : (
           <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground"
-            style={bucket.net ? { backgroundColor: `rgb(var(${colorVar}))` } : undefined} />
+            style={!hideAmounts && bucket.net ? { backgroundColor: `rgb(var(${colorVar}))` } : undefined} />
         ))}
       </div>
-      {bucket && (
+      {!hideAmounts && bucket && (
         <div className="pointer-events-none mt-auto truncate pt-1 text-[10px] font-semibold tabular-nums sm:text-[11px]">
           {bucket.pending && !bucket.income && !bucket.expense ? (
             <span className="text-amber-700 dark:text-amber-300">{t('transactions.unconverted')}</span>
@@ -672,10 +680,11 @@ type DayDetailHeaderProps = {
   currency: string
   rows: WorkspaceTransaction[]
   ready: boolean
+  hideAmounts?: boolean
   onAddForDate?: (day: string) => void
 }
 
-export function DayDetailHeader({ dateKey, bucket, currency, rows, ready, onAddForDate }: DayDetailHeaderProps) {
+export function DayDetailHeader({ dateKey, bucket, currency, rows, ready, hideAmounts, onAddForDate }: DayDetailHeaderProps) {
   const status = calendarDayStatus(rows, bucket)
   const count = bucket?.txCount ?? rows.reduce((sum, tx) => sum + (tx.reimbursement_group?.length || 1), 0)
   const t = useT()
@@ -691,7 +700,7 @@ export function DayDetailHeader({ dateKey, bucket, currency, rows, ready, onAddF
 
   // Hero 段:有交易时按净值正负染上柔和的渐变背景,无交易则纯色
   const netColorVar =
-    !bucket?.net ? null : bucket.net > 0 ? '--income-rgb' : '--expense-rgb'
+    hideAmounts || !bucket?.net ? null : bucket.net > 0 ? '--income-rgb' : '--expense-rgb'
   const heroBgStyle: CSSProperties = netColorVar
     ? {
         // 空格 rgb + 斜杠 alpha,跟 DayCell 的 cellStyle 同一原因
@@ -725,7 +734,7 @@ export function DayDetailHeader({ dateKey, bucket, currency, rows, ready, onAddF
               <span>{t(`calendar.${status}`)}</span>}
           </div>
         )}
-        {bucket && (!bucket.pending || bucket.income > 0 || bucket.expense > 0) && (
+        {!hideAmounts && bucket && (!bucket.pending || bucket.income > 0 || bucket.expense > 0) && (
           <div className="mt-2">
             <div className="text-[11px] text-muted-foreground">
               {t(bucket.pending ? 'calendar.partialNet' : 'calendar.net')}
@@ -751,6 +760,8 @@ export function DayDetailHeader({ dateKey, bucket, currency, rows, ready, onAddF
             </div>
           </div>
         )}
+        {/* The calendar already has net spending and income from analytics. Only supplement complete days. */}
+        {ready && !hideAmounts && <TransactionDayAmounts rows={rows} options={{ currency }} reimbursementsOnly />}
         {!!bucket?.pending && (
           <div className="mt-3 text-xs text-amber-700 dark:text-amber-300">
             {t('calendar.pending', { count: bucket.pending })}
@@ -772,10 +783,11 @@ type DayTxListProps = {
   currency: string
   noteDisplayMode?: 'category' | 'note'
   showTransactionTime?: boolean
+  hideAmounts?: boolean
   onAddForDate?: (day: string) => void
 }
 
-export function DayTxList({ txs, loading, currency, noteDisplayMode, showTransactionTime, onAddForDate }: DayTxListProps) {
+export function DayTxList({ txs, loading, currency, noteDisplayMode, showTransactionTime, hideAmounts, onAddForDate }: DayTxListProps) {
   if (loading) {
     return (
       <div className="space-y-2 px-5 py-4">
@@ -792,7 +804,7 @@ export function DayTxList({ txs, loading, currency, noteDisplayMode, showTransac
     <ul className="divide-y divide-border/40 px-2 py-1">
       {txs.map((tx) => (
         <li key={tx.id}>
-          <TransactionRow row={tx} variant="compact" ledgerCurrency={currency}
+          <TransactionRow row={tx} variant="compact" ledgerCurrency={currency} hideAmounts={hideAmounts}
             noteDisplayMode={noteDisplayMode} showTransactionTime={showTransactionTime}
             onAddForDate={onAddForDate}
             onSelect={() => dispatchOpenDetailTx(tx)} />

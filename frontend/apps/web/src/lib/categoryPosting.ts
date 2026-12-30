@@ -43,12 +43,14 @@ export function categoryPosting(
   }
 
   // The server has already filtered non-split rows, including old name-only entries.
-  return (tx: ReadTransaction) => {
+  return (tx: ReadTransaction, includePending = false) => {
     const details = tx.financial_details
     const base = ledgerCurrencies.get(tx.ledger_id ?? '') ?? currency
     const excess = details?.settlement_kind ? tx.settlement_excess_native ?? 0 : null
-    if (!selected || tx.tx_type !== selected.kind || (excess != null ? excess <= 0 : tx.exclude_from_stats) ||
-        (details?.reimbursable && !details.reimbursement_closed) ||
+    // Only day headings request outstanding advances. Category spending and KPIs still exclude them.
+    const advance = tx.tx_type === 'expense' && details?.reimbursable && !details.reimbursement_closed
+    const excluded = advance ? !includePending : excess != null ? excess <= 0 : tx.exclude_from_stats
+    if (!selected || tx.tx_type !== selected.kind || excluded ||
         base.toUpperCase() !== currency.toUpperCase() ||
         (tx.currency_code && tx.currency_code.toUpperCase() !== base.toUpperCase() && tx.native_amount == null)) {
       return null

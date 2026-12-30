@@ -48,7 +48,7 @@ import {
   dispatchOpenSharedManage,
 } from '../lib/sharedLedgerEvents'
 import {
-  currentMonthRange, formatTransactionTime, reimbursementAmount, settlementTitle, transactionAmountClass,
+  currentMonthRange, formatTransactionTime, settlementTitle, transactionAmountClass, transactionListAmounts,
   TransactionDateButton, transactionTimeForDay, yearRange,
 } from '@beecount/web-features'
 import { useLocale, useT, useTheme, useToast } from '@beecount/ui'
@@ -525,6 +525,7 @@ export function CommandPalette({ open, onClose, onOpenAnnualReport }: CommandPal
             <Group heading={t('cmdk.group.transactions')}>
               {results.transactions.slice(0, 5).map((tx) => {
                 const key = JSON.stringify([tx.ledger_id, tx.id])
+                const { amount } = transactionListAmounts(tx)
                 const day = formatTransactionTime(tx.happened_at, 'date')
                 const date = formatDate(tx.happened_at)
                 const add = addTransactionForDate(ledgers.find(l => l.ledger_id === tx.ledger_id))
@@ -534,8 +535,8 @@ export function CommandPalette({ open, onClose, onOpenAnnualReport }: CommandPal
                   label={settlementTitle(tx, t) || tx.note || tx.category_name || t('cmdk.transaction.untitled')}
                   hint={<>
                     {hideAmounts ? '••••••' : <span className={`${transactionAmountClass(tx)} group-aria-selected:text-accent-foreground`}>
-                      {tx.tx_type === 'expense' ? '−' : tx.tx_type === 'income' ? '+' : ''}
-                      {formatAmount(tx.reimbursement_group?.length ? reimbursementAmount(tx.reimbursement_group) : tx.amount)}
+                      {tx.tx_type === 'expense' && amount > 0 ? '−' : tx.tx_type === 'income' ? '+' : ''}
+                      {formatAmount(amount)}
                     </span>}
                     <span className={canAdd ? 'sr-only' : undefined}> · {date}</span>
                   </>}

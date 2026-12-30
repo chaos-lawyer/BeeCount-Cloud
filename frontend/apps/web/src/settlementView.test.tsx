@@ -9,6 +9,7 @@ import { SettlementRecords } from './components/dialogs/SettlementLinks'
 import { TransactionDetailDialog } from './components/dialogs/TransactionDetailDialog'
 import { dictionaries } from './i18n'
 import { followSettlement, loadSettlementTarget } from './lib/settlementNavigation'
+import { withSettlements } from './local/query'
 
 vi.mock('./context/AuthContext', () => ({ useToken: () => 'test', useAuth: () => ({ sessionUserId: 'test' }) }))
 vi.mock('@beecount/ui', async (original) => ({
@@ -144,12 +145,34 @@ describe('报销清单和退款金额', () => {
     expect(missing).not.toContain('Transit')
   })
 
-  it('原支出保留原始金额，不同到账类型各自列明', () => {
+  it('跨期多次退款按同账本原单累计，撤销退款恢复实付，原单和退款流水保留原值', () => {
+    const original = { ...expense, amount: 85 }
+    const later = (id: string, amount: number) => ({
+      ...refund, id, amount,
+      financial_details: { ...refund.financial_details!, original_transaction_id: original.id },
+    })
+    const first = later('r1', 10.01)
+    const second = later('r2', 9.99)
+    const [net, receipt] = withSettlements([
+      original, first, second, { ...later('r3', 60), ledger_id: 'another' },
+    ])
+    const list = render(<TransactionList items={[net]} />)
+    expect(list).toContain('-65.00')
+    expect(list).not.toContain('-85.00')
+    expect(net.amount).toBe(85)
+    expect(render(<TransactionList items={[receipt]} />)).toContain('+10.01')
+    const [partial] = withSettlements([net, first])
+    expect(render(<TransactionList items={[partial]} />)).toContain('-74.99')
+    expect(render(<TransactionList items={withSettlements([partial])} />)).toContain('-85.00')
+  })
+
+  it('原支出只扣退款，报销到账单独列明', () => {
     const original = {
       ...expense, settlement_totals: { refund_minor: 230, reimbursement_minor: 1000 },
     }
     const list = render(<TransactionList items={[original]} />)
-    expect(list).toContain('-12.30')
+    expect(list).toContain('-10.00')
+    expect(list).not.toContain('-12.30')
     expect(list).toContain('Refunded')
     expect(list).toContain('2.30')
     expect(list).toContain('Reimbursed')

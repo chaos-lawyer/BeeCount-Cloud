@@ -14,6 +14,7 @@ import { TagSelector } from './TagSelector'
 type TagPickerDialogProps = {
   open: boolean
   onClose: () => void
+  onCloseAutoFocus?: (event: Event) => void
   onConfirm?: () => void
   /** 候选标签列表。组件内部再做名字 dedup + 搜索过滤。 */
   tags: readonly (ReadTag | WorkspaceTag)[]
@@ -34,6 +35,7 @@ type TagPickerDialogProps = {
 export function TagPickerDialog({
   open,
   onClose,
+  onCloseAutoFocus,
   onConfirm = onClose,
   tags,
   selectedNames,
@@ -44,7 +46,7 @@ export function TagPickerDialog({
   const t = useT()
   return (
     <Dialog open={open} onOpenChange={(v) => { if (!v) onClose() }}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent className="max-w-2xl" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>{title ?? t('tags.title')}</DialogTitle>
         </DialogHeader>

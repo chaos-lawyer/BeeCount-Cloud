@@ -537,7 +537,8 @@ describe('unified accounts overhaul — 4 分组 × 14 类型 & 负债溢缴对�
     expect(html).not.toContain('定期存款')
     expect(html).not.toContain('应收款')
     expect(html.match(/aria-expanded="true"/g)).toHaveLength(4)
-    expect(html).toContain('-48.2万')
+    expect(html).toContain('-482,000.00')
+    expect(html).toContain('¥482,000.00')
     expect(html).toContain('不计入')
     expect(html).toContain('12 笔')
     // Each account's menu exposes balance adjustment without opening the card.

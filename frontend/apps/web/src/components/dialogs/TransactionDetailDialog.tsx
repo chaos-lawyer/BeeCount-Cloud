@@ -10,7 +10,7 @@ import {
   useT,
   useToast,
 } from '@beecount/ui'
-import { buildTagColorMap, formatTransactionTime, settlementTitle, TagChip, transactionAmountClass, TransactionDateButton } from '@beecount/web-features'
+import { buildTagColorMap, formatTransactionTime, settlementTitle, TagChip, transactionAmountClass, transactionTypeKey, TransactionDateButton } from '@beecount/web-features'
 import { Calendar, ChevronLeft, ChevronRight, Edit3, Hash, ImageOff, Tag, Trash2, User, Wallet, X } from 'lucide-react'
 
 import { useAmountVisibility } from '../AmountVisibility'
@@ -19,6 +19,8 @@ import { useAttachmentPreview } from '../../context/AttachmentPreviewContext'
 import { useAttachmentCache } from '../../context/AttachmentCacheContext'
 import { useToken } from '../../context/AuthContext'
 import { followSettlement, loadSettlementTarget, type SettlementTarget } from '../../lib/settlementNavigation'
+import { settlementPrefill } from '../../lib/settlementDefaults'
+import { getLocalSync } from '../../local/store'
 import { OriginalTransactionLink, ReimbursementList, SettlementRecords, type OpenSettlement } from './SettlementLinks'
 import { splitNet } from '../../lib/categoryPosting'
 import { dispatchOpenNewTx } from '../../lib/txDialogEvents'
@@ -192,7 +194,7 @@ function TransactionContent({
     dispatchOpenNewTx({
       ledgerId,
       currency: tx.currency_code || undefined,
-      settlement: { original_transaction_id: originalId, settlement_kind: kind },
+      settlement: settlementPrefill(tx, kind, settlement, getLocalSync().operations),
     })
   }
 
@@ -225,7 +227,7 @@ function TransactionContent({
   const sign = tx.tx_type === 'expense' ? '−' : tx.tx_type === 'income' ? '+' : ''
   const receiptKind = tx.financial_details?.settlement_kind
   const tone = transactionAmountClass(tx, hideAmounts)
-  const typeLabel = settlementTitle(tx, t) || (debtKind ? t(`recording.debt.${debtKind}`) : t(`enum.txType.${tx.tx_type}`))
+  const typeLabel = settlementTitle(tx, t) || t(transactionTypeKey(tx))
   const accountText = tx.tx_type === 'transfer'
     ? `${tx.from_account_name || '-'} → ${tx.to_account_name || '-'}`
     : tx.account_name || '-'
@@ -297,7 +299,7 @@ function TransactionContent({
           {!tx.financial_details?.splits?.length && <DetailRow
             icon={<Hash className="h-4 w-4" />}
             label={t('detail.transaction.category')}
-            value={tx.category_name || (receiptKind ? typeLabel : '—')}
+            value={tx.tx_type === 'transfer' ? typeLabel : tx.category_name || (receiptKind ? typeLabel : '—')}
           />}
           <AllocationRows hideAmounts={hideAmounts} tx={tx} settlement={settlement} />
           <DetailRow

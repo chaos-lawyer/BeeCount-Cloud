@@ -31,7 +31,7 @@ export function nearingBudgets(rows: ReadBudget[], usage: Record<string, BudgetU
 export function dueCandidates(rows: WorkspaceAccount[], now = new Date()) {
   return rows.filter(row => {
     if (row.hidden || row.account_type !== 'credit_card' || !row.billing_day || !row.payment_due_day) return false
-    if (!row.tx_count && row.balance === row.initial_balance) return false
+    // 无历史流水的卡也可能已手工录入本期账单。
     const cycle = resolveLatestCreditBillingCycle({
       billingDay: row.billing_day, paymentDueDay: row.payment_due_day, now,
       rule: normalizeBillingDayRule(row.billing_day_rule),

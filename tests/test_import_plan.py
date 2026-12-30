@@ -1,6 +1,7 @@
 """Ordinary file import tests. All API calls use a fresh in-memory SQLite."""
 from __future__ import annotations
 
+from datetime import date, datetime
 from io import BytesIO
 
 import pytest
@@ -19,11 +20,11 @@ def book():
     headers = {"Authorization": f"Bearer {token}"}
 
     class Book:
-        def upload(self, data):
+        def upload(self, data, tz_offset=480):
             name = "book.xlsx" if isinstance(data, bytes) else "book.csv"
             response = client.post(
                 "/api/v1/import/upload", headers=headers, files={"file": (name, data)},
-                data={"target_ledger_id": ledger_id, "tz_offset_minutes": "480"},
+                data={"target_ledger_id": ledger_id, "tz_offset_minutes": str(tz_offset)},
             )
             assert response.status_code == 200, response.text
             self.token = response.json()["import_token"]
@@ -144,6 +145,111 @@ def test_import_matches_accounts_and_normalizes_timezone_and_amount(book):
         assert replay["new_change_id"] == result["new_change_id"]
         assert {r["source_row_number"]: r["transaction_id"] for r in replay["rows"]} == ids
         assert book.accounts() == {"微信": -20, "支付宝": -20}
+
+
+def meals(*stamps, note="午餐"):
+    return "类型,金额,时间,分类,账户,备注\n" + "".join(
+        f"支出,20,{stamp},餐饮,现金,{note}\n" for stamp in stamps
+    )
+
+
+def test_explicit_card_payment_preserved_without_reclassifying_legacy_transfers(book):
+    header = "类型,金额,时间,分类,转出账户,转入账户,备注\n"
+    payment = "信用卡还款,30,2026-12-23 08:00,,现金,卡,本月账单\n"
+    transfer = "转账,15,2026-12-23 20:00,,现金,卡,还款\n"
+    data = header + payment + transfer
+    assert book.upload(data)["stats"]["create_count"] == 2
+    assert book.execute()["created_tx_count"] == 2
+    rows = {tx["amount"]: tx for tx in book.transactions()}
+    assert rows[30]["tx_type"] == rows[15]["tx_type"] == "transfer"
+    assert rows[30]["financial_details"]["is_repayment"] is True
+    assert rows[15]["financial_details"] is None
+    assert book.accounts() == {"现金": -45, "卡": 45}
+    assert book.upload(data)["stats"]["skipped_dedup"] == 2
+    assert book.upload(header + payment.replace("信用卡还款", "转账"))["stats"]["review_count"] == 1
+    assert book.upload(header + payment.replace("现金,卡", "现金,"))["stats"]["parse_errors_total"] == 1
+
+
+@pytest.mark.parametrize("offset,late,midnight", [
+    (480, "2026-12-23T15:59:59Z", "2026-12-23T16:00:00Z"),
+    (-300, "2026-12-24T04:59:59Z", "2026-12-24T05:00:00Z"),
+])
+def test_import_compares_calendar_dates_in_mapping_timezone(book, offset, late, midnight):
+    book.upload(meals("2026-12-23"), offset)
+    existing = book.execute()["rows"][0]["transaction_id"]
+    original = book.transactions()[0]
+    preview = book.upload(meals(late, midnight), offset)
+    assert [tx["action"] for tx in preview["sample_transactions"]] == ["skip", "create"]
+    rows = book.execute()["rows"]
+    assert rows[0]["transaction_id"] == existing
+    saved = next(r for r in book.transactions() if r["id"] == existing)
+    assert saved["happened_at"] == original["happened_at"]
+    assert book.accounts() == {"现金": -40}
+
+
+def test_import_pairs_each_purchase_once_and_prefers_closest_time(book):
+    book.upload(meals("2026-12-23 20:00"))
+    dinner = book.execute()["rows"][0]["transaction_id"]
+    preview = book.upload(meals("2026-12-23 08:02", "2026-12-23 20:01"))
+    assert [tx["action"] for tx in preview["sample_transactions"]] == ["create", "skip"]
+    breakfast, matched = book.execute()["rows"]
+    assert matched["transaction_id"] == dinner
+    assert book.accounts() == {"现金": -40}
+    # Both rows are now on the books. File order is immaterial.
+    book.upload(meals("2026-12-23 19:55", "2026-12-23 08:00"))
+    retry = book.execute()
+    assert retry["created_tx_count"] == 0
+    assert [r["transaction_id"] for r in retry["rows"]] == [dinner, breakfast["transaction_id"]]
+
+
+def test_import_reviews_ambiguous_time_and_shows_nearest_candidate(book):
+    preview = book.upload(meals("2026-12-23 08:00", "2026-12-23 20:00"))
+    assert preview["stats"]["create_count"] == 2
+    _, evening = book.execute()["rows"]
+    for stamp in ["2026-12-23", "2026-12-23 14:00"]:
+        assert book.upload(meals(stamp))["stats"]["review_count"] == 1
+    review = book.upload(meals("2026-12-23 19:59", note="晚餐"))["review_transactions"][0]
+    assert review["transaction_id"] == evening["transaction_id"]
+    assert "20:00" in review["matched_description"]
+    assert book.preview(decisions={2: "skip"})["stats"]["skipped_dedup"] == 1
+    assert book.execute()["created_tx_count"] == 0
+    assert book.accounts() == {"现金": -40}
+
+
+def test_xlsx_date_alone_does_not_rank_like_explicit_midnight(book):
+    book.upload(meals("2026-12-23 08:00", "2026-12-23 20:00"))
+    morning, evening = book.execute()["rows"]
+    for value, expected in [
+        (date(2026, 12, 23), None),
+        (datetime(2026, 12, 23), morning),
+        (datetime(2026, 12, 23, 19, 59), evening),
+    ]:
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.append(["类型", "金额", "时间", "分类", "账户", "备注"])
+        sheet.append(["支出", 20, value, "餐饮", "现金", "午餐"])
+        buf = BytesIO()
+        workbook.save(buf)
+        row = book.upload(buf.getvalue())["sample_transactions"][0]
+        if expected:
+            assert row["has_time"] and row["action"] == "skip"
+            assert row["transaction_id"] == expected["transaction_id"]
+        else:
+            assert not row["has_time"] and row["action"] == "review"
+
+
+def test_import_reserves_details_and_orders_before_looking_at_time(book):
+    book.upload(meals("2026-12-23 20:00"))
+    book.execute()
+    data = meals("2026-12-23 20:01", note="晚餐") + meals("2026-12-23 09:00").splitlines(True)[1]
+    assert [r["action"] for r in book.upload(data)["sample_transactions"]] == ["create", "skip"]
+    header = "类型,金额,时间,分类,账户,来源,订单号,备注\n"
+    known = "支出,30,2026-12-23 20:00,餐饮,现金,A,01,午餐\n"
+    book.upload(header + known)
+    book.execute()
+    other = "支出,30,2026-12-23 20:01,餐饮,现金,,,午餐\n"
+    retry = book.upload(header + other + known.replace("12-23", "12-24"))
+    assert [r["reason"] for r in retry["sample_transactions"]] == ["new", "order"]
 
 
 def test_order_key_scoped_to_platform_and_can_only_skip_matching_orders(book):
@@ -324,6 +430,7 @@ def test_import_undo_protects_debt_principal_with_later_payments(book):
 @pytest.mark.parametrize("change", ["revoked", "soft_deleted"])
 def test_import_rechecks_write_access_under_lock(book, monkeypatch, operation, change):
     from sqlalchemy import update
+
     from src.models import Ledger, LedgerMember, SyncChange, utcnow
     from src.routers.import_data import endpoints
 

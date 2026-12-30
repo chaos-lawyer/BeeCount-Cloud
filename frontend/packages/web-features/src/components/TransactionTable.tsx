@@ -4,13 +4,14 @@ import { ArrowDown, ArrowLeftRight, ArrowUp, ArrowUpDown, Check, Ellipsis, Files
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, useLocale, useT } from '@beecount/ui'
 import type { ReadCategory, ReadTransaction } from '@beecount/api-client'
 import { formatTransactionTime } from '../lib/transactionTime'
-import { fullRefund, reimbursementAmount, settlementOriginal, settlementTitle } from '../lib/transactionSettlements'
+import { transactionTypeKey } from '../lib/transactionRepayment'
+import { fullRefund, settlementOriginal, settlementTitle, transactionListAmounts } from '../lib/transactionSettlements'
 import { CategoryIcon } from './CategoryIcon'
 import { pendingReimbursement, TransactionAccount, transactionAmountClass } from './TransactionPresentation'
 import { canCopyTransaction } from '../lib/transactionEditor'
 import { useDayHeading } from './TransactionDayCards'
 import { rowTimestamp } from './TransactionDateButton'
-import { transactionDays } from '../lib/transactionDays'
+import { transactionDays, type TransactionDayOptions } from '../lib/transactionDays'
 import { CreatorEditorChip } from './TransactionRow'
 
 export type AmountOrder = 'none' | 'ascending' | 'descending'
@@ -22,7 +23,7 @@ export interface TableView {
   onToggleAll?: () => void
   selectionDisabled?: boolean
   /** The first and last dates may continue off the loaded page. */
-  dayRange?: { previous: boolean; next: boolean }
+  dayRange?: TransactionDayOptions['dayRange']
 }
 
 interface Props extends TableView {
@@ -47,16 +48,10 @@ interface Props extends TableView {
   hideAmounts?: boolean
 }
 
-/** A grouped receipt carries the first member's ID and amount, not the aggregate. */
 function monetaryValues(row: ReadTransaction, currency: string) {
-  const members = row.reimbursement_group
   const code = row.currency_code?.toUpperCase() || currency
-  const amount = members?.length ? reimbursementAmount(members) : row.amount
-  const converted = code === currency ? amount : !members?.length ? row.native_amount :
-    members.every(member => member.native_amount != null)
-      ? members.reduce((sum, member) => sum + Math.round(member.native_amount! * 100), 0) / 100
-      : null
-  return { code, amount, converted }
+  const { amount, nativeAmount } = transactionListAmounts(row)
+  return { code, amount, converted: code === currency ? amount : nativeAmount }
 }
 
 /** Keep the server's order on ties and put pending conversions last in either direction. */
@@ -166,8 +161,9 @@ export function TransactionTable({
               const members = row.reimbursement_group
               const { code, amount, converted } = monetaryValues(row, currency)
               const selected = !!selectedIds?.has(row.id)
-              const category = settlementTitle(row, t) || details?.splits?.map(p => p.category_name).join(' + ') ||
-                row.category_name || t('enum.txType.' + row.tx_type)
+              const category = row.tx_type === 'transfer' ? t(transactionTypeKey(row))
+                : settlementTitle(row, t) || details?.splits?.map(p => p.category_name).join(' + ') ||
+                  row.category_name || t('enum.txType.' + row.tx_type)
               const original = settlementOriginal(row)
               const entry = byId.get(row.category_id || '') || byName.get(original
                 ? 'expense:' + original.category_name : row.category_kind + ':' + row.category_name)
@@ -208,7 +204,7 @@ export function TransactionTable({
                 <td className="break-words text-right tabular-nums">
                   <span className={'text-[15px] font-semibold ' + color}>
                     {hideAmounts ? '••••••' : <>
-                      {row.tx_type === 'income' ? '+' : row.tx_type === 'expense' ? '−' : '⇄ '}
+                      {row.tx_type === 'transfer' ? '⇄ ' : row.tx_type === 'income' ? '+' : amount > 0 ? '−' : ''}
                       {code !== currency && code + ' '}{format(amount)}
                     </>}
                   </span>

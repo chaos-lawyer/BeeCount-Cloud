@@ -232,6 +232,8 @@ export type FinancialDetails = {
   original_transaction_id?: string
   reimbursement_batch_id?: string | null
   reimbursement_closed?: boolean
+  /** Blank on legacy transfers. A credit-card destination is then the default. */
+  is_repayment?: boolean | null
   debt_kind?: DebtKind
   debt_origin_id?: string
 }
@@ -280,6 +282,8 @@ export type ReadTransaction = {
   from_account_id?: string | null
   to_account_name: string | null
   to_account_id?: string | null
+  /** Read projection only, never written into the synced transaction. */
+  to_account_type?: string | null
   tags: string | null
   tags_list: string[]
   tag_ids?: string[]

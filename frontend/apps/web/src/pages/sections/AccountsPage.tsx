@@ -324,6 +324,7 @@ export function AccountsPage() {
   )
 
   const refresh = useCallback(async () => {
+    const seq = ++statementReqSeq.current
     try {
       const tzOffsetMinutes = -new Date().getTimezoneOffset()
       const [accountRows, tagRows, history] = await Promise.all([
@@ -333,12 +334,12 @@ export function AccountsPage() {
         // 否则切到无交易的账本时趋势会空,而净资产卡(全局账户余额)仍有数据,口径不一致。
         fetchNetWorthHistory(token, { tzOffsetMinutes }).catch(() => null),
       ])
+      if (statementReqSeq.current !== seq) return
       setRows(accountRows)
       setTags(tagRows)
       setNetWorthHistory(history)
 
       // 信用卡本期账单在后台异步派生，不阻塞账户列表首屏渲染。
-      const seq = ++statementReqSeq.current
       void loadCreditCardStatementsBatch(token, accountRows)
         .then((nextStatements) => {
           if (statementReqSeq.current === seq) {
@@ -357,6 +358,7 @@ export function AccountsPage() {
           fetchExchangeRates(token, base).catch(() => null),
           fetchExchangeRateOverrides(token).catch(() => [] as ExchangeRateOverride[]),
         ])
+        if (statementReqSeq.current !== seq) return
         setRates(r)
         setRateOverrides(o)
       } else {
@@ -364,13 +366,15 @@ export function AccountsPage() {
         setRateOverrides([])
       }
     } catch (err) {
+      if (statementReqSeq.current !== seq) return
+      setCreditStatements({})
       notifyError(err)
     }
   }, [token, base, notifyError])
 
   useEffect(() => {
     void refresh()
-    const changed = () => { void refresh() }
+    const changed = () => { setCreditStatements({}); void refresh() }
     window.addEventListener(CREDIT_ALLOCATION_CHANGED, changed)
     return () => window.removeEventListener(CREDIT_ALLOCATION_CHANGED, changed)
   }, [refresh])
