@@ -55,6 +55,21 @@ describe('账户详情中的交易行', () => {
     expect(render(true, vi.fn())).not.toContain(label)
   })
 
+  it('紧凑流水的编辑和删除独占网格单元，只读行不预留操作列', () => {
+    const render = (canManage: boolean) => renderToStaticMarkup(
+      <LocaleProvider dictionaries={dictionaries}>
+        <TransactionList variant="compact" items={[{
+          ...tx, tx_type: 'expense', category_name: '交通', account_name: '蚂蚁花呗', amount: 226,
+        }]} canManage={canManage} onSelect={vi.fn()} onEdit={vi.fn()} onDelete={vi.fn()} />
+      </LocaleProvider>,
+    )
+    const editable = render(true)
+    expect(editable).toMatch(/class="grid [^"]*bc-compact-actions"/)
+    expect(editable).toMatch(/>蚂蚁花呗<\/span><\/div><div class="bc-row-actions [^"]*col-start-2/)
+    expect(editable.match(/bc-row-actions/g)).toHaveLength(1)
+    expect(render(false)).not.toMatch(/bc-compact-actions|bc-row-actions/)
+  })
+
   it.each(['current', 'all'] as const)('按原账本和交易身份打开详情 (%s)', (scope) => {
     const edit = vi.fn()
     const remove = vi.fn()

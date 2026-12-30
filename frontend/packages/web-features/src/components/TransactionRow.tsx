@@ -143,9 +143,9 @@ export function TransactionRow({
     note: row.note,
   })
   const isCompact = variant === 'compact'
-  // Keep the refund/reimbursement type visible on narrow screens, even with
-  // action buttons, a note and a ledger chip in the same row.
-  const stackActions = isCompact || Boolean(receiptTitle)
+  // Compact rows place actions in their own grid cell. Regular receipt rows
+  // keep them below the account so the receipt title has room.
+  const stackActions = !isCompact && Boolean(receiptTitle)
   // Day cards have room for the ledger under the title, even when a
   // transfer needs both account names in the opposite column.
   const stackLedger = omitDate || Boolean(receiptTitle)
@@ -193,7 +193,8 @@ export function TransactionRow({
 
   // 在窄屏弹窗保留可直接操作的编辑和删除按钮。
   const actions = !selectionMode && (!isCompact || canManage) && (onEdit || onDelete) ? (
-    <div className={`bc-row-actions flex items-center gap-0.5 transition-opacity ${onSelect && !isCompact ? 'max-md:hidden' : ''}`}>
+    <div className={`bc-row-actions flex items-center gap-0.5 transition-opacity ${isCompact
+      ? 'col-start-2 mt-1 justify-self-end' : onSelect ? 'max-md:hidden' : ''}`}>
       {onEdit ? (
         <button
           type="button"
@@ -245,7 +246,7 @@ export function TransactionRow({
           : undefined
       }
       className={`group relative flex items-start gap-3 py-2.5 ${
-        isCompact ? `px-3 sm:px-4 ${actions ? 'bc-compact-actions' : ''}` : 'px-4'
+        isCompact ? 'px-3 sm:px-4' : 'px-4'
       } transition-colors hover:bg-muted/50 ${
         isInteractive ? 'cursor-pointer' : ''
       } ${selectionMode && selected ? 'bg-primary/8' : ''} ${className || ''}`}
@@ -267,10 +268,9 @@ export function TransactionRow({
           />
         </div>
       ) : null}
-      <div
-        className="min-w-0 flex-1 grid gap-x-3"
-        style={{ gridTemplateColumns: 'minmax(0, 1fr) fit-content(52%)' }}
-      >
+      <div className={`grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_fit-content(52%)] gap-x-3 ${
+        isCompact && actions ? 'bc-compact-actions' : ''
+      }`}>
         {/* 左上:分类 + 备注 + 账本名(showLedger,主题色) — self-start 钉到 row 顶部 */}
         <div className="flex min-w-0 items-center gap-2 self-start">
           {categoryEntry || FallbackIcon ? (
@@ -295,7 +295,7 @@ export function TransactionRow({
 
         {/* 右上:hover 动作 + 金额 — self-start 钉顶 */}
         <div className="flex min-w-0 items-center justify-end gap-2 self-start text-right">
-          {!stackActions && actions}
+          {!isCompact && !stackActions && actions}
           <span className={`min-w-0 break-words font-mono tabular-nums font-bold ${amountClass} ${isCompact || (!hideAmounts && amount >= 1e9) ? 'text-sm' : 'text-base'}`}>
             {hideAmounts ? '••••••' : <>
             {sign}
@@ -393,6 +393,7 @@ export function TransactionRow({
           ) : null}
           {stackActions && actions}
         </div>
+        {isCompact && actions}
       </div>
     </div>
   )

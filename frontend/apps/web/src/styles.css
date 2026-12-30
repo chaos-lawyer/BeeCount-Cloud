@@ -151,14 +151,17 @@
 /* Only hide secondary row actions when hover is really available. */
 @media (hover: hover) and (pointer: fine) {
   .group:not(:hover):not(:focus-within) .bc-row-actions { opacity: 0; }
-  @media (min-width: 768px) {
-    .bc-compact-actions { padding-right: 7.5rem; }
-    .bc-compact-actions .bc-row-actions {
-      position: absolute;
-      right: .75rem;
-      top: 50%;
-      transform: translateY(-50%);
-    }
+}
+
+/* Keep the action column in flow so hovering never covers or shifts the amount. */
+@media (hover: hover) and (pointer: fine) and (min-width: 768px) {
+  .grid.bc-compact-actions {
+    grid-template-columns: minmax(0, 1fr) max-content fit-content(52%);
+  }
+  .bc-compact-actions > .bc-row-actions {
+    grid-row: 1 / 3;
+    align-self: center;
+    margin-top: 0;
   }
 }
 
