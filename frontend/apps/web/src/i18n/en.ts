@@ -1818,6 +1818,8 @@ const en = {
   'recording.receivingAccountRequired': 'Select the receiving account',
   'recording.settlementError': 'Unable to load or update settlement',
   'recording.hideTags': 'Hide tags in recording',
+  'recording.preferCategoryAccount': 'Use the last account for this category',
+  'recording.preferCategoryAccount.hint': 'Use the last account in this ledger unless you choose another. This setting is saved only in this browser.',
   'recording.reimburse': 'Reimbursement',
   'recording.debtType': 'Transfer purpose',
   'recording.debt.borrow': 'Borrow',

@@ -1285,6 +1285,8 @@ const it = {
   "calendar.dayFailed": "Impossibile caricare i movimenti del giorno",
   "calendar.retry": "Riprova",
   "transactions.unconverted": "Da convertire",
+  "recording.preferCategoryAccount": "Usa l’ultimo conto per questa categoria",
+  "recording.preferCategoryAccount.hint": "La scelta manuale ha la precedenza sull’ultimo conto usato in questo registro. L’impostazione viene salvata solo in questo browser.",
   "recording.fee": "Commissione",
   "calendar.prevMonth": "Mese precedente",
   "calendar.nextMonth": "Mese successivo",

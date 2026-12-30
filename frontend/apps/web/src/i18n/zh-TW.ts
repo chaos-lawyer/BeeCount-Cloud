@@ -1752,6 +1752,8 @@ const zhTW = {
   'recording.receivingAccountRequired': '請選擇收款帳戶',
   'recording.settlementError': '讀取或更新結算失敗',
   'recording.hideTags': '隱藏記帳標籤入口',
+  'recording.preferCategoryAccount': '優先使用同分類上次的帳戶',
+  'recording.preferCategoryAccount.hint': '在目前帳本內比對，手動選擇的帳戶優先。此設定僅儲存於目前的瀏覽器。',
   'recording.reimburse': '報銷',
   'recording.debtType': '轉帳用途',
   'recording.debt.borrow': '借入',

@@ -19,6 +19,8 @@ import { useAttachmentPreview } from '../../context/AttachmentPreviewContext'
 import { useAttachmentCache } from '../../context/AttachmentCacheContext'
 import { useToken } from '../../context/AuthContext'
 import { followSettlement, loadSettlementTarget, type SettlementTarget } from '../../lib/settlementNavigation'
+import { settlementPrefill } from '../../lib/settlementDefaults'
+import { getLocalSync } from '../../local/store'
 import { OriginalTransactionLink, ReimbursementList, SettlementRecords, type OpenSettlement } from './SettlementLinks'
 import { splitNet } from '../../lib/categoryPosting'
 import { dispatchOpenNewTx } from '../../lib/txDialogEvents'
@@ -192,7 +194,7 @@ function TransactionContent({
     dispatchOpenNewTx({
       ledgerId,
       currency: tx.currency_code || undefined,
-      settlement: { original_transaction_id: originalId, settlement_kind: kind },
+      settlement: settlementPrefill(tx, kind, settlement, getLocalSync().operations),
     })
   }
 

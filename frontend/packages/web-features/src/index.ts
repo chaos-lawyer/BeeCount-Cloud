@@ -47,7 +47,7 @@ export * from './features/TagsPanel'
 export * from './features/TransactionsPanel'
 export * from './format'
 export * from './forms'
-export { useHideRecordingTags } from './lib/recordingPreferences'
+export { useHideRecordingTags, usePreferCategoryAccount } from './lib/recordingPreferences'
 export * from './nav'
 export * from './permissions'
 

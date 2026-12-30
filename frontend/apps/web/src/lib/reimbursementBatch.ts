@@ -14,9 +14,10 @@ export function makeAllocations(rows: ReadTransaction[], amounts: Map<string, st
   for (const row of rows) {
     const text = amounts.get(row.id)
     if (text === undefined) continue
-    if (!/^\d+(\.\d{1,2})?$/.test(text.trim()) || row.revision == null) return null
-    const amount = Math.round(Number(text) * 100)
+    if (row.revision == null || (text !== '' && !/^\d+(\.\d{1,2})?$/.test(text))) return null
     const remaining = outstandingMinor(row)
+    // An empty input uses the selected snapshot's balance, without a decimal round trip.
+    const amount = text === '' ? remaining : Math.round(Number(text) * 100)
     if (!Number.isSafeInteger(amount) || amount <= 0 || !remaining) return null
     total += amount
     allocations.push({

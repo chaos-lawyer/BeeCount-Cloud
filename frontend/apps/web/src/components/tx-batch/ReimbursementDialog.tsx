@@ -14,6 +14,7 @@ import { useSharedLedgerResources } from '../../context/SharedLedgerResourcesCon
 import { localizeError } from '../../i18n/errors'
 import { bundleToReadResources, filterTransactionAccounts, isSharedEditorLedger } from '../../lib/shared-ledger-mappers'
 import { makeAllocations, maxBatchSize, outstandingMinor } from '../../lib/reimbursementBatch'
+import { lastReimbursementAccountId, rememberReimbursementAccount } from '../../lib/settlementDefaults'
 
 const pageSize = 100
 const selectClass = 'h-9 min-w-0 w-full truncate rounded-md border bg-background px-2 text-sm font-normal'
@@ -45,7 +46,7 @@ function BatchForm({ hideAmounts, ledgers, ledger, onClose, onSaved, onSelect, o
   const t = useT()
   const { masked, toggle: toggleAmounts } = useDialogAmounts(hideAmounts)
   const { locale } = useLocale()
-  const { token } = useAuth()
+  const { token, sessionUserId } = useAuth()
   const book = ledger.ledger_id
   const base = ledger.currency || 'CNY'
   const shared = isSharedEditorLedger(ledger)
@@ -57,10 +58,10 @@ function BatchForm({ hideAmounts, ledgers, ledger, onClose, onSaved, onSelect, o
   const [offset, setOffset] = useState(0)
   const [loading, setLoading] = useState(true)
   const [more, setMore] = useState(false)
-  const [amounts, setAmounts] = useState(() => new Map(
-    initialSelection?.map(row => [row.id, (outstandingMinor(row) / 100).toFixed(2)] as const),
+  const [amounts, setAmounts] = useState(() => new Map<string, string>(
+    initialSelection?.map(row => [row.id, '']),
   ))
-  const [accountId, setAccountId] = useState('')
+  const [chosenAccountId, setChosenAccountId] = useState<string>()
   const [time, setTime] = useState(() => isoToDatetimeLocal(new Date().toISOString()))
   const [review, setReview] = useState(false)
   const [error, setError] = useState('')
@@ -104,8 +105,11 @@ function BatchForm({ hideAmounts, ledgers, ledger, onClose, onSaved, onSelect, o
   const allSelected = amounts.size >= Math.min(sameCurrency.length, maxBatchSize)
   const accounts = filterTransactionAccounts({
     accounts: shared ? bundleToReadResources(bundle).accounts : own, currency, isSharedEditor: shared,
-  }).filter(a => !a.hidden && a.name)
-  const account = accounts.find(a => a.id === accountId)
+  }).filter(a => !a.hidden && a.id && a.name?.trim())
+  const rememberedAccountId = useMemo(() => lastReimbursementAccountId(sessionUserId, book, currency),
+    [sessionUserId, book, currency])
+  // Loading or refreshing options must respect an explicit choice, including clearing it.
+  const account = accounts.find(a => a.id === (chosenAccountId ?? rememberedAccountId))
   const plan = makeAllocations(selected, amounts)
   const shown = review ? selected : rows
   const compatible = (row: ReadTransaction) => !amounts.size || (row.currency_code || base).toUpperCase() === currency
@@ -115,8 +119,8 @@ function BatchForm({ hideAmounts, ledgers, ledger, onClose, onSaved, onSelect, o
 
   function toggle(row: ReadTransaction) {
     const next = new Map(amounts)
-    if (!next.delete(row.id)) next.set(row.id, (outstandingMinor(row) / 100).toFixed(2))
-    if (!next.size) setAccountId('')
+    if (!next.delete(row.id)) next.set(row.id, '')
+    if (!next.size) setChosenAccountId(undefined)
     setAmounts(next)
   }
 
@@ -138,6 +142,7 @@ function BatchForm({ hideAmounts, ledgers, ledger, onClose, onSaved, onSelect, o
         attempt.current = { fingerprint, id }
       }
       await reimburseTransactions(token, book, payload, attempt.current.id)
+      rememberReimbursementAccount(sessionUserId, book, currency, account.id)
       onSaved(selected.length, book)
     } catch (err) {
       const changed = err instanceof ApiError && err.status === 409
@@ -166,13 +171,13 @@ function BatchForm({ hideAmounts, ledgers, ledger, onClose, onSaved, onSelect, o
               onClick={() => {
                 if (allSelected) {
                   setAmounts(new Map())
-                  setAccountId('')
+                  setChosenAccountId(undefined)
                   return
                 }
                 const next = new Map(amounts)
                 for (const row of sameCurrency) {
                   if (next.size >= maxBatchSize) break
-                  if (!next.has(row.id)) next.set(row.id, (outstandingMinor(row) / 100).toFixed(2))
+                  if (!next.has(row.id)) next.set(row.id, '')
                 }
                 setAmounts(next)
               }}>{t(amounts.size && allSelected ? 'batchReimbursement.clear' : 'batchReimbursement.all')}</Button>
@@ -181,7 +186,7 @@ function BatchForm({ hideAmounts, ledgers, ledger, onClose, onSaved, onSelect, o
           <div className="grid min-w-0 gap-3 sm:grid-cols-2">
             <label className="min-w-0 space-y-1 text-xs font-medium">
               <span>{t('batchReimbursement.account')}</span>
-              <select className={selectClass} value={accountId} disabled={saving || isLoading} onChange={e => setAccountId(e.target.value)}>
+              <select className={selectClass} value={account?.id ?? ''} disabled={saving || isLoading} onChange={e => setChosenAccountId(e.target.value)}>
                 <option value="">{t(isLoading ? 'common.loading' : accounts.length ? 'recording.receivingAccountRequired' : 'batchReimbursement.noAccount')}</option>
                 {accounts.map(a => (
                   <option key={a.id} value={a.id}>{a.name}{a.card_last_four ? ' · ' + a.card_last_four : ''}</option>
@@ -217,8 +222,9 @@ function BatchForm({ hideAmounts, ledgers, ledger, onClose, onSaved, onSelect, o
                   </span>
                 </span>
                 {masked ? <span>••••••</span> : review ? (
-                  <input className="h-9 w-28 rounded-md border bg-background px-2 text-right tabular-nums" inputMode="decimal"
+                  <input className="h-9 w-28 rounded-md border bg-background px-2 text-right tabular-nums placeholder:text-muted-foreground" inputMode="decimal"
                     disabled={saving} aria-label={t('batchReimbursement.amount') + ' ' + name + ' ' + (row.note || '')}
+                    placeholder={(outstandingMinor(row) / 100).toFixed(2)}
                     value={amounts.get(row.id) ?? ''} onChange={e => setAmounts(new Map(amounts).set(row.id, e.target.value))} />
                 ) : <Amount value={outstandingMinor(row) / 100} currency={row.currency_code || base} showCurrency compact={false} />}
               </label>

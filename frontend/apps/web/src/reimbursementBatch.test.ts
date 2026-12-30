@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { fetchWorkspaceTransactions, reimburseTransactions, type ReadTransaction } from '@beecount/api-client'
-import { makeAllocations, outstandingMinor } from './lib/reimbursementBatch'
+import { makeAllocations, maxBatchSize, outstandingMinor } from './lib/reimbursementBatch'
 
 const expense = {
   id: 'fare', amount: 10.11, revision: 5,
@@ -22,11 +22,38 @@ it('uses integer cents and accounts for all previous refunds and reimbursements'
   })
 })
 
-it('rejects stale selection, invalid precision, non-positive and unsafe amounts', () => {
-  for (const amount of ['-1', '0', '1e3', '1.234', '', '9007199254740993']) {
+it('uses each selected balance until overridden and restores it when cleared', () => {
+  const amounts = new Map([['fare', ''], ['tea', '']])
+  const defaults = makeAllocations(rows, amounts)
+  expect(defaults).toEqual({
+    total: 721,
+    allocations: [
+      { original_transaction_id: 'fare', expected_revision: 5, remaining_minor: 410, amount_minor: 410 },
+      { original_transaction_id: 'tea', expected_revision: 14, remaining_minor: 311, amount_minor: 311 },
+    ],
+  })
+  amounts.set('fare', '2.04')
+  expect(makeAllocations(rows, amounts)?.total).toBe(515)
+  amounts.set('fare', '')
+  expect(makeAllocations(rows, amounts)).toEqual(defaults)
+  amounts.delete('fare')
+  expect(makeAllocations(rows, amounts)?.total).toBe(311)
+})
+
+it('rejects whitespace, invalid precision, non-positive and unsafe amounts', () => {
+  for (const amount of ['-1', '0', '0.00', '1e3', '1.234', ' ', ' 5 ', 'abc', '9007199254740993']) {
     expect(makeAllocations(rows, new Map([['fare', amount]]))).toBeNull()
   }
-  expect(makeAllocations(rows, new Map([['missing', '1.01']]))).toBeNull()
+})
+
+it('keeps revision, stale row, duplicate and batch size guards for default amounts', () => {
+  const selected = new Map([['fare', '']])
+  expect(makeAllocations([{ ...expense, revision: undefined }], selected)).toBeNull()
+  expect(makeAllocations([{ ...expense, amount: 6.01 }], selected)).toBeNull()
+  expect(makeAllocations(rows, new Map([['missing', '']]))).toBeNull()
+  expect(makeAllocations([expense, expense], selected)).toBeNull()
+  const many = Array.from({ length: maxBatchSize + 1 }, (_, i) => ({ ...expense, id: String(i) }))
+  expect(makeAllocations(many, new Map(many.map(row => [row.id, ''])))).toBeNull()
 })
 
 it('opts into grouped pagination explicitly and sends one idempotent request', async () => {

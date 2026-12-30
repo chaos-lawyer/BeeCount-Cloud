@@ -1860,6 +1860,8 @@ const zhCN = {
   'recording.receivingAccountRequired': '请选择收款账户',
   'recording.settlementError': '读取或更新结算失败',
   'recording.hideTags': '隐藏记账标签入口',
+  'recording.preferCategoryAccount': '优先使用同分类上次的账户',
+  'recording.preferCategoryAccount.hint': '在当前账本内匹配，手动选择的账户优先。此设置仅保存在当前浏览器。',
   'recording.reimburse': '报销',
   'recording.debtType': '转账用途',
   'recording.debt.borrow': '借入',

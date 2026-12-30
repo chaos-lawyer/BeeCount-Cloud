@@ -1,5 +1,4 @@
 import type {
-  FinancialDetails,
   ReadLedger,
   WorkspaceAccount,
   WorkspaceCategory,
@@ -7,6 +6,7 @@ import type {
   WorkspaceTransaction,
 } from '@beecount/api-client'
 import { transactionTimeForDay } from '@beecount/web-features'
+import type { settlementPrefill } from './settlementDefaults'
 
 /**
  * 跨组件触发实体详情/编辑弹窗的轻量事件总线 — 让 CommandPalette 等不在
@@ -46,7 +46,7 @@ export type NewTxPrefill = {
   accountId?: string
   categoryId?: string
   tagId?: string
-  settlement?: Pick<FinancialDetails, 'original_transaction_id' | 'settlement_kind'>
+  settlement?: ReturnType<typeof settlementPrefill>
   debtPayment?: {
     kind: 'repay' | 'collect'
     originalId: string

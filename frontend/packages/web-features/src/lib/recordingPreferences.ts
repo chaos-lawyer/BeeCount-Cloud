@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 
 const hideTagsKey = 'beecount:hide-recording-tags'
+const preferCategoryAccountKey = 'beecount:prefer-category-account'
 const eventName = 'beecount:recording-preferences'
 // Keep the current tab usable when the browser denies persistent storage.
 const unsaved = new Map<string, string>()
@@ -36,6 +37,11 @@ function subscribe(onChange: () => void) {
 export function useHideRecordingTags(): readonly [boolean, (value: boolean) => void] {
   const hidden = useSyncExternalStore(subscribe, () => readPreference(hideTagsKey) === 'true', () => false)
   return [hidden, value => savePreference(hideTagsKey, String(value))]
+}
+
+export function usePreferCategoryAccount(): readonly [boolean, (value: boolean) => void] {
+  const enabled = useSyncExternalStore(subscribe, () => readPreference(preferCategoryAccountKey) !== 'false', () => true)
+  return [enabled, value => savePreference(preferCategoryAccountKey, String(value))]
 }
 
 export type RecordingGrid = 'category' | 'account'

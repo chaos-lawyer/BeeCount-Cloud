@@ -33,13 +33,14 @@ import type {
 
 import { TransactionAttachmentEditor, type TransactionAttachmentEditorHandle } from '../components/TransactionAttachmentEditor'
 import { CurrencySelectorTrigger } from '../components/CurrencySelector'
+import { useDialogAmounts } from '../components/AmountVisibility'
 import { TransactionAccountGrid, TransactionCategoryGrid } from '../components/TransactionChoices'
 import { TagChip } from '../components/TagChip'
 import { canRecordAgain, copyTransactionDraft, nextTransactionDraft, sameTransferAccount, swapTransferAccounts, switchTransactionMode, type TransactionModeMemory } from '../lib/transactionEditor'
 import { TagPickerDialog } from '../components/TagPickerDialog'
 import { TransactionList } from '../components/TransactionList'
 import { useSingleFlight } from '../lib/singleFlight'
-import { useHideRecordingTags } from '../lib/recordingPreferences'
+import { useHideRecordingTags, usePreferCategoryAccount } from '../lib/recordingPreferences'
 import {
   TRANSACTION_TIME_MIN_LOCAL,
   datetimeLocalToIso,
@@ -341,12 +342,15 @@ export function TransactionsPanel({
     validLinks && !dictionariesLoading && canWrite && !saving && !selectingImages
   const selectedTags = form.tags
   const [hideRecordingTags] = useHideRecordingTags()
+  const [preferCategoryAccount] = usePreferCategoryAccount()
   const [adjustment, setAdjustment] = useState<'fee_minor' | 'discount_minor' | null>(null)
   const [adjustmentValue, setAdjustmentValue] = useState('')
   const [deductFee, setDeductFee] = useState(false)
   const financial = form.financial_details || defaultFinancialDetails
   const linkedDebt = Boolean(financial.debt_origin_id)
   const amounts = financialAmounts(form)
+  const suggested = !!linkedReceipt && !form.editingId && !!form.settlementDefaultMinor
+  const { masked: maskReceipt, toggle: toggleReceipt } = useDialogAmounts(!!linkedReceipt && !!hideAmounts, open)
   const adjustmentLabel = adjustment === 'fee_minor' ? t('recording.fee') : t('recording.discount')
   const parsedAdjustment = Math.round(Number(adjustmentValue.replace(',', '.')) * 100)
   const validAdjustment = /^\d+(?:[.,]\d{0,2})?$/.test(adjustmentValue) && Number.isSafeInteger(parsedAdjustment)
@@ -390,7 +394,10 @@ export function TransactionsPanel({
       }
       modes.current = {}
       timeEditBaseRef.current = null
-      onFormChange(nextTransactionDraft(form))
+      const next = nextTransactionDraft(form)
+      // 连续记账时保留同分类选择，换分类后可继续使用新分类的历史账户。
+      if (preferCategoryAccount && next.category_id && !isTransfer) next.accountSource = 'category'
+      onFormChange(next)
       // Remount the draft fields to release attachment URLs, searches and local allocation edits.
       setDraftNumber((value) => value + 1)
     })
@@ -401,7 +408,7 @@ export function TransactionsPanel({
     onFormChange({
       ...form,
       currency: code === baseCurrency ? '' : code,
-      account_id: '', account_name: '',
+      account_id: '', account_name: '', accountSource: undefined,
       from_account_id: '', from_account_name: '',
       to_account_id: '', to_account_name: '',
     })
@@ -411,7 +418,7 @@ export function TransactionsPanel({
     modes.current = {}
     onFormChange({
       ...form, financial_details: { ...financial, splits: undefined, shares: undefined, refund_category_id: undefined, payer: undefined }, category_id: '', category_name: '', tags: [],
-      account_id: '', account_name: '', from_account_id: '', from_account_name: '',
+      account_id: '', account_name: '', accountSource: undefined, from_account_id: '', from_account_name: '',
       to_account_id: '', to_account_name: '',
     })
     onWriteLedgerIdChange(ledgerId)
@@ -589,10 +596,16 @@ export function TransactionsPanel({
 
               <div className="min-w-0 space-y-3">
                 <div className="space-y-1">
-                  <Label htmlFor={amountId}>{t('transactions.table.amount')}</Label>
+                  <div className="flex items-center gap-1">
+                    <Label htmlFor={amountId}>{t('transactions.table.amount')}</Label>
+                    {toggleReceipt}
+                  </div>
                   <div className="flex items-center gap-2">
-                    <Input id={amountId} inputMode="decimal" className={`h-14 min-w-0 flex-1 rounded-xl border-transparent bg-muted/70 text-2xl font-semibold tracking-tight tabular-nums focus-visible:bg-card sm:text-[28px] ${transactionAmountClass(form)}`}
-                      placeholder={t('transactions.placeholder.amount')} value={form.amount}
+                    <Input id={amountId} inputMode="decimal" className={`h-14 min-w-0 flex-1 rounded-xl border-transparent bg-muted/70 text-2xl font-semibold tracking-tight tabular-nums focus-visible:bg-card sm:text-[28px] ${transactionAmountClass(form)} ${suggested ? 'placeholder:font-normal placeholder:opacity-75' : ''}`}
+                      type={maskReceipt ? 'password' : 'text'} autoComplete={linkedReceipt ? 'off' : undefined}
+                      placeholder={suggested && !form.amount && amounts
+                        ? maskReceipt ? '••••••' : amounts.amount.toFixed(2)
+                        : t('transactions.placeholder.amount')} value={form.amount}
                       onChange={(e) => onFormChange({ ...form, amount: e.target.value })} />
                     <CurrencySelectorTrigger className="h-14 w-[38%] shrink-0 rounded-xl" value={form.currency || baseCurrency}
                       disabled={!!linkedReceipt || linkedDebt} onChange={changeCurrency}
@@ -603,7 +616,7 @@ export function TransactionsPanel({
                   <TransactionAccountGrid label={t('transactions.table.account')} rows={accounts}
                     name={form.account_name} id={form.account_id} optional={!linkedReceipt}
                     disabled={dictionariesLoading}
-                    onSelect={(row) => onFormChange({ ...form, account_name: row?.name || '', account_id: row?.id || '' })} />
+                    onSelect={(row) => onFormChange({ ...form, accountSource: 'manual', account_name: row?.name || '', account_id: row?.id || '' })} />
                 )}
                 <div className="min-w-0 space-y-1">
                   <Label htmlFor={timeId}>{t('transactions.table.time')}</Label>

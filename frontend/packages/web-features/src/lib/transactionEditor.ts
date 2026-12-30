@@ -81,6 +81,7 @@ export function copyTransactionDraft(tx: ReadTransaction): TxForm | null {
   const source = transactionEditDraft(tx)
   return {
     ...nextTransactionDraft(source),
+    accountSource: 'manual',
     happened_at: txDefaults().happened_at,
     amount: source.amount,
     note: source.note,
@@ -179,6 +180,7 @@ export function switchTransactionMode(
     const transfer = {
       ...draft,
       category_id: '', category_name: '', exclude_from_budget: false, exclude_from_stats: false,
+      accountSource: undefined,
       account_name: '', account_id: '',
       from_account_id: outgoing ? form.account_id : pair?.from_account_id,
       from_account_name: outgoing ? form.account_name : pair?.from_account_name || '',

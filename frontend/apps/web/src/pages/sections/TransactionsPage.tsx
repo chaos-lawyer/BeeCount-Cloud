@@ -31,6 +31,7 @@ import {
 } from 'lucide-react'
 import { AmountVisibilityButton, useAmountVisibility } from '../../components/AmountVisibility'
 import { useTransactionAccounts } from '../../hooks/useTransactionAccounts'
+import { useCategoryAccount } from '../../hooks/useCategoryAccount'
 import { useTransactionView } from '../../hooks/useTransactionView'
 import { outstandingMinor } from '../../lib/reimbursementBatch'
 
@@ -605,19 +606,23 @@ export function TransactionsPage() {
     () => recordingCategories(txAllCategories, txContextLedger?.category_preferences),
     [txAllCategories, txContextLedger?.category_preferences],
   )
-  const txForm = useMemo(
+  const categorizedDraft = useMemo(
     () => txDialogOpen ? withDefaultTxCategory(txDraft, txWriteCategories) : txDraft,
     [txDialogOpen, txDraft, txWriteCategories],
   )
 
-  const txFormCurrency = (txForm.currency || txWriteLedgerCurrency).toUpperCase()
+  const txFormCurrency = (categorizedDraft.currency || txWriteLedgerCurrency).toUpperCase()
   const txWriteAccounts = useTransactionAccounts({
     accounts: txIsSharedEditor ? sharedAsRead.accounts : dictionaryReady ? txDictionaryAccounts : [],
-    form: txForm,
+    form: categorizedDraft,
     currency: txFormCurrency,
     isSharedEditor: txIsSharedEditor,
     dictionaryUserId: txDictionaryUserId,
   })
+  const { form: txForm, remember: rememberCategoryAccount } = useCategoryAccount(
+    categorizedDraft, txWriteAccounts, txWriteLedgerId, txFormCurrency,
+    txDialogOpen && (!txDictionaryUserId || txDictionaryUserId === sessionUserId),
+  )
   const txWriteTags =
     txIsSharedEditor && sharedBundle ? sharedAsRead.tags : txDictionaryTags
   const txFilterAccountOptions = useMemo(() => {
@@ -1305,10 +1310,8 @@ export function TransactionsPage() {
       setErrorNotice(t('transactions.error.ledgerRequired'))
       return false
     }
-    // 金额必须 > 0 —— mobile addTransaction 也校验,跨端一致防止 0 元交易
-    // 污染统计 / 余额。
-    const amountNum = Number((txForm.amount || '').toString().trim())
-    if (!Number.isFinite(amountNum) || amountNum <= 0) {
+    const adjustment = financialAmounts(txForm)
+    if (!adjustment) {
       setErrorNotice(t('transactions.error.amountInvalid'))
       return false
     }
@@ -1344,11 +1347,6 @@ export function TransactionsPage() {
       // 「只改备注被今日汇率重算」的快照漂移;改回本位币显式发 base+amount)。
       // 两个转账账户按同一币种筛选。不得用 1:1 替代缺失的汇率。
       let currencyFields: { currency_code?: string; native_amount?: number } = {}
-      const adjustment = financialAmounts(txForm)
-      if (!adjustment) {
-        setErrorNotice(t('transactions.error.amountInvalid'))
-        return false
-      }
       const submitAmount = adjustment.amount
       try {
         const resolved = await resolveCurrencyFields({
@@ -1384,6 +1382,7 @@ export function TransactionsPage() {
             })
           : createTransaction(token, ledgerId, base, payload)
       )
+      rememberCategoryAccount(payload.account_id)
       afterTransactionWrite(ledgerId, res, t(txForm.editingId ? 'notice.txUpdated' : 'notice.txCreated'))
     } catch (err) {
       if (await handleWriteFailure(err, 'transactions', ledgerId).catch(() => false)) return false
