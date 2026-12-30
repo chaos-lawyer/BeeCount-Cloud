@@ -48,7 +48,7 @@ export function CreditPayments({ statement, currency, refresh, onAddForDate }: {
     {failed && <p role="alert" className="text-destructive">
       {t('accounts.credit.allocation.failed')} <button type="button" className="underline" onClick={refresh}>{t('recon.refresh')}</button>
     </p>}
-    <fieldset disabled={busy} className="max-h-52 divide-y overflow-auto">
+    <fieldset disabled={busy} className="min-w-0 divide-y">
       {statement.payments.map(row => <Payment key={JSON.stringify([row.tx.ledger_id, row.tx.id])}
         onAddForDate={onAddForDate} row={row} currency={currency} save={value => void save(row, value)} />)}
     </fieldset>

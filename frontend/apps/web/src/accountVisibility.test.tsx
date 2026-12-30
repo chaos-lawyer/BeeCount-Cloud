@@ -39,6 +39,28 @@ const statement = computeCreditCardStatementFromRows({
   ],
 })!
 
+it('信用卡摘要和流水共用滚动区，额度默认折叠，记账与核对固定在底栏', () => {
+  const html = renderToStaticMarkup(
+    <LocaleProvider dictionaries={dictionaries}>
+      <AccountDetailDialog account={card} creditStatement={statement}
+        scope="all" onScopeChange={vi.fn()} onClose={vi.fn()} onLoadMore={vi.fn()} onNewTransaction={vi.fn()}
+        transactions={[payment]} total={1} offset={1} tags={[]} loading={false} />
+    </LocaleProvider>,
+  )
+  const [body, footer] = html.split('<footer')
+  expect(body.match(/overflow-(?:y-)?auto/g)).toHaveLength(1)
+  const panelId = body.match(/aria-controls="([^"]+)" aria-expanded="false"/)?.[1]
+  expect(panelId).toBeTruthy()
+  const [summary, details] = body.split(`id="${panelId}" hidden=""`)
+  expect(summary).toContain('124.55 CNY')
+  expect(summary).toContain('Due date passed 2d ago')
+  expect(summary).not.toContain('745.00')
+  expect(details).toContain('745.00')
+  expect(body).toContain('data-transaction-day=')
+  expect(footer).toContain(dictionaries.en['accounts.button.record'])
+  expect(footer).toContain('/app/reconciliation?account=card')
+})
+
 describe('资产金额隐私', () => {
   it('桌面每组三列，即使只有一个账户也保留列宽和分组标题', () => {
     const html = renderToStaticMarkup(

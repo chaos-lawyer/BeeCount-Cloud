@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 
 import type { AttachmentRef } from '@beecount/api-client'
 import type {
@@ -105,12 +105,12 @@ export function AccountDetailDialog({
   const { masked, toggle } = useDialogAmounts(hideAmounts, Boolean(account))
   const noteDisplayMode = profileMe?.appearance?.note_display_mode ?? 'category'
   const showTransactionTime = useShowTransactionTime()
-  const [breakdownOpen, setBreakdownOpen] = useState(false)
+  const scrollArea = useRef<HTMLDivElement>(null)
 
-  // 切换账户或关闭弹窗时重置本期明细折叠态，对齐 App v2 默认折叠层级。
+  // 切换账本从最新流水开始，追加分页时保留原位置。
   useEffect(() => {
-    setBreakdownOpen(false)
-  }, [account?.id])
+    if (scrollArea.current) scrollArea.current.scrollTop = 0
+  }, [scope])
 
   const isCreditCard = (account?.account_type || '') === 'credit_card'
   const accountType = account?.account_type || ''
@@ -121,8 +121,8 @@ export function AccountDetailDialog({
 
   return (
     <Dialog open={Boolean(account)} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="flex max-h-[85vh] max-w-[760px] flex-col gap-0 overflow-hidden p-0">
-        <DialogHeader className="flex flex-row flex-wrap items-center justify-between gap-2 border-b border-border/60 py-4 pl-5 pr-12">
+      <DialogContent className="flex max-h-[92dvh] max-w-[760px] flex-col gap-0 overflow-hidden p-0">
+        <DialogHeader className="shrink-0 flex-row flex-wrap items-center justify-between gap-2 space-y-0 border-b border-border/60 py-2.5 pl-4 pr-12 sm:pl-5">
           <div className="flex min-w-0 items-center gap-2.5">
             {toggle}
             {account ? (
@@ -150,31 +150,53 @@ export function AccountDetailDialog({
           <DetailScopeToggle value={scope} onChange={onScopeChange} className="shrink-0" />
         </DialogHeader>
         {account ? (
-          <div className="flex min-h-0 flex-1 flex-col">
-            {/* 统计 Hero：信用卡有本期账单时单主数字展示「本期应还」，否则回退总欠款/余额。 */}
-            {isCreditCard ? (
-              <CreditCardStatementHero
-                account={account}
-                masked={masked}
-                onAddForDate={onAddForDate}
-                statement={creditStatement}
-                statementLoading={creditStatementLoading}
-                statementError={creditStatementError}
-                onRetry={onRetryCreditStatement}
-                onSetupCreditDates={onSetupCreditDates}
-                breakdownOpen={breakdownOpen}
-                onToggleBreakdown={() => setBreakdownOpen((prev) => !prev)}
-                t={t}
-              />
-            ) : (
-              <AccountStatsHeader masked={masked} account={account} t={t} />
-            )}
-
-            {/* 信用卡 / 银行卡专属信息:bank_name / 卡号末 4 / 信用额度 /
-                账单日 / 还款日 + 倒计时。普通账户类型不渲染。 */}
-            <AccountCardInfo masked={masked} account={account} hasStatementHero={Boolean(isCreditCard && creditStatement)} t={t} />
-
-            <div className="flex flex-wrap items-center justify-end gap-2 px-5 py-2">
+          <>
+            {/* 摘要与流水共用滚动区，展开明细也不会挤走记账入口。 */}
+            <div key={account.id} ref={scrollArea} className="min-h-0 overflow-y-auto overscroll-contain [overflow-wrap:anywhere]">
+              {isCreditCard ? (
+                <CreditCardStatementHero
+                  account={account}
+                  masked={masked}
+                  onAddForDate={onAddForDate}
+                  statement={creditStatement}
+                  statementLoading={creditStatementLoading}
+                  statementError={creditStatementError}
+                  onRetry={onRetryCreditStatement}
+                  onSetupCreditDates={onSetupCreditDates}
+                  t={t}
+                />
+              ) : (
+                <AccountStatsHeader masked={masked} account={account} t={t} />
+              )}
+              {!isCreditCard || !creditStatement ? (
+                <AccountCardInfo masked={masked} account={account} t={t} />
+              ) : null}
+              <div className="bg-background">
+                <TransactionList
+                  onAddForDate={onAddForDate}
+                  dayCards={{ currency: account.currency }}
+                  items={transactions}
+                  tags={tags}
+                  variant="compact"
+                  {...transactionActions}
+                  hideAmounts={masked}
+                  onSelect={(row) => dispatchOpenDetailTx(row as WorkspaceTransaction)}
+                  loading={loading}
+                  hasMore={transactions.length < total}
+                  onLoadMore={() => {
+                    if (!loading) onLoadMore(account.id, offset)
+                  }}
+                  onPreviewAttachment={onPreviewAttachment as never}
+                  resolveAttachmentPreviewUrl={resolveAttachmentPreviewUrl as never}
+                  emptyTitle={t('transactions.empty.forAccount.title')}
+                  showLedger={scope === 'all'}
+                  noteDisplayMode={noteDisplayMode}
+                  showTransactionTime={showTransactionTime}
+                  currentAccountId={account.id}
+                />
+              </div>
+            </div>
+            <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border/60 px-4 py-2 sm:px-5">
               {onNewTransaction && !account.hidden ? (
                 <Button type="button" size="sm" className="mr-auto gap-1" onClick={onNewTransaction}>
                   <Plus size={15} aria-hidden />{t('accounts.button.record')}
@@ -184,32 +206,8 @@ export function AccountDetailDialog({
                 className="text-xs font-medium text-primary hover:underline">
                 {t('nav.reconciliation')} →
               </a>
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto bg-background">
-              <TransactionList
-                onAddForDate={onAddForDate}
-                dayCards={{ currency: account.currency }}
-                items={transactions}
-                tags={tags}
-                variant="compact"
-                {...transactionActions}
-                hideAmounts={masked}
-                onSelect={(row) => dispatchOpenDetailTx(row as WorkspaceTransaction)}
-                loading={loading}
-                hasMore={transactions.length < total}
-                onLoadMore={() => {
-                  if (!loading) onLoadMore(account.id, offset)
-                }}
-                onPreviewAttachment={onPreviewAttachment as never}
-                resolveAttachmentPreviewUrl={resolveAttachmentPreviewUrl as never}
-                emptyTitle={t('transactions.empty.forAccount.title')}
-                showLedger={scope === 'all'}
-                noteDisplayMode={noteDisplayMode}
-                showTransactionTime={showTransactionTime}
-                currentAccountId={account.id}
-              />
-            </div>
-          </div>
+            </footer>
+          </>
         ) : null}
       </DialogContent>
     </Dialog>
@@ -225,8 +223,6 @@ function CreditCardStatementHero({
   statementError,
   onRetry,
   onSetupCreditDates,
-  breakdownOpen,
-  onToggleBreakdown,
   t,
 }: {
   masked: boolean
@@ -237,21 +233,15 @@ function CreditCardStatementHero({
   statementError: boolean
   onRetry?: () => void
   onSetupCreditDates?: (account: AccountWithStats, focusField: 'billing_day' | 'payment_due_day') => void
-  breakdownOpen: boolean
-  onToggleBreakdown: () => void
   t: (key: string, params?: Record<string, string | number>) => string
 }) {
+  const [breakdownOpen, setBreakdownOpen] = useState(false)
+  const breakdownId = useId()
   const fmtAmount = masked ? () => '••••••' : formatAmount
   const hasServerStats = typeof account.balance === 'number'
   const balance = hasServerStats ? account.balance! : account.initial_balance ?? 0
   const amounts = creditCardAmounts(balance, account.credit_limit)
   const currency = account.currency || ''
-  const bankName = account.bank_name?.trim() || ''
-  const cardLastFour = account.card_last_four?.trim() || ''
-  const subtitleParts = [
-    bankName,
-    cardLastFour ? `•••• ${cardLastFour}` : '',
-  ].filter(Boolean)
   const hasBillingDay =
     typeof account.billing_day === 'number' &&
     Number.isInteger(account.billing_day) &&
@@ -357,78 +347,61 @@ function CreditCardStatementHero({
       : t('accounts.credit.billingDayRule.nextCycleShort')
 
   return (
-    <div className="max-h-[52vh] shrink-0 overflow-y-auto border-b border-border/60 bg-muted/20 px-6 py-4">
-      <div className="text-center">
-        <div className="flex items-center justify-center gap-2 text-[11px] uppercase tracking-wider text-muted-foreground">
-          <span>{t('accounts.credit.allocation.remaining')}</span>
-          {statement.isPaidOff ? (
-            <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
-              {t('accounts.credit.statement.paidOff')}
-            </span>
-          ) : null}
-        </div>
-        <div
-          className={`mt-1 font-mono text-2xl font-bold tabular-nums ${
-            masked ? '' : statement.isPaidOff ? 'text-emerald-600 dark:text-emerald-400' : 'text-expense'
-          }`}
-        >
-          {fmtAmount(statement.remainingDue)} {currency}
-        </div>
-        <p className="mt-1 text-xs tabular-nums text-muted-foreground">
-          {t('accounts.credit.allocation.amounts', {
-            billed: fmtAmount(statement.statementDue), paid: fmtAmount(statement.appliedPayment),
-          })} {currency}
-        </p>
-        {statement.excessPayment > 0 && <p className="mt-1 text-xs text-muted-foreground">
-          {t('accounts.credit.allocation.excess', { amount: fmtAmount(statement.excessPayment) })} {currency}
-        </p>}
-        {!masked && <CreditPayments onAddForDate={onAddForDate} statement={statement} currency={currency} refresh={onRetry} />}
-        {subtitleParts.length > 0 ? (
-          <div className="mt-0.5 text-xs text-muted-foreground">
-            {subtitleParts.join(' · ')}
+    <div className="border-b border-border/60 bg-muted/20 px-4 py-3 sm:px-5">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:gap-x-6">
+        <div className="contents sm:block">
+          <div className="flex flex-wrap items-center gap-2 text-[11px] uppercase tracking-wider text-muted-foreground">
+            <span>{t('accounts.credit.allocation.remaining')}</span>
+            {statement.isPaidOff ? (
+              <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                {t('accounts.credit.statement.paidOff')}
+              </span>
+            ) : null}
           </div>
-        ) : null}
-
-        {/* 账期周期 + 还款日与倒计时 + 归属规则标签 */}
-        <div className="mt-2.5 flex flex-wrap items-center justify-center gap-1.5 text-[11px]">
-          <span className="rounded-full border border-border/60 bg-background/80 px-2.5 py-0.5 tabular-nums text-foreground/85">
-            {t('accounts.credit.statement.billedRange', { range: cycleRange })}
-          </span>
-          {statement.cycle.dueDate && daysUntilDue !== null ? (
-            <span
-              className={`rounded-full px-2.5 py-0.5 font-medium tabular-nums ${
-                dueUrgent
-                  ? 'border border-destructive/40 bg-destructive/10 text-destructive'
-                  : 'border border-border/60 bg-background/80 text-foreground/85'
-              }`}
-            >
-              {t('accounts.credit.statement.dueDateShort', {
-                date: formatCreditMonthDay(statement.cycle.dueDate),
-              })}
-              {!statement.isPaidOff && <> · {daysUntilDue < 0
-                ? t('accounts.credit.allocation.overdue', { days: -daysUntilDue })
-                : daysUntilDue === 0
-                  ? t('accounts.credit.statement.dueToday')
-                  : t('accounts.credit.statement.daysLeft', { days: daysUntilDue })}</>}
-            </span>
-          ) : null}
-          <span className="rounded-full border border-border/60 bg-background/60 px-2.5 py-0.5 text-muted-foreground">
-            {ruleLabel}
-            {statement.ruleSource === 'default'
-              ? ` (${t('accounts.credit.billingDayRule.defaultTag')})`
-              : ''}
-          </span>
+          <div
+            className={`col-span-2 mt-0.5 font-mono text-xl font-bold tabular-nums ${
+              masked ? '' : statement.isPaidOff ? 'text-emerald-600 dark:text-emerald-400' : 'text-expense'
+            }`}
+          >
+            {fmtAmount(statement.remainingDue)} {currency}
+          </div>
         </div>
-      </div>
-
-      {/* 折叠开关：查看 / 收起本期明细 */}
-      {!hasPaymentDueDay ? renderMissingDateBanner('payment_due') : null}
-      <div className="mt-3 flex justify-center">
+        <div className="col-span-2 mt-2 sm:col-span-1 sm:mt-0">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+            <span className="tabular-nums text-muted-foreground">
+              {t('accounts.credit.statement.billedRange', { range: cycleRange })}
+            </span>
+            {statement.cycle.dueDate && daysUntilDue !== null ? (
+              <span
+                className={`rounded-full px-2.5 py-0.5 font-medium tabular-nums ${
+                  dueUrgent
+                    ? 'border border-destructive/40 bg-destructive/10 text-destructive'
+                    : 'border border-border/60 bg-background/80 text-foreground/85'
+                }`}
+              >
+                {t('accounts.credit.statement.dueDateShort', {
+                  date: formatCreditMonthDay(statement.cycle.dueDate),
+                })}
+                {!statement.isPaidOff && <> · {daysUntilDue < 0
+                  ? t('accounts.credit.allocation.overdue', { days: -daysUntilDue })
+                  : daysUntilDue === 0
+                    ? t('accounts.credit.statement.dueToday')
+                    : t('accounts.credit.statement.daysLeft', { days: daysUntilDue })}</>}
+              </span>
+            ) : null}
+          </div>
+          <p className="mt-1 text-xs tabular-nums text-muted-foreground">
+            {t('accounts.credit.allocation.amounts', {
+              billed: fmtAmount(statement.statementDue), paid: fmtAmount(statement.appliedPayment),
+            })} {currency}
+          </p>
+        </div>
         <button
           type="button"
-          onClick={onToggleBreakdown}
+          onClick={() => setBreakdownOpen((open) => !open)}
+          aria-controls={breakdownId}
           aria-expanded={breakdownOpen}
-          className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-background/70 px-3 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+          className="col-start-2 row-start-1 inline-flex items-center justify-self-end gap-1 rounded-lg p-1 text-xs font-medium text-primary hover:bg-muted sm:col-start-3 sm:p-2"
         >
           <span>
             {breakdownOpen
@@ -440,9 +413,20 @@ function CreditCardStatementHero({
           />
         </button>
       </div>
+      {!hasPaymentDueDay ? renderMissingDateBanner('payment_due') : null}
 
-      {/* 本期明细折叠内容 */}
-      {breakdownOpen ? (
+      <div id={breakdownId} hidden={!breakdownOpen}>
+        <div className="mt-3 border-t border-border/60 pt-3 text-center text-xs text-muted-foreground">
+          {ruleLabel}
+          {statement.ruleSource === 'default'
+            ? ` (${t('accounts.credit.billingDayRule.defaultTag')})`
+            : ''}
+          {statement.excessPayment > 0 && <p className="mt-1 text-xs text-muted-foreground">
+            {t('accounts.credit.allocation.excess', { amount: fmtAmount(statement.excessPayment) })} {currency}
+          </p>}
+          {!masked && <CreditPayments onAddForDate={onAddForDate} statement={statement} currency={currency} refresh={onRetry} />}
+        </div>
+        <AccountCardInfo masked={masked} account={account} t={t} />
         <div className="mt-3 rounded-xl border border-border/60 bg-background/80 p-3.5 text-xs">
           <div className="space-y-2">
             {/* 1. 上期结转 / 期初溢缴款 */}
@@ -540,7 +524,7 @@ function CreditCardStatementHero({
             <span>{t('accounts.credit.statement.scopeFootnote')}</span>
           </div>
         </div>
-      ) : null}
+      </div>
     </div>
   )
 }
@@ -653,12 +637,10 @@ function AccountStatsHeader({
 function AccountCardInfo({
   masked,
   account,
-  hasStatementHero,
   t,
 }: {
   masked: boolean
   account: AccountWithStats
-  hasStatementHero: boolean
   t: (key: string, params?: Record<string, string | number>) => string
 }) {
   const fmtAmount = masked ? () => '••••••' : formatAmount
@@ -681,7 +663,7 @@ function AccountCardInfo({
       ? Math.min(100, Math.max(0, (ccAmounts.debt / creditLimit) * 100))
       : null
 
-  const showBankHeader = !hasStatementHero && Boolean(bankName || cardLastFour)
+  const showBankHeader = Boolean(bankName || cardLastFour)
   const hasCreditMetrics =
     isCreditCard &&
     ((creditLimit !== null && creditLimit !== undefined) || Boolean(billingDay) || Boolean(paymentDueDay))
