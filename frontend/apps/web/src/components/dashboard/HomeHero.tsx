@@ -33,9 +33,9 @@ interface Props extends ComponentProps<typeof OverviewPeriodPicker> {
 }
 
 function Metric({ title, value, note }: {title: ReactNode; value: ReactNode; note?: ReactNode}) {
-  return <div className="flex min-w-0 flex-col justify-between gap-2 [container-type:inline-size] rounded-[14px] border bg-card p-3 sm:p-5 xl:px-6">
+  return <div className="flex min-w-0 flex-col justify-between gap-2 [container-type:inline-size] [overflow-wrap:anywhere] [@container(max-width:18rem)]:col-span-full rounded-[14px] border bg-card p-3 sm:p-5 xl:px-6">
     <dt className="flex items-center gap-1.5 text-[13px] font-medium text-muted-foreground">{title}</dt>
-    <dd className="overflow-x-auto whitespace-nowrap text-[clamp(1rem,13cqw,1.875rem)] font-semibold leading-tight tracking-tight tabular-nums">{value}</dd>
+    <dd className="text-[clamp(1rem,13cqw,1.875rem)] font-semibold leading-tight tracking-tight tabular-nums">{value}</dd>
     <dd className="text-xs text-muted-foreground">{note}</dd>
   </div>
 }
@@ -55,14 +55,21 @@ export function HomeHero({
   const used = budget && budgetUsageById?.[budget.id]?.used
   const left = budget && used != null ? budget.amount - used : undefined
   const ratio = budget && used != null && budget.amount > 0 ? used / budget.amount : undefined
-  const maxFigure = Math.max(Math.abs(balance), income, expense, Math.abs(left ?? 0))
+  const maxFigure = Math.max(Math.abs(balance), Math.abs(income), Math.abs(expense), Math.abs(left ?? 0))
   const spacious = !hidden && maxFigure >= 1_000_000
 
   function amount(value?: number, tone: 'default' | 'positive' | 'negative' = 'default') {
     if (value == null) return '—'
     if (hidden) return '••••••'
-    return <Amount compact={false} showCurrency currency={currency} value={value} tone={tone}
-      className="!font-sans !text-[1em]" />
+    // 按卡片内容宽度为整数、千分位、小数、币种和负号留位。大字体下允许自然换行。
+    const digits = Math.round(Math.abs(value)).toString().length
+    const groups = Math.floor((digits - 1) / 3)
+    const symbol = currency.toUpperCase() === 'HKD' ? 3 : 1
+    const widthEm = (digits + 2 + symbol) * 0.65 + (groups + 1) * 0.35 + (value < 0 ? 0.45 : 0)
+    return <span style={{ fontSize: `clamp(0.75rem, ${100 / widthEm}cqw, 1em)` }}>
+      <Amount compact={false} showCurrency currency={currency} value={value} tone={tone}
+        className="!font-sans !text-[1em] !leading-[inherit]" />
+    </span>
   }
 
   return (
@@ -80,7 +87,7 @@ export function HomeHero({
         </button>}
         {caption && <div className="order-last w-full text-right text-xs tabular-nums text-muted-foreground">{caption}</div>}
       </div>
-      <dl className={`grid gap-2.5 sm:gap-4 ${spacious
+      <dl className={`grid [container-type:inline-size] gap-2.5 sm:gap-4 ${spacious
         ? 'grid-cols-1 sm:grid-cols-2 xl:grid-cols-4'
         : 'grid-cols-2 lg:grid-cols-4'}`}>
         <Metric title={<><ArrowUpRight size={16} className="text-expense" />{t('home.hero.expense', {scope: scopeLabel})}</>}
