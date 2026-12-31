@@ -1,6 +1,6 @@
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { API_BASE, type ReadLedger, type TransactionBody, type WorkspaceTransactionPage } from '@beecount/api-client'
+import { API_BASE, type ReadLedger, type ReimbursementReceipt, type TransactionBody, type WorkspaceTransaction, type WorkspaceTransactionPage } from '@beecount/api-client'
 import { projectTransaction } from './query'
 import { Workspace, type SyncState } from './workspace'
 
@@ -16,6 +16,7 @@ const body: TransactionBody = {
 function setup() {
   const net = { onLine: true }
   const server = { uid: 'alice', role: 'owner', revision: 1, amount: 10, writeStatus: 200,
+    items: undefined as WorkspaceTransaction[] | undefined,
     preferences: undefined as ReadLedger['category_preferences'] }
   const storage = { getItem: (key: string) => key === 'beecount.user_id.' + API_BASE ? server.uid : null }
   vi.stubGlobal('indexedDB', new IDBFactory())
@@ -39,7 +40,7 @@ function setup() {
       const row = projectTransaction(ledger, 'alice', 'tx', { ...body, amount: server.amount })
       return Response.json({
         cursor: server.revision, source_change_id: server.revision, next_after: null, deleted_ids: [],
-        reset: url.includes('since=0'), items: server.preferences ? [] : [{ ...row, revision: server.revision }],
+        reset: url.includes('since=0'), items: server.items ?? (server.preferences ? [] : [{ ...row, revision: server.revision }]),
       })
     }
     if (path === '/write/ledgers/book/transactions/tx') {
@@ -76,11 +77,12 @@ function setup() {
     window.dispatchEvent(new Event(online ? 'online' : 'offline'))
   }
   const fallback = async () => { throw new Error('unexpected fallback') }
-  const read = () => workspace.read('/read/workspace/transactions?ledger_id=book', fallback) as Promise<WorkspaceTransactionPage>
+  const read = (query = '') => workspace.read('/read/workspace/transactions?ledger_id=book' + query, fallback) as Promise<WorkspaceTransactionPage>
+  const readBatch = () => workspace.read('/read/ledgers/book/reimbursements/r2', fallback) as Promise<ReimbursementReceipt[]>
   const ledgers = () => workspace.read('/read/ledgers', fallback) as Promise<ReadLedger[]>
   const edit = () => workspace.transaction('book', 'tx', 'PATCH', { base_change_id: 1, amount: 20 })
   return {
-    state, server, writes, paths, cycle, connect, read, edit, ledgers,
+    state, server, writes, paths, cycle, connect, read, readBatch, edit, ledgers,
     syncNow: () => workspace.schedule(0),
     changed: () => workspace.changed(),
     removeLedger: (id: string) => workspace.removeLedger(id),
@@ -155,6 +157,39 @@ describe('Workspace 本地读取、恢复联网与冲突处理', () => {
     app.restart()
     expect((await app.ledgers())[0].category_preferences).toEqual(app.server.preferences)
     expect((await app.read()).items[0].revision).toBe(1)
+  })
+
+  it('其他设备修改到账账户、时间和金额后，按原 ID 更新副本，可从新账户、日期或单条到账重新定位整批', async () => {
+    const details = { reimbursable: true, fee_mode: 'added' as const, discount_minor: 0, fee_minor: 0 }
+    const expenses = ['a', 'b'].map(id => projectTransaction(ledger, 'alice', id, { ...body, financial_details: details }))
+    function receipts(account: string, happened_at: string, revision: number) {
+      return expenses.map((original, index) => ({
+        ...projectTransaction(ledger, 'alice', 'r' + (index + 1), {
+          ...body, tx_type: 'income', account_id: account, happened_at, amount: revision + index,
+          financial_details: { ...details, reimbursable: false, settlement_kind: 'reimbursement_receipt',
+            original_transaction_id: original.id, reimbursement_batch_id: 'batch' },
+        }), revision,
+      }))
+    }
+    const group = '&group_reimbursements=true&account_sync_id='
+    app.server.items = [...expenses, ...receipts('cash', '2026-01-15T01:02:03Z', ++app.server.revision)]
+    app.syncNow()
+    await app.cycle()
+    expect((await app.read(group + 'cash')).items[0].reimbursement_group).toHaveLength(2)
+    const moved = '2026-02-05T10:11:12Z'
+    app.server.items = receipts('bank', moved, ++app.server.revision)
+    app.syncNow()
+    await app.cycle()
+    expect((await app.read(group + 'cash')).total).toBe(0)
+    expect((await app.read(group + 'bank&date_from=2026-02-01')).items[0].reimbursement_group).toHaveLength(2)
+    app.connect(false)
+    app.restart()
+    const updated = await app.readBatch()
+    expect(updated).toHaveLength(2)
+    expect(updated).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'r1', account_id: 'bank', amount: 3, happened_at: moved, revision: 3 }),
+      expect.objectContaining({ id: 'r2', account_id: 'bank', amount: 4, happened_at: moved, revision: 3 }),
+    ]))
   })
 
   it('版本显示角色变更时，即使首次同步尚不足一秒也要刷新权限', async () => {

@@ -1,5 +1,5 @@
 import type {
-  AnalyticsScope, ReadAccount, ReadLedger, TxPayload, WorkspaceCategory, WorkspaceTransaction,
+  AnalyticsScope, ReadAccount, ReadLedger, ReimbursementReceipt, TxPayload, WorkspaceCategory, WorkspaceTransaction,
   WorkspaceTransactionPage,
 } from '@beecount/api-client'
 
@@ -128,17 +128,56 @@ export function withSettlements(rows: Tx[]): Tx[] {
   return patches.size ? rows.map(row => patches.has(row) ? { ...row, ...patches.get(row) } : row) : rows
 }
 
+function receiptGroupKey(row: Tx, currency: string) {
+  const d = row.financial_details
+  if (d?.settlement_kind !== 'reimbursement_receipt' || !d.original_transaction_id) return
+  const batch = d.reimbursement_batch_id
+  if (batch == null && !row.account_id) return
+  return JSON.stringify([
+    row.ledger_id, (row.currency_code ?? currency).toUpperCase(),
+    batch ?? [row.account_id, Math.floor(Date.parse(row.happened_at) / 1000)],
+  ])
+}
+
+function ambiguousReceipts(group: Tx[]) {
+  // 旧数据同一秒内重复报销同一原单，不能推定为一批。
+  return group[0].financial_details?.reimbursement_batch_id == null &&
+    new Set(group.map(row => row.financial_details?.original_transaction_id)).size !== group.length
+}
+
+/** 查询完整账本，而非当前筛选后的汇总行。副本缺少版本或原单时交给服务端核对。 */
+export function localReimbursementBatch(rows: Tx[], receiptId: string, currency: string, changeId?: number): ReimbursementReceipt[] | undefined {
+  const receipt = rows.find(row => row.id === receiptId)
+  if (!receipt || receipt.financial_details?.settlement_kind !== 'reimbursement_receipt') return
+  const key = receiptGroupKey(receipt, currency)
+  if (!key) return []
+  const batchId = receipt.financial_details.reimbursement_batch_id
+  const member = (row: Tx) => batchId != null
+    ? row.financial_details?.reimbursement_batch_id === batchId && row.financial_details.settlement_kind === 'reimbursement_receipt'
+    : receiptGroupKey(row, currency) === key
+  const ids = new Set(rows.filter(member).map(row => row.financial_details?.original_transaction_id))
+  if (!ids.size || ids.has(undefined)) return
+  const linked = withSettlements(rows.filter(row => ids.has(row.id) || ids.has(row.financial_details?.original_transaction_id)))
+  const group = linked.filter(member)
+  if (!group.length || ambiguousReceipts(group)) return []
+  const originals = new Map(linked.filter(row => row.settlement_totals).map(row => [row.id, row]))
+  const result: ReimbursementReceipt[] = []
+  for (const row of group) {
+    const original = originals.get(row.financial_details!.original_transaction_id!)
+    const totals = original?.settlement_totals
+    if (row.revision == null || !original?.financial_details?.reimbursable || !totals ||
+        (original.currency_code || currency).toUpperCase() !== (row.currency_code || currency).toUpperCase()) return
+    const remaining = Math.round(original.amount * 100) - totals.refund_minor - totals.reimbursement_minor + Math.round(row.amount * 100)
+    result.push({ ...row, last_change_id: changeId ?? row.last_change_id, remaining_minor: Math.max(0, remaining) })
+  }
+  return result.sort((a, b) => Date.parse(b.happened_at) - Date.parse(a.happened_at) || b.tx_index - a.tx_index || compare(b.id, a.id))
+}
+
 function groupReceipts(rows: Tx[], currency: string) {
   const groups = new Map<string, Tx[]>()
   for (const row of rows) {
-    const d = row.financial_details
-    if (d?.settlement_kind !== 'reimbursement_receipt' || !d.original_transaction_id) continue
-    const batch = d.reimbursement_batch_id
-    if (batch == null && !row.account_id) continue
-    const key = JSON.stringify([
-      row.ledger_id, (row.currency_code ?? currency).toUpperCase(),
-      batch ?? [row.account_id, Math.floor(Date.parse(row.happened_at) / 1000)],
-    ])
+    const key = receiptGroupKey(row, currency)
+    if (!key) continue
     const group = groups.get(key) ?? []
     group.push(row)
     groups.set(key, group)
@@ -146,10 +185,7 @@ function groupReceipts(rows: Tx[], currency: string) {
   const hidden = new Set<Tx>()
   const leaders = new Map<Tx, Tx[]>()
   for (const group of groups.values()) {
-    if (group.length < 2) continue
-    // 旧数据同一秒内重复报销同一原单，不能推定为一批。
-    if (group[0].financial_details?.reimbursement_batch_id == null &&
-        new Set(group.map(row => row.financial_details?.original_transaction_id)).size !== group.length) continue
+    if (group.length < 2 || ambiguousReceipts(group)) continue
     leaders.set(group[0], group)
     for (const row of group.slice(1)) hidden.add(row)
   }

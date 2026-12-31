@@ -399,6 +399,24 @@ export function reimburseTransactions(
   )
 }
 
+export type ReimbursementUpdate = {
+  base_change_id: number
+  reimbursement_batch_id: string | null
+  currency: string
+  account_id: string | null
+  account_name: string | null
+  happened_at: string | null
+  allocations: (ReimbursementBatch['allocations'][number] & { receipt_id: string })[]
+}
+
+export function updateReimbursementBatch(
+  token: string, ledgerId: string, payload: ReimbursementUpdate, requestId: string,
+): Promise<WriteCommitMeta> {
+  return authedPatch<WriteCommitMeta>(
+    `/write/ledgers/${encodeURIComponent(ledgerId)}/reimbursements`, token, payload, requestId,
+  )
+}
+
 export type BatchEdit = {
   mode: 'append' | 'remove' | 'replace' | 'category'
   tag_ids?: string[]

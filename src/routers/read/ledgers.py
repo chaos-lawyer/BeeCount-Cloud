@@ -4,6 +4,7 @@
 都是以账本为主键的 projection 查询,不做跨账本聚合。"""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import timedelta, timezone
 from typing import Annotated
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -13,9 +14,10 @@ from sqlalchemy import false as sa_false
 
 from ...ledger_access import get_accessible_ledger_ids
 from ...money import round_currency_amount
-from ...schemas import ReadBudgetUsageOut
+from ...schemas import ReadBudgetUsageOut, ReimbursementReceiptOut
 from ...search_index import tx_text_search_clause
 from ...services.debts import debt_summary
+from ...services.reimbursement_batches import reimbursement_batch
 from ...services.settlements import (
     ReimbursementView,
     pending_reimbursement_column,
@@ -299,6 +301,28 @@ def get_settlement(
     return settlement_summary(db, original)
 
 
+@router.get("/ledgers/{ledger_external_id}/reimbursements/{receipt_id}")
+def get_reimbursement_batch(
+    ledger_external_id: str,
+    receipt_id: str,
+    _scopes: set[str] = Depends(_READ_SCOPE_DEP),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[ReimbursementReceiptOut]:
+    ledger, _ = _require_ledger(
+        db, user_id=current_user.id, ledger_external_id=ledger_external_id,
+        is_admin=_is_admin(current_user),
+    )
+    cursor = _get_latest_change_id(db, ledger_id=ledger.id)
+    rows, remaining = reimbursement_batch(db, ledger, receipt_id)
+    if not rows:
+        raise HTTPException(404, "Reimbursement receipt not found")
+    return [
+        ReimbursementReceiptOut(**receipt.model_dump(), remaining_minor=remaining[receipt.id])
+        for receipt in _transaction_rows(db, ledger, rows, cursor)
+    ]
+
+
 @router.get("/ledgers/{ledger_external_id}/transactions/{tx_id}/debt")
 def get_debt(
     ledger_external_id: str,
@@ -341,12 +365,7 @@ def list_transactions(
         ledger_external_id=ledger_external_id,
         is_admin=is_admin,
     )
-    ledger_name = _resolve_ledger_name(db, ledger=ledger)
     source_change_id = _get_latest_change_id(db, ledger_id=ledger.id)
-    owner_id, owner_email, owner_display, owner_avatar, owner_avatar_ver = (
-        _load_owner_identity(db, ledger=ledger)
-    )
-
     query = select(ReadTxProjection).where(ReadTxProjection.ledger_id == ledger.id)
     if reimbursement is not None:
         query = query.where(reimbursement_filter(reimbursement))
@@ -363,7 +382,16 @@ def list_transactions(
         ReadTxProjection.tx_index.desc(),
         ReadTxProjection.sync_id.desc(),
     ).offset(offset).limit(limit)
-    rows = db.scalars(query).all()
+    return _transaction_rows(db, ledger, db.scalars(query).all(), source_change_id)
+
+
+def _transaction_rows(
+    db: Session, ledger: Ledger, rows: Sequence[ReadTxProjection], source_change_id: int
+) -> list[ReadTransactionOut]:
+    ledger_name = _resolve_ledger_name(db, ledger=ledger)
+    owner_id, owner_email, owner_display, owner_avatar, owner_avatar_ver = (
+        _load_owner_identity(db, ledger=ledger)
+    )
 
     origins, settlement_totals, account_name, account_type = transaction_links(db, rows, {ledger.id: ledger.user_id})
     excess_by_id = receipt_excess(db, rows)

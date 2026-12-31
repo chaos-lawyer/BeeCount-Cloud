@@ -4,7 +4,7 @@ import { adjustAccounts, localAnalytics } from './analytics'
 import type { Replica, Snapshot } from './db'
 import { localBudgetUsage, localCounts, localOverview } from './overview'
 import { overlay } from './outbox'
-import { queryTransactions } from './query'
+import { localReimbursementBatch, queryTransactions } from './query'
 
 const kinds = ['accounts', 'categories', 'tags'] as const
 type Kind = typeof kinds[number]
@@ -96,10 +96,10 @@ export class LocalDataView {
     const params = new URLSearchParams(search)
     const user = params.get('user_id')
     if (user && user !== this.uid) return
-    const segment = /^\/read\/ledgers\/([^/]+)\/(transactions|budgets|budgets\/usage|accounts|categories|tags)$/.exec(route)
+    const segment = /^\/read\/ledgers\/([^/]+)\/(?:(transactions|budgets|budgets\/usage|accounts|categories|tags)|reimbursements\/([^/]+))$/.exec(route)
     const workspace = /^\/read\/workspace\/(transactions|accounts|categories|tags|analytics|ledger-counts|overview)$/.exec(route)
     if (!segment && !workspace) return
-    const kind = (segment?.[2] ?? workspace![1])
+    const kind = segment?.[3] ? 'reimbursements' : segment?.[2] ?? workspace![1]
     const id = segment ? decodeURIComponent(segment[1]) : params.get('ledger_id') || undefined
     const ledgers = await this.db.ledgers()
     if (!ledgers) return
@@ -135,9 +135,10 @@ export class LocalDataView {
     if (!ready.every(Boolean)) return
     const groups = await Promise.all(selected.map(async l => {
       const items = overlay(l, this.uid, await this.rows(l.ledger_id), ops)
-      return kind === 'transactions' ? this.withAccountInfo(l, items) : items
+      return kind === 'transactions' || kind === 'reimbursements' ? this.withAccountInfo(l, items) : items
     }))
     const rows = groups.length === 1 ? groups[0] : groups.flat()
+    if (segment?.[3] && ledger) return localReimbursementBatch(rows, decodeURIComponent(segment[3]), ledger.currency || 'CNY', ready[0]?.source_change_id)
     if (kind === 'ledger-counts') return localCounts(rows)
     let cats = await directory('categories')
     if (ledger?.is_shared && id) {

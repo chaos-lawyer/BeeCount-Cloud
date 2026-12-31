@@ -630,6 +630,11 @@ class ReadTransactionOut(BaseModel):
     last_edited_by_avatar_version: int | None = None
 
 
+class ReimbursementReceiptOut(ReadTransactionOut):
+    # Outstanding amount if this receipt alone were removed.
+    remaining_minor: int
+
+
 BillingDayRule = Literal["next_cycle", "current_cycle"]
 
 

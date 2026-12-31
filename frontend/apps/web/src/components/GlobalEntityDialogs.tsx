@@ -539,10 +539,16 @@ export function GlobalEntityDialogs() {
       <TransactionDetailDialog
         onAddForDate={addTransactionForDate(ledgers.find(l => l.ledger_id === tx?.ledger_id))}
         tx={tx}
+        ledger={ledgers.find(l => l.ledger_id === tx?.ledger_id)}
         canManage={Boolean(tx && transactionActions.canManage(tx))}
         tags={tagsDict}
         onClose={() => setTx(null)}
         onEdit={transactionActions.onEdit}
+        onBatchSaved={(count, book) => {
+          setTx(current => current === tx ? null : current)
+          notifyTransactionChange(book)
+          toast.success(t('batchReimbursement.updated', { count }))
+        }}
         onDelete={transactionActions.onDelete}
       />
       <AccountDetailDialog

@@ -35,6 +35,20 @@ export function readSettlement(token: string, ledgerId: string, originalId: stri
   )
 }
 
+/** 待收按移除本条到账后的原支出计算，包括其他报销和退款。 */
+export type ReimbursementReceipt = ReadTransaction & { remaining_minor: number }
+
+export async function readReimbursementBatch(
+  token: string, ledgerId: string, receiptId: string, signal?: AbortSignal, reload = false,
+): Promise<ReimbursementReceipt[]> {
+  const path = `/read/ledgers/${encodeURIComponent(ledgerId)}/reimbursements/${encodeURIComponent(receiptId)}`
+  if (!reload) return authedGet<ReimbursementReceipt[]>(path, token, signal)
+  // 冲突后重新核对必须绕过尚未更新的本地副本。
+  const response = await authedFetch(path, token, { signal, cache: 'no-store' })
+  if (!response.ok) throw await extractApiError(response)
+  return response.json()
+}
+
 export async function fetchReadLedgers(token: string): Promise<ReadLedger[]> {
   return authedGet<ReadLedger[]>('/read/ledgers', token)
 }
