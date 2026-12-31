@@ -27,7 +27,6 @@ import {
   uploadTransactionImage,
   txDefaults,
   recordingCategories,
-  withDefaultTxCategory,
   type CategoryForm,
   type TxForm,
 } from '@beecount/web-features'
@@ -42,6 +41,7 @@ import { useTransactionAccounts } from '../hooks/useTransactionAccounts'
 import { useCategoryAccount } from '../hooks/useCategoryAccount'
 import { localizeError } from '../i18n/errors'
 import { accountTransactionFields } from '../lib/accountTransactions'
+import { recordingDraft, rememberTxCategory } from '../lib/transactionCategory'
 import { rememberReimbursementAccount, settlementDraft } from '../lib/settlementDefaults'
 import { useAmountVisibility } from './AmountVisibility'
 import {
@@ -89,8 +89,8 @@ export function GlobalEditDialogs() {
     () => recordingCategories(editTxCategories, editTxPreferences), [editTxCategories, editTxPreferences],
   )
   const categorizedDraft = useMemo(
-    () => editTxOpen ? withDefaultTxCategory(editTxDraft, editTxChoices) : editTxDraft,
-    [editTxOpen, editTxDraft, editTxChoices],
+    () => editTxOpen ? recordingDraft(sessionUserId, editTxLedgerId, editTxDraft, editTxChoices) : editTxDraft,
+    [editTxOpen, sessionUserId, editTxLedgerId, editTxDraft, editTxChoices],
   )
   // v30 多币种:编辑交易时币种弹窗展示各币种对账本主币种的汇率。
   const editTxBase = (
@@ -242,6 +242,7 @@ export function GlobalEditDialogs() {
       setEditTxForm({
         ...defaults,
         ...account,
+        ...(prefill?.categoryId && { categoryPreset: true }),
         ...(category && {
           tx_type: category.kind, category_kind: category.kind,
           category_id: category.id, category_name: category.name,
@@ -359,6 +360,7 @@ export function GlobalEditDialogs() {
       if (!editTxForm.editingId && payload.financial_details?.settlement_kind === 'reimbursement_receipt' && payload.account_id) {
         rememberReimbursementAccount(sessionUserId, ledgerId, editTxForm.currency || ledgerBase, payload.account_id)
       }
+      rememberTxCategory(sessionUserId, ledgerId, editTxForm, payload.category_id)
       rememberCategoryAccount(payload.account_id)
       if (result.pending) toast.info(t('localSync.saved'))
       else notifySuccess(t(editTxForm.editingId ? 'notice.txUpdated' : 'notice.txCreated'))

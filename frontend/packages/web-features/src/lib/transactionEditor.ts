@@ -31,8 +31,8 @@ export function nextTransactionDraft(saved: TxForm): TxForm {
     }),
   } : {
     ...common,
-    category_id: saved.category_id,
-    category_name: saved.category_name,
+    category_id: saved.categoryPreset ? '' : saved.category_id,
+    category_name: saved.categoryPreset ? '' : saved.category_name,
     account_id: saved.account_id,
     account_name: saved.account_name,
   }
@@ -87,6 +87,7 @@ export function copyTransactionDraft(tx: ReadTransaction): TxForm | null {
   const details = source.financial_details
   return {
     ...nextTransactionDraft(source),
+    categoryPreset: true,
     accountSource: 'manual',
     happened_at: txDefaults().happened_at,
     amount: source.amount,
