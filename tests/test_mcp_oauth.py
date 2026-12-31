@@ -408,7 +408,11 @@ def test_oauth_authorize_enforces_totp_for_2fa_user(monkeypatch) -> None:
             "code_challenge": challenge,
             "code_challenge_method": "S256",
         }
-        csrf = _extract_csrf(client.get("/oauth/authorize", params=auth_params).text)
+        consent = client.get("/oauth/authorize", params=auth_params)
+        csp = consent.headers.get("content-security-policy", "")
+        assert "form-action" not in csp
+        assert "frame-ancestors 'none'" in csp
+        csrf = _extract_csrf(consent.text)
 
         # Missing TOTP -> stays on form with 2FA prompt
         no_totp = client.post(
