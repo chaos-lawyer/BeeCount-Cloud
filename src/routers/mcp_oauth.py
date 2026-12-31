@@ -276,7 +276,10 @@ def _render_authorize_page(
             "Cache-Control": "no-store",
             "Pragma": "no-cache",
             "X-Frame-Options": "DENY",
-            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+            # Omit form-action: Chromium/Safari enforce form-action on 302
+            # redirect targets after POST, which silently blocks OAuth
+            # callbacks to external client redirect_uris.
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
         },
     )
 
