@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fetchWorkspaceTransactions, type WorkspaceTransaction } from '@beecount/api-client'
+import { fetchWorkspaceTransactions, type ReadLedger, type WorkspaceTransaction } from '@beecount/api-client'
 import { LocaleProvider, ToastProvider } from '@beecount/ui'
 import { formatTransactionTime, reimbursementAmount, TransactionList } from '@beecount/web-features'
 
@@ -89,6 +89,22 @@ describe('报销清单和退款金额', () => {
     expect(html).toContain('2026-02')
     expect(html).toContain('2025-03')
     expect(html).not.toContain(dictionaries.en['common.delete'])
+  })
+
+  it('报销清单仅对所属账本的可写成员提供整批修改，保留单笔入口', () => {
+    const actions = { onClose: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn(), onBatchSaved: vi.fn() }
+    const ledger = { ledger_id: group.ledger_id, role: 'owner' } as ReadLedger
+    const label = dictionaries.en['batchReimbursement.edit']
+    for (const role of ['owner', 'editor'] as const) {
+      const html = render(<TransactionDetailDialog tx={group} ledger={{ ...ledger, role }} canManage {...actions} />)
+      expect(html).toContain(label)
+      expect(html).toContain('Cash receipt 1')
+      expect(html).not.toContain(dictionaries.en['common.delete'])
+    }
+    expect(render(<TransactionDetailDialog tx={group} ledger={ledger} canManage={false} {...actions} />)).not.toContain(label)
+    expect(render(<TransactionDetailDialog tx={group} ledger={{ ...ledger, role: 'viewer' }} canManage {...actions} />)).not.toContain(label)
+    expect(render(<TransactionDetailDialog tx={group} ledger={{ ...ledger, ledger_id: 'other' }} canManage {...actions} />)).not.toContain(label)
+    expect(render(<TransactionDetailDialog tx={refund} ledger={ledger} canManage {...actions} />)).not.toContain(label)
   })
 
   it('退款、报销清单及其原支出分别使用各自的本地日期，保留独立的关联交易入口', () => {

@@ -18,6 +18,8 @@ export type TxForm = {
   category_id?: string
   category_name: string
   category_kind: 'expense' | 'income' | 'transfer'
+  /** 复制或从分类详情预填的单次草稿，不改变普通记账的分类偏好。 */
+  categoryPreset?: boolean
   /** 区分分类推荐与主动选卡（包含主动选择不设账户）。 */
   accountSource?: 'category' | 'manual'
   account_id?: string
@@ -255,7 +257,9 @@ export const txDefaults = (): TxForm => ({
 })
 
 /** 新建时保留可用的手选分类，切换至不同分类字典时不沿用原账本的 ID。 */
-export function withDefaultTxCategory(form: TxForm, categories: readonly ReadCategory[]): TxForm {
+export function withDefaultTxCategory(
+  form: TxForm, categories: readonly ReadCategory[], preferredId?: string,
+): TxForm {
   const kind = form.tx_type
   if (form.editingId || kind === 'transfer' || form.financial_details?.settlement_kind) return form
   if (form.category_id) {
@@ -263,12 +267,14 @@ export function withDefaultTxCategory(form: TxForm, categories: readonly ReadCat
   } else if (form.category_name.trim()) {
     return form
   }
-  const first = categoryPickerGroups(categories, kind).topLevels.find((row) => row.name.trim())
-  if (!first && !form.category_id) return form
+  const preferred = preferredId && categories.find(row =>
+    row.kind === kind && row.id === preferredId && row.name.trim())
+  const selected = preferred || categoryPickerGroups(categories, kind).topLevels.find(row => row.name.trim())
+  if (!selected && !form.category_id) return form
   return {
     ...form,
-    category_id: first?.id ?? '',
-    category_name: first?.name.trim() ?? '',
+    category_id: selected?.id ?? '',
+    category_name: selected?.name.trim() ?? '',
     category_kind: kind,
   }
 }

@@ -46,6 +46,33 @@ afterEach(() => {
 })
 
 describe('IndexedDB 流水副本', () => {
+  it('从单个到账 ID 读取完整批次，用最新账本版本和逐笔修订号，按其他收退款重算待收', async () => {
+    const financial = { fee_minor: 0, fee_mode: 'added' as const, discount_minor: 0, reimbursable: true }
+    const expenses = ['a', 'b'].map(id => ({ ...original, id, financial_details: financial }))
+    function receipt(id: string, origin: string, amount: number, batch: string, revision: number) {
+      return { ...projectTransaction(ledger, uid, id, {
+        ...body, tx_type: 'income', amount, account_id: 'cash', financial_details: {
+          ...financial, reimbursable: false, settlement_kind: batch ? 'reimbursement_receipt' : 'refund',
+          reimbursement_batch_id: batch || null, original_transaction_id: origin,
+        },
+      }), revision }
+    }
+    const first = receipt('one', 'a', 11, 'group', 4)
+    const second = { ...receipt('two', 'b', 9, 'group', 5), account_id: 'card', happened_at: '2026-01-01T00:00:00Z' }
+    await db.put('ledgers', [ledger, other])
+    await db.apply('book', { ...checkpoint, source_change_id: 200 }, true, [
+      first, second, ...expenses, receipt('refund', 'a', 2.01, '', 6),
+      receipt('prior', 'a', 4, 'previous', 7), receipt('over', 'b', 13, 'next', 8),
+    ], [])
+    await db.apply('other', checkpoint, true, [{ ...first, ledger_id: 'other', id: 'foreign' }], [])
+    const view = new LocalDataView(db, uid)
+    expect(await view.query('/read/ledgers/book/reimbursements/two')).toMatchObject([
+      { id: 'one', revision: 4, last_change_id: 200, remaining_minor: 599, settlement_original: { id: 'a' } },
+      { id: 'two', revision: 5, last_change_id: 200, remaining_minor: 0, settlement_original: { id: 'b' } },
+    ])
+    expect(await db.row('book', 'one')).toEqual(first)
+  })
+
   it('旧副本按账户 ID 补全待报销和转账名称，保留历史名称、原始记录和游标', async () => {
     await db.put('ledgers', [ledger])
     await db.put('/read/workspace/accounts?limit=5000', { value: [

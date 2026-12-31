@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { readDebt, readSettlement, resolveApiUrl, updateTransaction, type DebtSummary, type AttachmentRef, type SettlementSummary, type WorkspaceTag, type WorkspaceTransaction } from '@beecount/api-client'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { readDebt, readReimbursementBatch, readSettlement, resolveApiUrl, updateTransaction, type DebtSummary, type AttachmentRef, type ReadLedger, type SettlementSummary, type WorkspaceTag, type WorkspaceTransaction } from '@beecount/api-client'
 import {
   Button,
   Dialog,
@@ -26,9 +26,14 @@ import { splitNet } from '../../lib/categoryPosting'
 import { dispatchOpenNewTx } from '../../lib/txDialogEvents'
 import './transaction-detail.css'
 
+const ReimbursementDialog = lazy(() => import('../tx-batch/ReimbursementDialog')
+  .then(m => ({ default: m.ReimbursementDialog })))
+
 interface Props {
   onAddForDate?: (day: string) => void
   tx: WorkspaceTransaction | null
+  ledger?: ReadLedger
+  onBatchSaved?: (count: number, book: string) => void
   /** 当前用户对该交易是否有写权限(决定 edit 按钮是否启用) */
   canManage?: boolean
   /** ledger tags 列表 — 用于按 name 查 color 给 chip 上色,跟 TransactionRow 一致 */
@@ -69,6 +74,33 @@ function TransactionViewer(props: Props & { tx: WorkspaceTransaction }) {
   const previous = history[history.length - 2]
   const members = props.tx.reimbursement_group
   const showingList = Boolean(current.reimbursement_group?.length)
+  const [editingBatch, setEditingBatch] = useState(false)
+  const [batchMemberId, setBatchMemberId] = useState('')
+  const { ledger, onBatchSaved } = props
+  const receiptId = (showingList && members?.[0]?.id) || current.id
+  const knownGroup = !!members?.some(row => row.id === receiptId)
+  const canEditBatch = !!(props.canManage && onBatchSaved && ledger && ledger.ledger_id === current.ledger_id &&
+    (ledger.role === 'owner' || ledger.role === 'editor') && !receiptId.startsWith('local:') &&
+    (knownGroup || current.financial_details?.settlement_kind === 'reimbursement_receipt'))
+
+  // 账户、日期或搜索条件可能让整批只显示一条。单笔报销也有批次号，须查到其他成员才显示入口。
+  useEffect(() => {
+    setBatchMemberId('')
+    if (!canEditBatch || knownGroup) return
+    const controller = new AbortController()
+    void readReimbursementBatch(token, current.ledger_id, receiptId, controller.signal).then(rows => {
+      if (!controller.signal.aborted && rows.length > 1) setBatchMemberId(receiptId)
+    }).catch(() => { /* 单笔详情仍然可用 */ })
+    return () => controller.abort()
+  }, [canEditBatch, knownGroup, token, current.ledger_id, receiptId])
+
+  const editBatch = canEditBatch && (knownGroup || batchMemberId === receiptId) ? () => setEditingBatch(true) : undefined
+  if (editingBatch && canEditBatch && ledger && onBatchSaved) {
+    return <Suspense fallback={<Dialog open><DialogContent><DialogTitle>{t('common.loading')}</DialogTitle></DialogContent></Dialog>}>
+      <ReimbursementDialog hideAmounts={hideAmounts} ledgers={[ledger]} activeId={ledger.ledger_id}
+        editReceiptId={receiptId} onClose={() => setEditingBatch(false)} onSaved={onBatchSaved} />
+    </Suspense>
+  }
 
   function back() {
     request.current++
@@ -119,7 +151,13 @@ function TransactionViewer(props: Props & { tx: WorkspaceTransaction }) {
             <ReimbursementList hideAmounts={hideAmounts} members={members} onOpen={openLinked} onAddForDate={props.onAddForDate} />
           </div>
         )}
-        {!showingList && <TransactionContent key={current.id} {...props} tx={current} hideAmounts={hideAmounts} onOpen={openLinked} />}
+        {showingList && editBatch && <DialogFooter className="border-t px-5 py-4">
+          <Button disabled={loading} onClick={editBatch}>
+            <Edit3 size={16} aria-hidden />{t('batchReimbursement.edit')}
+          </Button>
+        </DialogFooter>}
+        {!showingList && <TransactionContent key={current.id} {...props} tx={current} hideAmounts={hideAmounts}
+          onEditBatch={editBatch} onOpen={openLinked} />}
       </DialogContent>
     </Dialog>
   )
@@ -132,10 +170,11 @@ function TransactionContent({
   tags,
   onClose,
   onEdit,
+  onEditBatch,
   onDelete,
   onOpen,
   hideAmounts,
-}: Props & { tx: WorkspaceTransaction; hideAmounts: boolean; onOpen: OpenSettlement }) {
+}: Props & { tx: WorkspaceTransaction; hideAmounts: boolean; onOpen: OpenSettlement; onEditBatch?: () => void }) {
   const t = useT()
   const token = useToken()
   const toast = useToast()
@@ -372,6 +411,9 @@ function TransactionContent({
         {(originalId || tx.financial_details?.settlement_kind) && (
           <div className="mx-6 my-4 grid gap-2 border-t pt-3">
             {receiptKind && <OriginalTransactionLink hideAmounts={hideAmounts} receipt={tx} onOpen={onOpen} onAddForDate={onAddForDate} />}
+            {onEditBatch && <Button variant="outline" size="sm" onClick={onEditBatch}>
+              <Edit3 size={16} aria-hidden />{t('batchReimbursement.edit')}
+            </Button>}
             {settlement && (settlement.reimbursable || settlement.receipts.length > 0) && (
               <SettlementRecords hideAmounts={hideAmounts} original={tx} summary={settlement} onOpen={onOpen} onAddForDate={onAddForDate} />
             )}

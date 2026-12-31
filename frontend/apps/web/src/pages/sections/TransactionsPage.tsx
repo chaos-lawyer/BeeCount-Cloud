@@ -33,6 +33,7 @@ import {
 import { AmountVisibilityButton, useAmountVisibility } from '../../components/AmountVisibility'
 import { useTransactionAccounts } from '../../hooks/useTransactionAccounts'
 import { useCategoryAccount } from '../../hooks/useCategoryAccount'
+import { recordingDraft, rememberTxCategory } from '../../lib/transactionCategory'
 import { useTransactionView } from '../../hooks/useTransactionView'
 import { claimCurrency, claimMinor, claimView } from '../../lib/reimbursementSheet'
 
@@ -110,7 +111,6 @@ import {
   canWriteTransactions,
   txDefaults,
   recordingCategories,
-  withDefaultTxCategory,
   type TxForm
 } from '@beecount/web-features'
 
@@ -571,6 +571,8 @@ export function TransactionsPage() {
     () => txWritableLedgers.map((ledger) => ({ ledger_id: ledger.ledger_id, ledger_name: ledger.ledger_name })),
     [txWritableLedgers]
   )
+  const newTxLedgerId = activeLedgerId && txWriteLedgerOptions.some(option => option.ledger_id === activeLedgerId)
+    ? activeLedgerId : txWriteLedgerOptions[0]?.ledger_id || ''
   // 交易可选账户：与"当前写入账本"币种一致。统一账户体系下全部 14 种账户类型
   // 均可参与收支与转账，不再屏蔽原估值类账户。
   const txWriteLedgerCurrency = useMemo(() => {
@@ -620,9 +622,10 @@ export function TransactionsPage() {
     () => recordingCategories(txAllCategories, txContextLedger?.category_preferences),
     [txAllCategories, txContextLedger?.category_preferences],
   )
+  const txPreferenceUser = !txDictionaryUserId || txDictionaryUserId === sessionUserId ? sessionUserId : null
   const categorizedDraft = useMemo(
-    () => txDialogOpen ? withDefaultTxCategory(txDraft, txWriteCategories) : txDraft,
-    [txDialogOpen, txDraft, txWriteCategories],
+    () => txDialogOpen ? recordingDraft(txPreferenceUser, txWriteLedgerId, txDraft, txWriteCategories) : txDraft,
+    [txDialogOpen, txPreferenceUser, txWriteLedgerId, txDraft, txWriteCategories],
   )
 
   const txFormCurrency = (categorizedDraft.currency || txWriteLedgerCurrency).toUpperCase()
@@ -635,7 +638,7 @@ export function TransactionsPage() {
   })
   const { form: txForm, remember: rememberCategoryAccount } = useCategoryAccount(
     categorizedDraft, txWriteAccounts, txWriteLedgerId, txFormCurrency,
-    txDialogOpen && (!txDictionaryUserId || txDictionaryUserId === sessionUserId),
+    txDialogOpen && !!txPreferenceUser,
   )
   const txWriteTags =
     txIsSharedEditor && sharedBundle ? sharedAsRead.tags : txDictionaryTags
@@ -934,6 +937,7 @@ export function TransactionsPage() {
   // 消费后一次性 strip URL 参数,避免刷新或下次 effect 重触发。canWriteTx
   // 还没就绪(ledger 还在加载)时 quick-add 留着不消费,deps 变化时再次跑
   // 直到 ledger 加载完 —— 这样用户不会因为时序差就丢掉 shortcut intent。
+  const lastQuickAdd = useRef<URLSearchParams | null>(null)
   useEffect(() => {
     if (route.section !== 'transactions') return
     const action = searchParams.get('action')
@@ -942,20 +946,16 @@ export function TransactionsPage() {
 
     const consumed: string[] = []
 
-    if (action === 'quick-add' && canWriteTx) {
+    if (action === 'quick-add' && canWriteTx && lastQuickAdd.current !== searchParams) {
+      // StrictMode 重放 effect 时不能用空表单覆盖刚消费的分享备注。
+      lastQuickAdd.current = searchParams
       // 优先消费 share target 投递的文本,拼成 note 预填(≤60 chr 截断,
       // 避免长 URL 撑爆 textarea)
       const shareText = consumePendingShareText()
-      if (shareText) {
-        const composed = [shareText.title, shareText.text, shareText.url]
-          .map((s) => (s || '').trim())
-          .filter(Boolean)
-          .join(' ')
-          .slice(0, 60)
-        if (composed) {
-          setTxForm((prev) => ({ ...prev, note: composed }))
-        }
-      }
+      const note = shareText ? [shareText.title, shareText.text, shareText.url]
+        .map((s) => (s || '').trim()).filter(Boolean).join(' ').slice(0, 60) : ''
+      setTxWriteLedgerId(newTxLedgerId)
+      setTxForm({ ...txDefaults(), note })
       setTxDialogOpen(true)
       consumed.push('action')
     }
@@ -974,7 +974,7 @@ export function TransactionsPage() {
     consumed.forEach((k) => next.delete(k))
     next.delete('source')
     setSearchParams(next, { replace: true })
-  }, [route.section, searchParams, canWriteTx, setSearchParams])
+  }, [route.section, searchParams, canWriteTx, newTxLedgerId, setSearchParams])
 
   // 列表类 section / admin / 设备 / 健康 页的数据加载。合并了"filter 变化
   // 刷新" + "切账本刷新" 两条触发路径 —— 原来分两个 useEffect 都调同一个
@@ -1058,12 +1058,8 @@ export function TransactionsPage() {
   useEffect(() => {
     const allowedIds = new Set(txWriteLedgerOptions.map((ledger) => ledger.ledger_id))
     if (txWriteLedgerId && allowedIds.has(txWriteLedgerId)) return
-    if (activeLedgerId && allowedIds.has(activeLedgerId)) {
-      setTxWriteLedgerId(activeLedgerId)
-      return
-    }
-    setTxWriteLedgerId(txWriteLedgerOptions[0]?.ledger_id || '')
-  }, [txWriteLedgerId, txWriteLedgerOptions, activeLedgerId])
+    setTxWriteLedgerId(newTxLedgerId)
+  }, [txWriteLedgerId, txWriteLedgerOptions, newTxLedgerId])
 
   const resolveWorkspaceTargetUserId = (editingOwnerUserId?: string): string | undefined => {
     if (isAdminUser) {
@@ -1396,6 +1392,7 @@ export function TransactionsPage() {
             })
           : createTransaction(token, ledgerId, base, payload)
       )
+      rememberTxCategory(txPreferenceUser, ledgerId, txForm, payload.category_id)
       rememberCategoryAccount(payload.account_id)
       afterTransactionWrite(ledgerId, res, t(txForm.editingId ? 'notice.txUpdated' : 'notice.txCreated'))
     } catch (err) {
@@ -1914,14 +1911,7 @@ export function TransactionsPage() {
                 onUploadAttachment={(file) => uploadTransactionImage(token, txWriteLedgerId, file)}
                 onReset={() => {
                   setTxForm(txDefaults())
-                  if (
-                    activeLedgerId &&
-                    txWriteLedgerOptions.some((option) => option.ledger_id === activeLedgerId)
-                  ) {
-                    setTxWriteLedgerId(activeLedgerId)
-                    return
-                  }
-                  setTxWriteLedgerId(txWriteLedgerOptions[0]?.ledger_id || '')
+                  setTxWriteLedgerId(newTxLedgerId)
                 }}
                 onReload={onRefresh}
                 onPreviewAttachment={onPreviewTxAttachment}

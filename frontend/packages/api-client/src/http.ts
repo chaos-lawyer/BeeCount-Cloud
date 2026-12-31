@@ -264,9 +264,11 @@ export async function authedPost<T>(
   return parseResponse<T>(res)
 }
 
-export async function authedPatch<T>(path: string, token: string, body: unknown): Promise<T> {
+export async function authedPatch<T>(path: string, token: string, body: unknown, idempotencyKey?: string): Promise<T> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey
   const res = await authedFetch(path, token, {
-    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    method: 'PATCH', headers, body: JSON.stringify(body),
   })
   return parseResponse<T>(res)
 }

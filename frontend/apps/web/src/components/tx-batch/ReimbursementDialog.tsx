@@ -1,19 +1,23 @@
 import { useDialogAmounts } from './useDialogAmounts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ApiError, fetchReadAccounts, reimburseTransactions,
+  ApiError, fetchReadAccounts, readReimbursementBatch, reimburseTransactions, updateReimbursementBatch,
   type ReadAccount, type ReadLedger, type ReadTransaction,
 } from '@beecount/api-client'
 import {
   Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader,
   DialogTitle, useLocale, useT,
 } from '@beecount/ui'
-import { Amount, canWriteTransactions, isoToDatetimeLocal, resolveCurrencyFields, TRANSACTION_TIME_MIN_LOCAL } from '@beecount/web-features'
+import { Amount, canWriteTransactions, isoToDatetimeLocal, resolveCurrencyFields, settlementOriginal, TRANSACTION_TIME_MIN_LOCAL } from '@beecount/web-features'
 import { useAuth } from '../../context/AuthContext'
 import { useSharedLedgerResources } from '../../context/SharedLedgerResourcesContext'
 import { localizeError } from '../../i18n/errors'
 import { bundleToReadResources, filterTransactionAccounts, isSharedEditorLedger } from '../../lib/shared-ledger-mappers'
-import { makeAllocations, maxBatchSize, outstandingMinor } from '../../lib/reimbursementBatch'
+import {
+  hasPendingReimbursement, makeAllocations, makeReimbursementUpdate, maxBatchSize, outstandingMinor,
+  prepareReimbursementEdit, type ReimbursementEdit,
+} from '../../lib/reimbursementBatch'
+import { getLocalSync } from '../../local/store'
 import { lastReimbursementAccountId, rememberReimbursementAccount, settlementPrefill } from '../../lib/settlementDefaults'
 import { dispatchOpenNewTx } from '../../lib/txDialogEvents'
 import {
@@ -29,6 +33,7 @@ type Props = {
   ledgers: ReadLedger[]
   activeId: string
   initialSelection?: ReadTransaction[]
+  editReceiptId?: string
   onClose: () => void
   onSaved: (count: number, ledgerId: string) => void
 }
@@ -41,13 +46,15 @@ export function ReimbursementDialog(props: Props) {
   const ledger = id ? props.ledgers.find(l => l.ledger_id === id) : props.ledgers[0]
   if (!ledger) return null
   return <BatchForm key={ledger.ledger_id + ':' + view + ':' + generation} {...props} ledger={ledger}
+    reload={generation > 0}
     initialSelection={!generation && ledger.ledger_id === props.activeId ? props.initialSelection : undefined}
     view={view} onSelect={next => { setId(next); setGeneration(n => n + 1) }}
     onView={next => { setView(next); setGeneration(n => n + 1) }} onRefresh={() => setGeneration(n => n + 1)} />
 }
 
-function BatchForm({ hideAmounts, ledgers, ledger, onClose, onSaved, onSelect, onRefresh, initialSelection, view, onView }: Props & {
+function BatchForm({ hideAmounts, ledgers, ledger, onClose, onSaved, onSelect, onRefresh, initialSelection, view, onView, editReceiptId, reload }: Props & {
   ledger: ReadLedger
+  reload: boolean
   view: ClaimView
   onView: (view: ClaimView) => void
   onSelect: (id: string) => void
@@ -64,6 +71,7 @@ function BatchForm({ hideAmounts, ledgers, ledger, onClose, onSaved, onSelect, o
   const [own, setOwn] = useState<ReadAccount[]>([])
   const canReceive = view === 'pending' && ledger.role !== 'viewer' && canWriteTransactions(ledger.role)
   const [initial] = useState(initialSelection)
+  const [batch, setBatch] = useState<ReimbursementEdit | null>(null)
   const loaded = useRef(false)
   const [rows, setRows] = useState<ReadTransaction[]>([])
   const [loading, setLoading] = useState(true)
@@ -78,8 +86,8 @@ function BatchForm({ hideAmounts, ledgers, ledger, onClose, onSaved, onSelect, o
     initialSelection?.map(row => [row.id, '']),
   ))
   const [chosenAccountId, setChosenAccountId] = useState<string>()
-  const [time, setTime] = useState(() => isoToDatetimeLocal(new Date().toISOString()))
-  const [review, setReview] = useState(false)
+  const [time, setTime] = useState(() => editReceiptId ? '' : isoToDatetimeLocal(new Date().toISOString()))
+  const [review, setReview] = useState(!!editReceiptId)
   const [error, setError] = useState('')
   const [stale, setStale] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -94,20 +102,36 @@ function BatchForm({ hideAmounts, ledgers, ledger, onClose, onSaved, onSelect, o
     const controller = new AbortController()
     setLoading(true)
     setError('')
-    loadClaims(token, book, view, controller.signal).then(all => {
+    async function load() {
+      if (editReceiptId) {
+        const receipts = await readReimbursementBatch(token, book, editReceiptId, controller.signal, reload)
+        if (controller.signal.aborted) return
+        const snapshot = prepareReimbursementEdit(receipts, book, editReceiptId, base)
+        if (!snapshot) throw new ChangedClaims()
+        setBatch(snapshot)
+        setTime(snapshot.time)
+        setAmounts(snapshot.amounts)
+        setRows(snapshot.rows)
+        return
+      }
+      const all = await loadClaims(token, book, view, controller.signal)
       if (controller.signal.aborted) return
       if (initial && !claimsMatch(initial, all)) throw new ChangedClaims()
+      setRows([...all.values()])
+    }
+    load().then(() => {
+      if (controller.signal.aborted) return
       loaded.current = true
       setStale(false)
-      setRows([...all.values()])
     }).catch(err => {
       if (!controller.signal.aborted) {
-        setError(err instanceof ChangedClaims ? t('claimSheet.stale') : localizeError(err, t))
+        const changed = err instanceof ChangedClaims || (editReceiptId && err instanceof ApiError && [404, 409].includes(err.status))
+        setError(changed ? t(editReceiptId ? 'batchReimbursement.editChanged' : 'claimSheet.stale') : localizeError(err, t))
         setStale(true)
       }
     }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [token, book, initial, view, t])
+  }, [token, book, initial, view, t, editReceiptId, base, reload])
 
   // Reading or exporting a report must not require a receiving account.
   useEffect(() => {
@@ -138,12 +162,16 @@ function BatchForm({ hideAmounts, ledgers, ledger, onClose, onSaved, onSelect, o
   const rememberedAccountId = useMemo(() => lastReimbursementAccountId(sessionUserId, book, currency),
     [sessionUserId, book, currency])
   // Loading or refreshing options must respect an explicit choice, including clearing it.
-  const account = accounts.find(a => a.id === (chosenAccountId ?? rememberedAccountId))
-  const plan = review ? makeAllocations(selected, amounts) : null
+  const accountId = chosenAccountId ?? (editReceiptId ? batch?.accountId : rememberedAccountId)
+  const account = accounts.find(a => a.id === accountId)
+  const keepAccount = batch && (!accountId || accountId === batch.accountId)
+  const create = review && !editReceiptId ? makeAllocations(selected, amounts) : null
+  const update = batch && makeReimbursementUpdate(batch, amounts, account, time)
+  const plan = update || create
   const shown = review ? selected : filtered
   const total = review ? plan?.total : selected.reduce((sum, row) => sum + claimMinor(row, view), 0)
   const at = new Date(time)
-  const validTime = time >= TRANSACTION_TIME_MIN_LOCAL && at.getTime() <= Date.now()
+  const validTime = batch?.time === time || (time >= TRANSACTION_TIME_MIN_LOCAL && at.getTime() <= Date.now())
   const extra = plan?.allocations.some(item => item.amount_minor > item.remaining_minor)
 
   function toggle(row: ReadTransaction) {
@@ -154,29 +182,43 @@ function BatchForm({ hideAmounts, ledgers, ledger, onClose, onSaved, onSelect, o
   }
 
   async function save() {
-    if (!canReceive || !account || !validTime || !plan || selected.length < 2 || busy.current || stale) return
+    if (!canReceive || (!account && !keepAccount) || !validTime || !plan || selected.length < 2 || busy.current || stale) return
+    if (batch && hasPendingReimbursement(batch, getLocalSync().operations)) {
+      setError(t('localSync.pendingTx'))
+      setStale(true)
+      return
+    }
     busy.current = true
     setSaving(true)
     setError('')
     try {
-      const conversion = await resolveCurrencyFields({ token, ledgerBase: base, currency, amount: 1 })
-        .catch(() => { throw new Error(t('transactions.error.rateMissing')) })
-      const payload = {
-        base_change_id: selected[0].last_change_id, account_id: account.id, account_name: account.name, currency,
-        exchange_rate: conversion?.native_amount, happened_at: at.toISOString(), allocations: plan.allocations,
+      function requestId(payload: unknown) {
+        const fingerprint = JSON.stringify(payload)
+        if (attempt.current?.fingerprint !== fingerprint) {
+          const id = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')
+          attempt.current = { fingerprint, id }
+        }
+        return attempt.current.id
       }
-      const fingerprint = JSON.stringify(payload)
-      if (attempt.current?.fingerprint !== fingerprint) {
-        const id = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')
-        attempt.current = { fingerprint, id }
+      if (editReceiptId) {
+        if (!update?.changed) return
+        await updateReimbursementBatch(token, book, update.payload, requestId(update.payload))
+      } else {
+        if (!account || !create) return
+        const conversion = await resolveCurrencyFields({ token, ledgerBase: base, currency, amount: 1 })
+          .catch(() => { throw new Error(t('transactions.error.rateMissing')) })
+        const payload = {
+          base_change_id: selected[0].last_change_id, account_id: account.id, account_name: account.name, currency,
+          exchange_rate: conversion?.native_amount, happened_at: at.toISOString(), allocations: create.allocations,
+        }
+        await reimburseTransactions(token, book, payload, requestId(payload))
       }
-      await reimburseTransactions(token, book, payload, attempt.current.id)
-      rememberReimbursementAccount(sessionUserId, book, currency, account.id)
+      if (account && !keepAccount) rememberReimbursementAccount(sessionUserId, book, currency, account.id)
       onSaved(selected.length, book)
     } catch (err) {
       const changed = err instanceof ApiError && err.status === 409
       setStale(changed)
-      setError(changed ? t('batchReimbursement.changed') : localizeError(err, t))
+      setError(changed ? t(editReceiptId ? 'batchReimbursement.editChanged' : 'batchReimbursement.changed') : localizeError(err, t))
     } finally {
       busy.current = false
       setSaving(false)
@@ -209,12 +251,17 @@ function BatchForm({ hideAmounts, ledgers, ledger, onClose, onSaved, onSelect, o
         (editing ? 'max-w-5xl' : review ? 'max-w-xl' : 'max-w-2xl')}>
         <DialogHeader className="pr-5">
           <div className="flex items-center gap-2">
-            <DialogTitle>{t(editing ? 'claimSheet.sheet' : review ? 'batchReimbursement.review' : 'claimSheet.title')}</DialogTitle>
+            <DialogTitle>{t(editReceiptId ? 'batchReimbursement.editTitle'
+              : editing ? 'claimSheet.sheet' : review ? 'batchReimbursement.review' : 'claimSheet.title')}</DialogTitle>
             {toggleAmounts}
           </div>
-          <DialogDescription>{t(editing ? 'claimSheet.hint' : review ? 'batchReimbursement.adjust'
+          <DialogDescription>{t(editReceiptId ? 'batchReimbursement.editHint'
+            : editing ? 'claimSheet.hint' : review ? 'batchReimbursement.adjust'
             : view === 'pending' ? 'claimSheet.pendingHint' : 'claimSheet.closedHint')}</DialogDescription>
         </DialogHeader>
+        {batch?.batchId === null && <p className="text-xs text-amber-700 dark:text-amber-300">
+          {t('batchReimbursement.inferred')}
+        </p>}
         {editing ? (
           <ReimbursementSheet book={book} base={base} currency={currency} view={view} rows={selected} lines={lines} masked={masked}
             onChange={next => { setLines(next); setDirty(true) }} onBack={() => setEditing(false)}
@@ -264,12 +311,15 @@ function BatchForm({ hideAmounts, ledgers, ledger, onClose, onSaved, onSelect, o
                 onClick={() => { setAmounts(new Map()); setOnlySelected(false); setChosenAccountId(undefined) }}>
                 {t('claimSheet.reset')}</button>}
             </div>
-          </> : (
+          </> : (!editReceiptId || batch) && (
             <div className="grid min-w-0 gap-3 sm:grid-cols-2">
               <label className="min-w-0 space-y-1 text-xs font-medium">
                 <span>{t('batchReimbursement.account')}</span>
                 <select className={selectClass} value={account?.id ?? ''} disabled={saving || isLoading} onChange={e => setChosenAccountId(e.target.value)}>
-                  <option value="">{t(isLoading ? 'common.loading' : accounts.length ? 'recording.receivingAccountRequired' : 'batchReimbursement.noAccount')}</option>
+                  {batch
+                    ? (!batch.accountId || !accounts.some(a => a.id === batch.accountId)) &&
+                      <option value="">{batch.accountId && batch.rows[0].account_name || t('batchReimbursement.keepAccount')}</option>
+                    : <option value="">{t(isLoading ? 'common.loading' : accounts.length ? 'recording.receivingAccountRequired' : 'batchReimbursement.noAccount')}</option>}
                   {accounts.map(a => (
                     <option key={a.id} value={a.id}>{a.name}{a.card_last_four ? ' · ' + a.card_last_four : ''}</option>
                   ))}
@@ -280,6 +330,7 @@ function BatchForm({ hideAmounts, ledgers, ledger, onClose, onSaved, onSelect, o
                 <input type="datetime-local" className={selectClass} disabled={saving} value={time} step={1}
                   min={TRANSACTION_TIME_MIN_LOCAL} max={isoToDatetimeLocal(new Date().toISOString())}
                   onChange={e => setTime(e.target.value)} aria-invalid={!validTime} />
+                {batch && !batch.time && <span className="block text-muted-foreground">{t('batchReimbursement.keepTime')}</span>}
               </label>
             </div>
           )}
@@ -287,7 +338,9 @@ function BatchForm({ hideAmounts, ledgers, ledger, onClose, onSaved, onSelect, o
             {shown.map(row => {
               const checked = amounts.has(row.id)
               const canAdd = compatible(row) && claimMinor(row, view) > 0
-              const name = row.category_name || t('recording.reimburse')
+              const original = (batch && settlementOriginal(row)) || row
+              const remaining = batch?.remaining.get(row.id) ?? outstandingMinor(row)
+              const name = original.category_name || t('recording.reimburse')
               return (
                 <label key={row.id} className={'flex items-center gap-3 px-3 py-2 text-sm ' +
                   (review ? '' : checked ? 'cursor-pointer bg-primary/5' : canAdd ? 'cursor-pointer hover:bg-muted' : 'opacity-50')}>
@@ -295,18 +348,23 @@ function BatchForm({ hideAmounts, ledgers, ledger, onClose, onSaved, onSelect, o
                     disabled={!checked && !canAdd} onChange={() => toggle(row)} />}
                   <span className="min-w-0 flex-1">
                     <span className="block break-words font-medium">{name}
-                      {row.note && <span className="ml-2 font-normal text-muted-foreground">{row.note}</span>}
+                      {original.note && <span className="ml-2 font-normal text-muted-foreground">{original.note}</span>}
                     </span>
                     <span className="block break-words text-xs text-muted-foreground">
-                      {date.format(new Date(row.happened_at))}{row.account_name && ' · ' + row.account_name}
-                      {review && !masked && <> · {t('batchReimbursement.outstanding')} <Amount size="xs" value={outstandingMinor(row) / 100}
+                      {date.format(new Date(original.happened_at))}{original.account_name && ' · ' + original.account_name}
+                      {review && !masked && <> · {t(batch ? 'batchReimbursement.editOutstanding' : 'batchReimbursement.outstanding')} <Amount size="xs" value={remaining / 100}
                         showCurrency compact={false} currency={currency} /></>}
                     </span>
+                    {batch && (!batch.accountId || !batch.time) && (
+                      <span className="block break-words text-xs text-muted-foreground">
+                        {[!batch.accountId && row.account_name, !batch.time && isoToDatetimeLocal(row.happened_at).replace('T', ' ')].filter(Boolean).join(' · ')}
+                      </span>
+                    )}
                   </span>
                   {masked ? <span>••••••</span> : review ? (
                     <input className="h-9 w-28 rounded-md border bg-background px-2 text-right tabular-nums placeholder:text-muted-foreground" inputMode="decimal"
-                      disabled={saving} aria-label={t('batchReimbursement.amount') + ' ' + name + ' ' + (row.note || '')}
-                      placeholder={(outstandingMinor(row) / 100).toFixed(2)}
+                      disabled={saving} aria-label={t('batchReimbursement.amount') + ' ' + name + ' ' + (original.note || '')}
+                      placeholder={batch ? undefined : (remaining / 100).toFixed(2)}
                       value={amounts.get(row.id) ?? ''} onChange={e => setAmounts(new Map(amounts).set(row.id, e.target.value))} />
                   ) : <Amount value={claimMinor(row, view) / 100} currency={row.currency_code || base} showCurrency compact={false} />}
                 </label>
@@ -316,9 +374,9 @@ function BatchForm({ hideAmounts, ledgers, ledger, onClose, onSaved, onSelect, o
             {!shown.length && !loading && !error && <p className="px-4 py-8 text-center text-sm text-muted-foreground">{t('claimSheet.empty')}</p>}
           </div>
           {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
-          {review && !validTime && <p className="text-sm text-destructive" role="alert">{t('batchReimbursement.invalidTime')}</p>}
+          {review && (!editReceiptId || batch) && !validTime && <p className="text-sm text-destructive" role="alert">{t('batchReimbursement.invalidTime')}</p>}
           {extra && <p className="text-xs text-amber-700 dark:text-amber-300">{t('batchReimbursement.extra')}</p>}
-          <div className="flex items-center justify-between gap-2 text-sm" aria-live="polite">
+          {(!editReceiptId || batch) && <div className="flex items-center justify-between gap-2 text-sm" aria-live="polite">
             <span>{t('batchReimbursement.count', { count: selected.length })}
               {!review && selected.length > visibleSelected && <span className="block text-xs text-muted-foreground">
                 {t('txBatch.hidden', { visible: visibleSelected, hidden: selected.length - visibleSelected })}
@@ -326,15 +384,16 @@ function BatchForm({ hideAmounts, ledgers, ledger, onClose, onSaved, onSelect, o
             </span>
             {masked ? <span>••••••</span> : total != null ? <Amount value={total / 100} currency={currency} showCurrency compact={false} bold size="xl" />
               : <span className="text-destructive">{t('batchReimbursement.invalid')}</span>}
-          </div>
+          </div>}
           {canReceive && selected.length > maxBatchSize && <p className="text-xs text-muted-foreground">{t('claimSheet.limit')}</p>}
           <DialogFooter className="flex-row flex-wrap justify-end">
-            {review && !stale && <Button className="mr-auto" disabled={saving} variant="ghost"
+            {review && !editReceiptId && !stale && <Button className="mr-auto" disabled={saving} variant="ghost"
               onClick={() => { setReview(false); setError('') }}>{t('common.back')}</Button>}
             <Button variant="outline" disabled={saving} onClick={() => { if (discard()) onClose() }}>{t('common.cancel')}</Button>
             {stale ? <Button onClick={() => { if (discard()) onRefresh() }}>{t('batchReimbursement.reload')}</Button>
-              : review ? <Button disabled={!account || !plan || !validTime || saving || isLoading} onClick={() => void save()}>
-                  {t('batchReimbursement.commit')}</Button>
+              : review ? <Button disabled={!canReceive || (!account && !keepAccount) || !plan || !validTime || saving || isLoading ||
+                  (!!editReceiptId && !update?.changed)} onClick={() => void save()}>
+                  {t(editReceiptId ? 'common.save' : 'batchReimbursement.commit')}</Button>
               : <>
                 {canReceive && <Button variant="outline" disabled={!selected.length || selected.length > maxBatchSize || loading}
                   onClick={receive}>{t('claimSheet.receive')}</Button>}
