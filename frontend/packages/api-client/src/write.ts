@@ -380,6 +380,7 @@ export type ReimbursementBatch = {
   currency: string
   exchange_rate?: number
   happened_at: string
+  note?: string | null
   allocations: {
     original_transaction_id: string
     expected_revision: number
@@ -406,6 +407,7 @@ export type ReimbursementUpdate = {
   account_id: string | null
   account_name: string | null
   happened_at: string | null
+  note?: string | null
   allocations: (ReimbursementBatch['allocations'][number] & { receipt_id: string })[]
 }
 

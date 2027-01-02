@@ -87,6 +87,8 @@ function BatchForm({ hideAmounts, ledgers, ledger, onClose, onSaved, onSelect, o
   ))
   const [chosenAccountId, setChosenAccountId] = useState<string>()
   const [time, setTime] = useState(() => editReceiptId ? '' : isoToDatetimeLocal(new Date().toISOString()))
+  const [note, setNote] = useState('')
+  const [noteTouched, setNoteTouched] = useState(false)
   const [review, setReview] = useState(!!editReceiptId)
   const [error, setError] = useState('')
   const [stale, setStale] = useState(false)
@@ -110,6 +112,8 @@ function BatchForm({ hideAmounts, ledgers, ledger, onClose, onSaved, onSelect, o
         if (!snapshot) throw new ChangedClaims()
         setBatch(snapshot)
         setTime(snapshot.time)
+        setNote(snapshot.note)
+        setNoteTouched(false)
         setAmounts(snapshot.amounts)
         setRows(snapshot.rows)
         return
@@ -166,7 +170,7 @@ function BatchForm({ hideAmounts, ledgers, ledger, onClose, onSaved, onSelect, o
   const account = accounts.find(a => a.id === accountId)
   const keepAccount = batch && (!accountId || accountId === batch.accountId)
   const create = review && !editReceiptId ? makeAllocations(selected, amounts) : null
-  const update = batch && makeReimbursementUpdate(batch, amounts, account, time)
+  const update = batch && makeReimbursementUpdate(batch, amounts, account, time, note, noteTouched)
   const plan = update || create
   const shown = review ? selected : filtered
   const total = review ? plan?.total : selected.reduce((sum, row) => sum + claimMinor(row, view), 0)
@@ -207,9 +211,12 @@ function BatchForm({ hideAmounts, ledgers, ledger, onClose, onSaved, onSelect, o
         if (!account || !create) return
         const conversion = await resolveCurrencyFields({ token, ledgerBase: base, currency, amount: 1 })
           .catch(() => { throw new Error(t('transactions.error.rateMissing')) })
+        const cleanNote = note.trim()
         const payload = {
           base_change_id: selected[0].last_change_id, account_id: account.id, account_name: account.name, currency,
-          exchange_rate: conversion?.native_amount, happened_at: at.toISOString(), allocations: create.allocations,
+          exchange_rate: conversion?.native_amount, happened_at: at.toISOString(),
+          ...(cleanNote ? { note: cleanNote } : {}),
+          allocations: create.allocations,
         }
         await reimburseTransactions(token, book, payload, requestId(payload))
       }
@@ -331,6 +338,12 @@ function BatchForm({ hideAmounts, ledgers, ledger, onClose, onSaved, onSelect, o
                   min={TRANSACTION_TIME_MIN_LOCAL} max={isoToDatetimeLocal(new Date().toISOString())}
                   onChange={e => setTime(e.target.value)} aria-invalid={!validTime} />
                 {batch && !batch.time && <span className="block text-muted-foreground">{t('batchReimbursement.keepTime')}</span>}
+              </label>
+              <label className="min-w-0 space-y-1 text-xs font-medium sm:col-span-2">
+                <span>{t('transactions.note')}</span>
+                <input type="text" maxLength={200} className={selectClass} disabled={saving} value={note}
+                  placeholder={t('transactions.notePlaceholder')}
+                  onChange={e => { setNote(e.target.value); setNoteTouched(true) }} />
               </label>
             </div>
           )}
