@@ -58,7 +58,9 @@ export function prepareReimbursementEdit(rows: ReimbursementReceipt[], book: str
   }
   const accountId = rows.every(row => row.account_id === first.account_id) ? first.account_id || '' : ''
   const time = rows.every(row => isoToDatetimeLocal(row.happened_at) === firstTime) ? firstTime : ''
-  return { rows, book, currency, batchId, amounts, remaining, originals, accountId, time }
+  const firstNote = (first.note || '').trim()
+  const note = rows.every(row => (row.note || '').trim() === firstNote) ? firstNote : ''
+  return { rows, book, currency, batchId, amounts, remaining, originals, accountId, time, note }
 }
 
 export type ReimbursementEdit = NonNullable<ReturnType<typeof prepareReimbursementEdit>>
@@ -72,7 +74,12 @@ export function hasPendingReimbursement(batch: ReimbursementEdit, operations: Op
 }
 
 export function makeReimbursementUpdate(
-  batch: ReimbursementEdit, amounts: Map<string, string>, account: ReadAccount | undefined, time: string,
+  batch: ReimbursementEdit,
+  amounts: Map<string, string>,
+  account: ReadAccount | undefined,
+  time: string,
+  note?: string,
+  noteTouched = false,
 ) {
   if (amounts.size !== batch.rows.length) return null
   const allocations: ReimbursementUpdate['allocations'] = []
@@ -94,10 +101,14 @@ export function makeReimbursementUpdate(
   const localTime = time.length === 16 ? time + ':00' : time
   const at = localTime && localTime !== batch.time ? new Date(localTime) : null
   if (at && !Number.isFinite(at.getTime())) return null
+  const cleanNote = (note ?? '').trim()
+  const noteChanged = noteTouched && cleanNote !== batch.note
   const payload: ReimbursementUpdate = {
     base_change_id: batch.rows[0].last_change_id, reimbursement_batch_id: batch.batchId, currency: batch.currency,
     account_id: newAccount?.id ?? null, account_name: newAccount?.name ?? null,
-    happened_at: at?.toISOString() ?? null, allocations,
+    happened_at: at?.toISOString() ?? null,
+    ...(noteChanged ? { note: cleanNote || null } : {}),
+    allocations,
   }
-  return { total, allocations, payload, changed: changed || !!newAccount || !!at }
+  return { total, allocations, payload, changed: changed || !!newAccount || !!at || noteChanged }
 }

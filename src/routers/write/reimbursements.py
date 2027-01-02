@@ -52,6 +52,7 @@ class ReimbursementBatch(WriteBaseRequest):
     currency: str = Field(min_length=1, max_length=16)
     exchange_rate: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     happened_at: datetime
+    note: str | None = Field(default=None, max_length=255)
     allocations: list[Allocation] = Field(min_length=2, max_length=MAX_BATCH_SIZE)
 
 
@@ -68,6 +69,7 @@ class ReimbursementBatchUpdate(WriteBaseRequest):
     account_name: str | None = Field(default=None, min_length=1, max_length=255)
     currency: str = Field(min_length=1, max_length=16)
     happened_at: datetime | None = None
+    note: str | None = Field(default=None, max_length=255)
     allocations: list[ReceiptEdit] = Field(min_length=2, max_length=MAX_BATCH_SIZE)
 
 
@@ -111,6 +113,7 @@ def _create_receipts(
     expenses, remaining = expense_balances(db, ledger, ids)
 
     batch_id = str(uuid4())
+    clean_note = (req.note or "").strip() or None
     items = []
     for allocation in req.allocations:
         key = allocation.original_transaction_id
@@ -134,6 +137,7 @@ def _create_receipts(
                 "account_id": account.sync_id,
                 "account_name": account.name,
                 "happened_at": req.happened_at,
+                **({"note": clean_note} if clean_note is not None else {}),
                 "exclude_from_stats": True,
                 "exclude_from_budget": True,
                 "financial_details": {
@@ -225,6 +229,8 @@ def _update_receipts(
     # The first confirmed edit gives a historical, inferred batch a durable ID.
     batch_id = req.reimbursement_batch_id or str(uuid4())
     edits = {edit.receipt_id: edit for edit in req.allocations}
+    update_note = "note" in req.model_fields_set
+    clean_note = (req.note or "").strip() or None if update_note else None
     items = []
     for item in snapshot["items"]:
         key = item["syncId"]
@@ -235,6 +241,8 @@ def _update_receipts(
             changes.update(account_id=req.account_id, account_name=req.account_name)
         if req.happened_at is not None and as_utc(req.happened_at).isoformat() != item["happenedAt"]:
             changes["happened_at"] = req.happened_at
+        if update_note and clean_note != ((item.get("note") or "").strip() or None):
+            changes["note"] = clean_note
         if edits[key].amount_minor != posted_minor(item["amount"]):
             # update_transaction rescales each original nativeAmount at its own historic rate.
             changes["amount"] = edits[key].amount_minor / 100
